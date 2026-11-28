@@ -1,0 +1,88 @@
+name: Deploy production
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref (branch, tag, or commit SHA) to deploy
+        required: true
+        default: main
+      confirm:
+        description: Type DEPLOY to confirm a production deployment
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: inputs.confirm == 'DEPLOY'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Validate production Compose and Nginx configuration
+        run: |
+          cp .env.example .env
+          cp backend/.env.example backend/.env
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet
+          ./scripts/test-nginx-config.sh production
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Backend test suite
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+          pip install --no-deps git+https://github.com/cvg/LightGlue.git
+          python -m compileall -q app tests
+          pytest -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Frontend build and browser tests
+        run: |
+          npm run check:imports
+          npm install --no-audit --no-fund
+          npm run typecheck
+          npm run build
+          npx playwright install --with-deps chromium
+          npm run test:e2e
+        env:
+          CI: true
+
+  deploy:
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Deploy validated revision over SSH
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_REF: ${{ inputs.ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${DEPLOY_HOST:?Set production environment variable DEPLOY_HOST}"
+          : "${DEPLOY_USER:?Set production environment variable DEPLOY_USER}"
+          : "${DEPLOY_PATH:?Set production environment variable DEPLOY_PATH}"
+          : "${DEPLOY_SSH_KEY:?Set production secret DEPLOY_SSH_KEY}"
+          : "${DEPLOY_KNOWN_HOSTS:?Set production secret DEPLOY_KNOWN_HOSTS to the pinned SSH host key}"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
+            "set -e; cd '$DEPLOY_PATH'; git fetch origin '$DEPLOY_REF'; git checkout --detach '$DEPLOY_REF'; COMPOSE_PROJECT_NAME=catalogai-production docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --remove-orphans; COMPOSE_PROJECT_NAME=catalogai-production docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T api python -c 'import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:8000/health\", timeout=5)'; COMPOSE_PROJECT_NAME=catalogai-production docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T nginx nginx -t"

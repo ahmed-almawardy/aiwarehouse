@@ -1,0 +1,1411 @@
+{
+  "info": {
+    "_postman_id": "d312bf34-1d87-49bc-a2b5-92e2cb2d4c72",
+    "name": "CatalogAI — Admin & Product Catalog Regression",
+    "description": "Regression suite for dashboard analytics, role-protected product inventory, original/generated image downloads, barcode media, 88% visual-search gate, and the AI new-product price/quantity handshake.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "adminEmail",
+      "value": "admin@example.com"
+    },
+    {
+      "key": "adminPassword",
+      "value": ""
+    },
+    {
+      "key": "queryImagePath",
+      "value": "postman/fixtures/known-product.jpg"
+    },
+    {
+      "key": "unmatchedImagePath",
+      "value": "postman/fixtures/unmatched-product.jpg"
+    },
+    {
+      "key": "runImageWorkflow",
+      "value": "false"
+    },
+    {
+      "key": "conversationId",
+      "value": ""
+    },
+    {
+      "key": "productId",
+      "value": ""
+    },
+    {
+      "key": "originalImageId",
+      "value": ""
+    },
+    {
+      "key": "generatedImageId",
+      "value": ""
+    },
+    {
+      "key": "notificationId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "stockReportConversationId",
+      "value": ""
+    },
+    {
+      "key": "stockSku",
+      "value": "SET-A-REAL-PRODUCT-SKU"
+    },
+    {
+      "key": "reportId",
+      "value": ""
+    },
+    {
+      "key": "reportDate",
+      "value": "2026-11-14"
+    },
+    {
+      "key": "merchantId",
+      "value": ""
+    },
+    {
+      "key": "secondaryMerchantId",
+      "value": ""
+    },
+    {
+      "key": "newMerchantName",
+      "value": "Postman Test Dealer"
+    }
+  ],
+  "auth": {
+    "type": "noauth"
+  },
+  "item": [
+    {
+      "name": "Account-wide authentication (7-day shared JWT)",
+      "item": [
+        {
+          "name": "Login (reuses active account JWT)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Current account session",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "me"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Logout (revokes session on every device)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "logout"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Admin dashboard and catalog",
+      "item": [
+        {
+          "name": "01 — Login as administrator",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Login succeeds', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Authenticated account is privileged', () => pm.expect(['admin','dev']).to.include(body.role));",
+                  "pm.environment.set('authenticatedRole', body.role);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "02 — Dashboard metrics",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/admin/dashboard"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Dashboard is available to admin/dev', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Product counters are present and reconcile', () => { pm.expect(body.products.total).to.be.a('number'); pm.expect(body.products.new_last_30_days).to.be.a('number'); pm.expect(body.products.in_stock + body.products.sold_out).to.eql(body.products.total); });",
+                  "pm.test('User role metrics are present', () => { ['total','admins','developers','moderators','normal'].forEach(k => pm.expect(body.users[k]).to.be.a('number')); pm.expect(body.users.admins + body.users.developers + body.users.moderators + body.users.normal).to.eql(body.users.total); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "03 — List products and capture media IDs",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/admin/products?limit=10&offset=0"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Admin product list succeeds', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Paginated response is valid', () => { pm.expect(body.items).to.be.an('array'); pm.expect(body.total).to.be.a('number'); });",
+                  "if (body.items.length) { const p = body.items[0]; pm.environment.set('productId', p.id); const original = (p.images || []).find(x => x.image_type === 'original'); const generated = (p.images || []).find(x => x.image_type === 'generated'); if (original) pm.environment.set('originalImageId', original.id); if (generated) pm.environment.set('generatedImageId', generated.id); pm.test('Product includes catalog and audit fields', () => { ['name','price','quantity','status','stock_status','created_at','updated_at'].forEach(k => pm.expect(p).to.have.property(k)); }); pm.test('Canonical image is the original photo', () => { if (original) pm.expect(p.image).to.eql(original.url); }); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "04 — Filter products in stock",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/admin/products?stock_status=in_stock&limit=50"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('In-stock filter succeeds', () => pm.response.to.have.status(200));",
+                  "pm.test('Every row has positive quantity', () => pm.response.json().items.forEach(p => pm.expect(p.quantity).to.be.above(0)));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "05 — Filter sold-out products",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/admin/products?stock_status=sold_out&limit=50"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Sold-out filter succeeds', () => pm.response.to.have.status(200));",
+                  "pm.test('Every row has zero quantity', () => pm.response.json().items.forEach(p => pm.expect(p.quantity).to.eql(0)));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "06 — Download original image",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/admin/products/{{productId}}/images/{{originalImageId}}/download"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Original image download succeeds', () => pm.response.to.have.status(200));",
+                  "pm.test('Response is an image', () => pm.expect(pm.response.headers.get('Content-Type')).to.match(/^image\\//));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "07 — Download generated image",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/admin/products/{{productId}}/images/{{generatedImageId}}/download"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Generated image download succeeds', () => pm.response.to.have.status(200));",
+                  "pm.test('Response is an image', () => pm.expect(pm.response.headers.get('Content-Type')).to.match(/^image\\//));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "08 — Preview barcode SVG",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/admin/products/{{productId}}/barcode/preview"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Barcode preview succeeds', () => pm.response.to.have.status(200));",
+                  "pm.test('Barcode is SVG', () => { pm.expect(pm.response.headers.get('Content-Type')).to.include('image/svg+xml'); pm.expect(pm.response.text()).to.include('<svg'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "09 — Download barcode SVG",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/admin/products/{{productId}}/barcode/download"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Barcode download succeeds', () => pm.response.to.have.status(200));",
+                  "pm.test('Download is SVG', () => pm.expect(pm.response.headers.get('Content-Type')).to.include('image/svg+xml'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "10 — List my profile notifications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/notifications?limit=50",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "notifications"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "50"
+                }
+              ]
+            },
+            "description": "Returns notifications for the authenticated profile only, plus unread_count and a WebSocket cursor."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"notification inbox is scoped and paginated\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.items).to.be.an(\"array\");",
+                  "  pm.expect(body.unread_count).to.be.a(\"number\");",
+                  "  pm.expect(body.cursor).to.be.a(\"string\");",
+                  "  if (body.items.length) pm.collectionVariables.set(\"notificationId\", body.items[0].id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "11 — Mark one notification as read",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/notifications/{{notificationId}}/read",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "notifications",
+                "{{notificationId}}",
+                "read"
+              ]
+            },
+            "description": "Can update only a notification owned by the signed-in user. Returns 404 for another user’s notification."
+          }
+        },
+        {
+          "name": "12 — Mark all my notifications as read",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/notifications/read-all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "notifications",
+                "read-all"
+              ]
+            },
+            "description": "Marks only the current profile’s unread notifications as read."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Visual search threshold",
+      "item": [
+        {
+          "name": "10 — Search by photo (88% threshold + original photo invariant)",
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "{{queryImagePath}}"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/products/search-by-image"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Search request succeeds', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('API exposes the configured 88% threshold', () => pm.expect(body.match_threshold_percent).to.eql(88));",
+                  "if (body.type === 'image_match') { pm.test('Every returned candidate meets the threshold', () => body.products.forEach(p => pm.expect(p.score_percent).to.be.at.least(88))); pm.test('Returned image is the stored original product photo', () => body.products.forEach(p => { pm.expect(p.original_image).to.be.an('object'); pm.expect(p.original_image.image_type).to.eql('original'); pm.expect(p.image).to.eql(p.original_image.url); })); } else { pm.test('No-match response does not leak rejected candidates', () => pm.expect(body.products).to.eql([])); }"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Optional AI new-product flow (requires remote vision + image generation configured)",
+      "item": [
+        {
+          "name": "11 — Create AI workflow conversation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Postman AI creation regression\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/chat/conversations"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get('runImageWorkflow') !== 'true') pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Conversation is created', () => pm.response.to.have.status(201));",
+                  "pm.environment.set('conversationId', pm.response.json().conversation.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "12 — Start unmatched image flow (must ask for price and quantity; save nothing)",
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "message",
+                  "value": "Describe this product and prepare a catalog draft.",
+                  "type": "text"
+                },
+                {
+                  "key": "mode",
+                  "value": "image",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "{{unmatchedImagePath}}"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/chat/conversations/{{conversationId}}/messages"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('AI workflow request succeeds', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('The agent requests both required fields before saving', () => { pm.expect(body.result.type).to.eql('product_creation_pending'); pm.expect(body.result.catalog_saved).to.eql(false); pm.expect(body.result.missing_fields).to.include('price'); pm.expect(body.result.missing_fields).to.include('quantity'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "13 — Send price only (quantity must still be requested)",
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "message",
+                  "value": "Price: 149.00 EGP",
+                  "type": "text"
+                },
+                {
+                  "key": "mode",
+                  "value": "image",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/chat/conversations/{{conversationId}}/messages"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get('runImageWorkflow') !== 'true') pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Partial value response succeeds', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('The product is not saved until quantity is supplied', () => { pm.expect(body.result.type).to.eql('product_creation_pending'); pm.expect(body.result.catalog_saved).to.eql(false); pm.expect(body.result.missing_fields).to.include('quantity'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "14 — Send quantity (product may now be created as a draft)",
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "message",
+                  "value": "Quantity: 12",
+                  "type": "text"
+                },
+                {
+                  "key": "mode",
+                  "value": "image",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/chat/conversations/{{conversationId}}/messages"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get('runImageWorkflow') !== 'true') pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Final creation request succeeds', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Product is created only after both explicit values exist', () => { pm.expect(body.result.type).to.eql('product_created'); pm.expect(body.result.catalog_saved).to.eql(true); pm.expect(body.result.product.price).to.eql('149.00'); pm.expect(body.result.product.quantity).to.eql(12); pm.expect(body.result.product.status).to.eql('draft'); const generated = body.result.product.images.filter(x => x.image_type === 'generated'); pm.expect(generated).to.have.length(3); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Chat stock management and product activity reports (Admin/Dev only)",
+      "item": [
+        {
+          "name": "15 — Create stock/report chat conversation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"CatalogAI Stock and Activity Reports\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/chat/conversations"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Chat conversation created', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.environment.set('stockReportConversationId', body.conversation.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "16 — Restock product from chat (set stockSku first)",
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "message",
+                  "value": "Restock the product with SKU {{stockSku}} by 5 units. Use the dedicated product update tool with quantity_delta=5.",
+                  "type": "text"
+                },
+                {
+                  "key": "mode",
+                  "value": "database",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/chat/conversations/{{stockReportConversationId}}/messages"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Restock chat request is accepted', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Assistant response is persisted', () => pm.expect(body.assistant_message).to.be.an('object'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "17 — Generate today's PDF, Excel and chart report",
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "message",
+                  "value": "Generate a product activity report for today in PDF, Excel and chart formats.",
+                  "type": "text"
+                },
+                {
+                  "key": "mode",
+                  "value": "database",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/chat/conversations/{{stockReportConversationId}}/messages"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Report request succeeds', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "const result = body.result || body.assistant_message?.response || {};",
+                  "pm.test('PDF, Excel and chart artifacts are generated', () => { pm.expect(result.type).to.eql('product_activity_report'); pm.expect(result.downloads.pdf).to.be.a('string'); pm.expect(result.downloads.excel).to.be.a('string'); pm.expect(result.downloads.chart).to.be.a('string'); });",
+                  "pm.environment.set('reportId', result.report_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "18 — Generate a report for a specific day (set reportDate first)",
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "message",
+                  "value": "Generate a product activity report for {{reportDate}} in PDF, Excel and chart formats.",
+                  "type": "text"
+                },
+                {
+                  "key": "mode",
+                  "value": "database",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/chat/conversations/{{stockReportConversationId}}/messages"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Specific-day report request succeeds', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "const result = body.result || body.assistant_message?.response || {};",
+                  "pm.test('Report is scoped to a specific day', () => { pm.expect(result.type).to.eql('product_activity_report'); pm.expect(result.period).to.eql('day'); pm.expect(result.period_label).to.eql(pm.environment.get('reportDate')); });",
+                  "pm.environment.set('reportId', result.report_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "19 — Download report PDF",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/admin/reports/{{reportId}}/download/pdf"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('PDF download succeeds', () => pm.response.to.have.status(200));",
+                  "pm.test('Content type is PDF', () => pm.expect(pm.response.headers.get('Content-Type')).to.include('application/pdf'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "20 — Download report Excel workbook",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/admin/reports/{{reportId}}/download/xlsx"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('XLSX download succeeds', () => pm.response.to.have.status(200));",
+                  "pm.test('Content type is XLSX', () => pm.expect(pm.response.headers.get('Content-Type')).to.include('spreadsheetml'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "21 — Download report chart PNG",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/admin/reports/{{reportId}}/download/png"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('PNG download succeeds', () => pm.response.to.have.status(200));",
+                  "pm.test('Content type is PNG', () => pm.expect(pm.response.headers.get('Content-Type')).to.include('image/png'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Dev voice assistant (Dev role only; read-only)",
+      "description": "Log in with a Dev account before running commands. Supports only product lookup and activity reports. Product mutation commands must be rejected.",
+      "item": [
+        {
+          "name": "18 — Login as Dev for voice assistant",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{devEmail}}\",\n  \"password\": \"{{devPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Dev login succeeds', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Authenticated user has Dev role', () => pm.expect(body.role).to.eql('dev'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "19 — Find a product by SKU (read-only)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"command\": \"Find product by SKU {{stockSku}}\",\n  \"language\": \"{{voiceLanguage}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/dev-assistant/command"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Read-only product lookup succeeds', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Only the product-search result is returned', () => pm.expect(body.result.type).to.eql('dev_product_search'));",
+                  "pm.test('Result contains an array of products', () => pm.expect(body.result.products).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "20 — Generate a product activity report (allowed)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"command\": \"Generate product activity report for this month\",\n  \"language\": \"{{voiceLanguage}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/dev-assistant/command"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Activity report request succeeds', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Report result is returned', () => pm.expect(body.result.type).to.eql('product_activity_report'));",
+                  "pm.test('Report exposes downloadable artifacts', () => pm.expect(body.result.downloads).to.have.property('pdf'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "21 — Verify stock mutation is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"command\": \"Restock SKU {{stockSku}} by 10 units\",\n  \"language\": \"{{voiceLanguage}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/dev-assistant/command"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Mutation request is handled safely', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Voice assistant rejects stock mutation', () => pm.expect(body.result.type).to.eql('dev_assistant_rejected'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Merchant directory, product color and merchant inventory (Admin/Dev)",
+      "item": [
+        {
+          "name": "22 — List seeded merchants (Amazon Egypt, Noon, Jumia, Website)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/merchants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "merchants"
+              ]
+            },
+            "description": "Returns active inventory destinations. Requires Admin or Dev."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Merchant list returned', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Default merchant destinations exist', () => { const names = (body.items || []).map(x => x.name); ['Amazon Egypt', 'Noon', 'Jumia', 'Website'].forEach(n => pm.expect(names).to.include(n)); });",
+                  "const amazon = (body.items || []).find(x => x.slug === 'amazon-egypt');",
+                  "if (amazon) pm.collectionVariables.set('merchantId', amazon.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "23 — Add a future dealer / merchant",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/merchants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "merchants"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{newMerchantName}}\",\n  \"merchant_type\": \"dealer\",\n  \"contact_name\": \"Warehouse Contact\",\n  \"contact_email\": \"warehouse@example.com\",\n  \"contact_phone\": \"+201000000000\",\n  \"notes\": \"Postman test dealer; deactivate or rename after testing.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Merchant names are unique case-insensitively. Add new destinations without schema changes."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Merchant created', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "if (body.merchant?.id) pm.collectionVariables.set('secondaryMerchantId', body.merchant.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "24 — Create a color-tagged product and route initial stock",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/products",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "products"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman Color Variant Lamp\",\n  \"brand\": \"CatalogAI Test\",\n  \"sku\": \"CAT-TEST-COLOR-001\",\n  \"description\": \"Test item with merchant-scoped opening stock.\",\n  \"color_name\": \"Matte Black\",\n  \"color_hex\": \"#171717\",\n  \"price\": \"350.00\",\n  \"quantity\": 5,\n  \"merchant_id\": \"{{merchantId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Product creation requires a color name and #RRGGBB color. Any positive opening quantity must specify the receiving merchant."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Color product created with initial destination', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "if (body.product?.id) pm.collectionVariables.set('productId', body.product.id);",
+                  "pm.test('Color is persisted', () => { pm.expect(body.product.color_name).to.eql('Matte Black'); pm.expect(body.product.color_hex).to.eql('#171717'); });",
+                  "pm.test('Opening stock routed to chosen merchant', () => pm.expect(body.product.quantity).to.eql(5));",
+                  "if (body.product?.product_props?.[0]?.id) pm.collectionVariables.set('oldestProductPropId', body.product.product_props[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "25 — Receive more stock at a specific merchant",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/products/{{productId}}/stock",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "products",
+                "{{productId}}",
+                "stock"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{secondaryMerchantId}}\",\n  \"quantity\": 7,\n  \"note\": \"Test shipment inbound to new dealer.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Every stock receipt requires merchant_id and a positive whole quantity. Only Admin/Dev can restock."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Merchant-specific stock receipt recorded', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('Movement references selected merchant', () => pm.expect(body.movement.merchant_id).to.eql(pm.collectionVariables.get('secondaryMerchantId')));",
+                  "pm.test('Aggregate total updated', () => pm.expect(body.product.quantity).to.eql(12));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "26 — View product stock split by merchant",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/products/{{productId}}/inventory",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "products",
+                "{{productId}}",
+                "inventory"
+              ]
+            },
+            "description": "Returns per-destination balances plus aggregate total. Product inventory is read-only and available to authenticated catalog roles."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Product inventory returned', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Inventory is split by merchant', () => pm.expect(body.items.length).to.be.greaterThan(0));",
+                  "pm.test('Aggregate quantity matches balances', () => pm.expect(body.total_quantity).to.eql(body.items.reduce((n, x) => n + x.quantity, 0)));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "27 — View all inventory held by a merchant",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/merchants/{{merchantId}}/inventory?limit=50&offset=0",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "merchants",
+                "{{merchantId}}",
+                "inventory?limit=50&offset=0"
+              ]
+            },
+            "description": "Admin/Dev view of a merchant’s current catalog balance."
+          }
+        },
+        {
+          "name": "28 — Add a second commercial batch to the same barcode product",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/products/{{productId}}/props",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "products",
+                "{{productId}}",
+                "props"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"price\": \"550.00\",\n  \"quantity\": 4,\n  \"color_name\": \"White\",\n  \"color_hex\": \"#FFFFFF\",\n  \"currency\": \"EGP\",\n  \"merchant_id\": \"{{secondaryMerchantId}}\",\n  \"note\": \"Second Samsung TV receipt; same parent barcode, new commercial batch.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Creates a new ProductProp below the existing Product. It must not create a second Product or barcode."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Second batch created under the existing Product', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('Same single barcode remains assigned', () => pm.expect(body.product.barcode).to.be.a('string'));",
+                  "pm.test('Parent contains two independent batches', () => pm.expect(body.product.product_props.length).to.eql(2));",
+                  "const batch = body.product.product_props.find(x => x.price === '550.00' && x.color_name === 'White');",
+                  "pm.expect(batch, 'new white batch').to.exist;",
+                  "if (batch) pm.collectionVariables.set('newProductPropId', batch.id);",
+                  "pm.test('Aggregate product quantity is 16', () => pm.expect(body.product.quantity).to.eql(16));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "29 — Receive stock into a specifically selected ProductProp batch",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/products/{{productId}}/stock",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "products",
+                "{{productId}}",
+                "stock"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{secondaryMerchantId}}\",\n  \"quantity\": 2,\n  \"product_prop_id\": \"{{newProductPropId}}\",\n  \"note\": \"Explicitly selected batch receipt.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Uses product_prop_id so only the selected price/color/currency batch is incremented."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Explicit batch receipt succeeds', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('Movement references selected batch', () => pm.expect(body.movement.product_prop_id).to.eql(pm.collectionVariables.get('newProductPropId')));",
+                  "pm.test('Aggregate quantity includes the receipt', () => pm.expect(body.product.quantity).to.eql(18));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "30 — Receive stock without batch attributes (FIFO oldest batch)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/products/{{productId}}/stock",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "products",
+                "{{productId}}",
+                "stock"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{secondaryMerchantId}}\",\n  \"quantity\": 3,\n  \"note\": \"FIFO test: no price, color, currency or batch id supplied.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "With no ProductProp id and no new price/color fields, the oldest ProductProp is selected (FIFO)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('FIFO receipt succeeds', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('Oldest batch received the stock', () => pm.expect(body.movement.product_prop_id).to.eql(pm.collectionVariables.get('oldestProductPropId')));",
+                  "pm.test('Aggregate total is consistent', () => pm.expect(body.product.quantity).to.eql(21));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "name": "ai-warehouse2",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "nuxt dev --host 0.0.0.0",
+    "build": "nuxt build",
+    "preview": "nuxt preview --host 0.0.0.0",
+    "generate": "nuxt generate",
+    "postinstall": "nuxt prepare",
+    "test:e2e": "playwright test",
+    "check:imports": "node scripts/check-frontend-imports.mjs",
+    "typecheck": "nuxt typecheck",
+    "dev:stack": "bash ./scripts/dev.sh",
+    "check:frontend:regressions": "node scripts/check-frontend-regressions.mjs"
+  },
+  "dependencies": {
+    "@iconify-json/uil": "^1.2.3",
+    "@lucide/vue": "^1.79.0",
+    "@nuxt/ui": "^4.13.1",
+    "@videojs/html": "^10.7.0",
+    "@vitejs/devtools-vitest": "^0.8.3",
+    "@vue/devtools-core": "^8.2.1",
+    "tailwindcss": "^4.3.5"
+  },
+  "devDependencies": {
+    "@nuxt/devtools": "^4.2.0",
+    "@nuxt/nitro-server": "^4.6.3",
+    "@playwright/test": "^1.55.0",
+    "@types/node": "^22.13.4",
+    "nuxt": "^4.7.0",
+    "typescript": "^5.8.3",
+    "vite-plugin-inspect": "^12.1.0",
+    "vue-tsc": "^3.1.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  },
+  "overrides": {
+    "readdir-glob": {
+      "minimatch": "^11.0.9"
+    },
+    "@vitejs/devtools": "^0.8.3",
+    "@vitejs/devtools-kit": "^0.8.3"
+  }
+}

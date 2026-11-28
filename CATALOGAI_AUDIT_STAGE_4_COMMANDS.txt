@@ -1,0 +1,7 @@
+# Commands executed during Stage 4
+python3 -m pytest -q tests/test_dev_password_sync.py backend/tests/test_migration_graph_static.py
+cd backend && PYTHONPATH=. python3 -m pytest -q --disable-warnings --ignore=tests/test_account_wide_auth.py --ignore=tests/test_registration_and_dashboard_visibility.py --ignore=tests/test_sql_policy.py --ignore=tests/test_user_activation_review.py
+cd backend && PYTHONPATH=. python3 -m coverage run --source=app -m pytest -q --disable-warnings --ignore=tests/test_account_wide_auth.py --ignore=tests/test_registration_and_dashboard_visibility.py --ignore=tests/test_sql_policy.py --ignore=tests/test_user_activation_review.py
+python3 -m coverage report -m
+node scripts/check-frontend-imports.mjs
+node scripts/check-frontend-regressions.mjs

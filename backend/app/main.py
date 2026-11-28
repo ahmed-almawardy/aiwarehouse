@@ -1,0 +1,145 @@
+from contextlib import AsyncExitStack, asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.store.postgres.aio import AsyncPostgresStore
+
+from app.agents.product_graph import build_product_graph
+from app.api import admin, auth, chat, memory, products, dev_assistant, internal_chat, civitai_media
+from app.admin_panel import install_admin_panel
+from app.core.config import settings
+from app.db.session import engine
+from app.models import *  # noqa: F403 - register ORM tables with SQLAlchemy metadata
+from app.services.vector_search import ensure_collection
+from app.services.internal_chat_events import shutdown_internal_chat_event_hub
+from app.services.dashboard_realtime import shutdown_dashboard_event_hub
+from app.core.security import validate_session_encryption_key
+
+
+def _is_placeholder_secret(value: str) -> bool:
+    normalized = value.strip().lower()
+    return (
+        len(normalized) < 32
+        or normalized.startswith(("replace", "change-me", "your_", "your-"))
+    )
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if settings.app_env == "production":
+        if _is_placeholder_secret(settings.jwt_secret):
+            raise RuntimeError("Set a random JWT_SECRET of at least 32 characters before production startup")
+        if not settings.cookie_secure:
+            raise RuntimeError("Set COOKIE_SECURE=true when APP_ENV=production")
+        if not settings.session_encryption_key:
+            raise RuntimeError("Set SESSION_ENCRYPTION_KEY to a dedicated Fernet key in production")
+        if settings.session_encryption_key == settings.jwt_secret:
+            raise RuntimeError("SESSION_ENCRYPTION_KEY must be different from JWT_SECRET")
+        validate_session_encryption_key()
+        if (
+            _is_placeholder_secret(settings.admin_session_secret)
+            or settings.admin_session_secret == settings.jwt_secret
+        ):
+            raise RuntimeError(
+                "Set ADMIN_SESSION_SECRET to a random secret of at least 32 characters, different from JWT_SECRET"
+            )
+        if settings.dev_auth_bypass:
+            raise RuntimeError("Set DEV_AUTH_BYPASS=false in production")
+        if not settings.sql_agent_database_url.strip():
+            raise RuntimeError(
+                "Set SQL_AGENT_DATABASE_URL to a dedicated read-only catalog account in production"
+            )
+    for directory in [settings.data_dir, settings.media_dir, settings.uploads_dir, settings.barcodes_dir, settings.reports_dir]:
+        Path(directory).mkdir(parents=True, exist_ok=True)
+
+    # Apply versioned Alembic migrations before serving requests.
+    import asyncio, subprocess, sys
+    await asyncio.to_thread(subprocess.run, [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"], check=True)
+
+    import asyncio
+    last_qdrant_error = None
+    for attempt in range(30):
+        try:
+            await asyncio.to_thread(ensure_collection)
+            last_qdrant_error = None
+            break
+        except Exception as exc:
+            last_qdrant_error = exc
+            await asyncio.sleep(2)
+    if last_qdrant_error is not None:
+        raise RuntimeError("Qdrant did not become ready after 60 seconds") from last_qdrant_error
+
+    async with AsyncExitStack() as stack:
+        checkpointer = await stack.enter_async_context(
+            AsyncPostgresSaver.from_conn_string(settings.langgraph_database_url)
+        )
+        store = await stack.enter_async_context(
+            AsyncPostgresStore.from_conn_string(settings.langgraph_database_url)
+        )
+        await checkpointer.setup()
+        await store.setup()
+        app.state.checkpointer = checkpointer
+        app.state.memory_store = store
+        app.state.product_graph = build_product_graph(checkpointer, store)
+        try:
+            yield
+        finally:
+            await shutdown_internal_chat_event_hub()
+            await shutdown_dashboard_event_hub()
+            await engine.dispose()
+
+
+app = FastAPI(
+    title="AI Warehouse API",
+    version="1.0.0",
+    description="Product search by image/barcode with LangGraph, persistent chats and user memory.",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.origins,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
+)
+
+app.include_router(auth.router)
+app.include_router(admin.router)
+app.include_router(admin.realtime_router)
+app.include_router(chat.router)
+app.include_router(memory.router)
+app.include_router(products.router)
+app.include_router(dev_assistant.router)
+app.include_router(internal_chat.router)
+app.include_router(civitai_media.router)
+
+settings.media_dir.mkdir(parents=True, exist_ok=True)
+app.mount("/media", StaticFiles(directory=settings.media_dir), name="media")
+
+# Starlette-Admin is mounted at /backend-admin (kept separate from Nuxt /admin/*).
+# It uses the existing SQLAlchemy models, user table, and server-side role checks.
+install_admin_panel(app)
+
+
+@app.get("/health", tags=["Health"])
+async def health():
+    return {
+        "status": "ok",
+        "service": "ai-warehouse-backend",
+        "providers": {
+            "chat": settings.chat_provider,
+            "chat_model": settings.chat_model,
+            "vision": settings.vision_provider,
+            "vision_model": settings.vision_model,
+            "vision_structured_output_model": settings.cloudflare_structured_output_model,
+            "image_generation": settings.image_generation_provider,
+            "image_generation_model": settings.image_generation_model,
+            "image_generation_fallback": settings.image_generation_fallback_provider,
+            "image_search": settings.image_search_backend,
+        },
+    }

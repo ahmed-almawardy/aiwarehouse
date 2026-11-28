@@ -1,0 +1,59 @@
+name: Deploy staging
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [staging]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref (branch, tag, or commit SHA) to deploy
+        required: true
+        default: staging
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Select tested revision
+        id: revision
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_run" ]]; then
+            echo "sha=${{ github.event.workflow_run.head_sha }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "sha=${{ inputs.ref }}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Deploy over SSH
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_SHA: ${{ steps.revision.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${DEPLOY_HOST:?Set staging environment variable DEPLOY_HOST}"
+          : "${DEPLOY_USER:?Set staging environment variable DEPLOY_USER}"
+          : "${DEPLOY_PATH:?Set staging environment variable DEPLOY_PATH}"
+          : "${DEPLOY_SSH_KEY:?Set staging secret DEPLOY_SSH_KEY}"
+          : "${DEPLOY_KNOWN_HOSTS:?Set staging secret DEPLOY_KNOWN_HOSTS to the pinned SSH host key}"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
+            "set -e; cd '$DEPLOY_PATH'; git fetch origin '$DEPLOY_SHA'; git checkout --detach '$DEPLOY_SHA'; COMPOSE_PROJECT_NAME=catalogai-staging docker compose -f docker-compose.yml -f docker-compose.staging.yml up -d --build --remove-orphans; COMPOSE_PROJECT_NAME=catalogai-staging docker compose -f docker-compose.yml -f docker-compose.staging.yml exec -T api python -c 'import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:8000/health\", timeout=5)'; COMPOSE_PROJECT_NAME=catalogai-staging docker compose -f docker-compose.yml -f docker-compose.staging.yml exec -T nginx nginx -t"

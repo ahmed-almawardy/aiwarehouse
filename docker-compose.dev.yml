@@ -1,0 +1,15 @@
+# Local Nuxt development override. Keep PostgreSQL and Qdrant private to Docker;
+# publish only the API on loopback so the host Nuxt dev server can reach it.
+services:
+  api:
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      FRONTEND_ORIGINS: ${FRONTEND_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+    command: [ "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload","--proxy-headers", "--forwarded-allow-ips=*" ]
+    volumes:
+      - ./backend/data:/app/data
+      - ./backend/app:/app/app
+      - ./backend/alembic:/app/alembic
+      - ./backend/scripts:/app/scripts
+      - model_cache:/models

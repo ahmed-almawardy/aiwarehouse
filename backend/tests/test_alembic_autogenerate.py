@@ -1,0 +1,164 @@
+from pathlib import Path
+
+from alembic.autogenerate import compare_metadata, produce_migrations
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
+from sqlalchemy import Column, MetaData, String, create_engine
+from sqlalchemy.sql.schema import CheckConstraint
+
+from app.db.base import Base
+import app.models  # noqa: F401 - populate Base.metadata
+
+
+BACKEND = Path(__file__).parents[1]
+
+
+def test_alembic_environment_loads_all_orm_models_for_autogenerate():
+    env_source = (BACKEND / "alembic" / "env.py").read_text(encoding="utf-8")
+    assert "target_metadata = Base.metadata" in env_source
+    assert "import app.models" in env_source
+    assert "compare_type=True" in env_source
+    assert "compare_server_default=True" in env_source
+    assert len(Base.metadata.tables) >= 15
+
+
+def test_revision_graph_has_one_head_and_contains_schema_revisions():
+    config = Config(str(BACKEND / "alembic.ini"))
+    config.set_main_option("script_location", str(BACKEND / "alembic"))
+    scripts = ScriptDirectory.from_config(config)
+    assert scripts.get_heads() == ["20261122_0009"]
+    revisions = {revision.revision for revision in scripts.walk_revisions()}
+    assert {
+        "20261122_0001", "20261122_0002", "20261122_0003", "20261122_0004",
+        "20261122_0005", "20261122_0006", "20261122_0007", "20261122_0008", "20261122_0009"
+    }.issubset(revisions)
+
+
+def _portable_copy(source_metadata: MetaData) -> MetaData:
+    """Copy ORM metadata for SQLite autogenerate smoke tests.
+
+    PostgreSQL-only regex CHECK constraints are removed from the temporary
+    copies; PostgreSQL integration runs retain and validate those constraints.
+    """
+    copied = MetaData()
+    for table in source_metadata.sorted_tables:
+        table.to_metadata(copied)
+    for table in copied.tables.values():
+        for constraint in list(table.constraints):
+            if isinstance(constraint, CheckConstraint) and "~" in str(constraint.sqltext):
+                table.constraints.remove(constraint)
+    return copied
+
+
+def test_autogenerate_detects_a_new_column_in_catalogai_orm_metadata():
+    """Exercise Alembic's comparison engine against the project's ORM tables."""
+    engine = create_engine("sqlite:///:memory:")
+    database_metadata = _portable_copy(Base.metadata)
+    database_metadata.create_all(engine)
+
+    changed_model_metadata = _portable_copy(Base.metadata)
+    changed_model_metadata.tables["products"].append_column(
+        Column("autogenerate_probe", String(80), nullable=True)
+    )
+    with engine.connect() as connection:
+        migration_context = MigrationContext.configure(
+            connection,
+            # SQLite represents PostgreSQL UUID differently; PostgreSQL env.py
+            # uses both comparisons as True in actual deployments.
+            opts={"compare_type": False, "compare_server_default": False},
+        )
+        differences = compare_metadata(migration_context, changed_model_metadata)
+        generated = produce_migrations(migration_context, changed_model_metadata)
+    engine.dispose()
+
+    added_columns = [item for item in differences if item[0] == "add_column"]
+    assert len(added_columns) == 1
+    assert added_columns[0][2] == "products"
+    assert added_columns[0][3].name == "autogenerate_probe"
+    assert generated.upgrade_ops.is_empty() is False
+
+
+def test_legacy_startup_sql_migration_module_and_schema_create_all_are_removed():
+    assert not (BACKEND / "app" / "db" / "migrations.py").exists()
+    for folder in (BACKEND / "app", BACKEND / "scripts"):
+        for path in folder.rglob("*.py"):
+            assert "Base.metadata.create_all" not in path.read_text(encoding="utf-8"), path
+
+
+def test_legacy_data_migration_uses_alembic_operations_and_sqlalchemy_core():
+    revision = (BACKEND / "alembic" / "versions" / "20261122_0003_legacy_schema_reconciliation.py").read_text(encoding="utf-8")
+    assert "op.add_column" in revision
+    assert "op.alter_column" in revision
+    assert "op.create_check_constraint" in revision
+    assert "op.create_foreign_key" in revision
+    assert "insert(props).from_select" in revision
+    assert "update(users)" in revision
+    assert "pg_insert(merchants)" in revision
+    assert "CREATE TABLE" not in revision
+    assert "ALTER TABLE" not in revision
+
+
+def test_latest_revision_reinstalls_product_notification_trigger_for_existing_0002_databases():
+    revision = (BACKEND / "alembic" / "versions" / "20261122_0004_product_audit_triggers.py").read_text(encoding="utf-8")
+    assert "CREATE OR REPLACE FUNCTION catalogai_notify_product_change()" in revision
+    assert "CREATE TRIGGER trg_catalogai_product_notifications" in revision
+    assert "DROP TRIGGER IF EXISTS trg_catalogai_product_notifications ON products" in revision
+
+
+def test_frozen_baseline_contains_all_preapproval_orm_tables_and_columns():
+    import ast
+
+    baseline = ast.parse((BACKEND / "alembic" / "versions" / "20261122_0001_catalogai_baseline.py").read_text(encoding="utf-8"))
+    created = {}
+    for node in ast.walk(baseline):
+        if not isinstance(node, ast.If) or not isinstance(node.test, ast.Compare):
+            continue
+        if not isinstance(node.test.left, ast.Constant) or not isinstance(node.test.left.value, str):
+            continue
+        table_name = node.test.left.value
+        for call in ast.walk(node):
+            if not (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Attribute)
+                and call.func.attr == "create_table"
+                and call.args
+                and isinstance(call.args[0], ast.Constant)
+                and call.args[0].value == table_name
+            ):
+                continue
+            created[table_name] = {
+                arg.args[0].value
+                for arg in call.args[1:]
+                if isinstance(arg, ast.Call)
+                and isinstance(arg.func, ast.Attribute)
+                and arg.func.attr == "Column"
+                and arg.args
+                and isinstance(arg.args[0], ast.Constant)
+            }
+
+    # The approval request and chat tables are later revisions, not part of the frozen baseline.
+    expected_tables = set(Base.metadata.tables) - {
+        "product_creation_requests", "internal_chat_rooms", "internal_chat_messages"
+    }
+    assert set(created) == expected_tables
+    for table_name in expected_tables:
+        expected_columns = set(Base.metadata.tables[table_name].columns.keys())
+        if table_name == "users":
+            # is_superadmin is added by 0002, phone by 0005 and activation by 0006.
+            expected_columns.remove("is_superadmin")
+            expected_columns.remove("phone")
+            expected_columns.remove("is_active")
+        assert created[table_name] == expected_columns, table_name
+
+
+def test_websocket_realtime_migration_uses_one_ddl_command_per_execute():
+    """asyncpg prepared statements reject multiple top-level DDL commands."""
+    revision = (BACKEND / "alembic" / "versions" / "20261122_0009_websocket_realtime_rpc_events.py").read_text(encoding="utf-8")
+    upgrade_source = revision.split("\ndef downgrade()", 1)[0]
+    assert upgrade_source.count("DROP TRIGGER IF EXISTS") == 3
+    assert upgrade_source.count("CREATE TRIGGER") == 3
+    # Every DROP and CREATE is a distinct Alembic execution call.
+    assert upgrade_source.count("op.execute(sa.text(") >= 8
+    assert "DROP TRIGGER IF EXISTS trg_catalogai_realtime_notification_insert ON admin_notifications;\n        CREATE TRIGGER" not in revision
+    assert "DROP TRIGGER IF EXISTS trg_catalogai_realtime_chat_message ON chat_messages;\n        CREATE TRIGGER" not in revision

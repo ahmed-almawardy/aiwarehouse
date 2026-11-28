@@ -1,0 +1,58 @@
+"""Dependency-free checks for Alembic migration chain integrity."""
+import ast
+from pathlib import Path
+
+MIGRATIONS = Path(__file__).parent.parent / "alembic" / "versions"
+
+
+def _metadata(path):
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    data = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id in ("revision", "down_revision"):
+                    data[target.id] = ast.literal_eval(node.value)
+    return data
+
+
+def test_migration_revisions_unique_and_parents_present():
+    files = list(MIGRATIONS.glob("*.py"))
+    metadata = {path: _metadata(path) for path in files}
+    revisions = [m.get("revision") for m in metadata.values()]
+    assert all(revisions), "Migration missing revision identifier"
+    assert len(revisions) == len(set(revisions)), "Duplicate migration revision"
+    known = set(revisions)
+    for meta in metadata.values():
+        parent = meta.get("down_revision")
+        parents = parent if isinstance(parent, tuple) else (parent,)
+        for value in parents:
+            if value is not None:
+                assert value in known, f"Missing migration parent: {value}"
+
+
+def test_migration_chain_has_one_head():
+    metadata = [_metadata(path) for path in MIGRATIONS.glob("*.py")]
+    revisions = {m["revision"] for m in metadata}
+    parents = set()
+    for m in metadata:
+        parent = m.get("down_revision")
+        if isinstance(parent, tuple):
+            parents.update(parent)
+        elif parent:
+            parents.add(parent)
+    assert revisions - parents == {"20261122_0009"}, "Unexpected migration head(s)"
+
+
+def test_legacy_revision_anchor_is_the_parent_of_the_current_baseline():
+    metadata = {
+        _metadata(path)["revision"]: _metadata(path)
+        for path in MIGRATIONS.glob("*.py")
+    }
+    assert metadata["ec8eda4248b3"]["down_revision"] is None
+    assert metadata["20261122_0001"]["down_revision"] == "ec8eda4248b3"
+
+
+def test_migrations_are_valid_python():
+    for path in MIGRATIONS.glob("*.py"):
+        ast.parse(path.read_text(encoding="utf-8"))

@@ -1,0 +1,899 @@
+"""Batch-aware, merchant-scoped inventory operations.
+
+A barcode identifies one Product. Every distinct price/color/currency batch
+is represented by ProductProp. ProductProp.quantity stores the batch's total
+units, whether unassigned or allocated. Merchant balances and stock movements
+reference a ProductProp only after an explicit stock allocation. Product.quantity
+is the aggregate across all ProductProp quantities, not just merchant balances.
+"""
+from __future__ import annotations
+
+import re
+from decimal import Decimal, InvalidOperation
+from datetime import datetime, timezone
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.db.repo import get_product_merchant_stock_forupdate
+from app.models.entities import (
+    Merchant, Product, ProductProp, ProductMerchantStock, StockMovement,
+)
+from app.services.product_command_rules import resolve_color_hex
+
+
+def _normalize_identifier(value: str) -> str:
+    return " ".join((value or "").strip().casefold().split())
+
+
+def serialize_inventory_value_totals(rows) -> list[dict[str, str]]:
+    """Serialize aggregated on-hand values without mixing currencies.
+
+    Each input row is (currency, SUM(price * remaining_quantity)). Decimal is
+    retained through the calculation and output is always two fractional digits.
+    """
+    totals: dict[str, Decimal] = {}
+    for currency, amount in rows:
+        code = str(currency or "EGP").strip().upper()
+        if not code:
+            code = "EGP"
+        value = Decimal(str(amount or 0))
+        if not value.is_finite():
+            raise ValueError(f"Invalid inventory value for currency {code}.")
+        totals[code] = totals.get(code, Decimal("0.00")) + value
+    return [
+        {"currency": currency, "amount": format(amount.quantize(Decimal("0.01")), ".2f")}
+        for currency, amount in sorted(totals.items())
+    ]
+
+
+def validate_price(value) -> Decimal:
+    try:
+        amount = Decimal(str(value)).quantize(Decimal("0.01"))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise ValueError("Batch price must be a valid money amount.") from exc
+    if not amount.is_finite() or amount < 0 or amount > Decimal("9999999999.99"):
+        raise ValueError("Batch price must fit NUMERIC(12,2) and cannot be negative.")
+    return amount
+
+
+def validate_color(color_name: str, color_hex: str) -> tuple[str, str]:
+    name = (color_name or "").strip()
+    code = (color_hex or "").strip().upper()
+    if not name or len(name) > 80:
+        raise ValueError("Every ProductProp requires a color name (1-80 characters).")
+    if not re.fullmatch(r"#[0-9A-F]{6}", code):
+        raise ValueError("Every ProductProp requires a valid color hex value in #RRGGBB format.")
+    return name, code
+
+
+def validate_currency(currency: str) -> str:
+    code = (currency or "").strip().upper()
+    if not re.fullmatch(r"[A-Z]{3}", code):
+        raise ValueError("Currency must be a three-letter ISO-style currency code, such as EGP.")
+    return code
+
+
+async def resolve_active_merchant(db: AsyncSession, identifier: str | UUID) -> Merchant | None:
+    raw = str(identifier).strip()
+    try:
+        merchant_uuid = UUID(raw)
+    except (ValueError, TypeError, AttributeError):
+        merchant_uuid = None
+    stmt = select(Merchant).where(Merchant.is_active.is_(True))
+    if merchant_uuid:
+        stmt = stmt.where(Merchant.id == merchant_uuid)
+    else:
+        normalized = _normalize_identifier(raw)
+        if not normalized:
+            return None
+        stmt = stmt.where(
+            (func.lower(Merchant.slug) == normalized.replace(" ", "-"))
+            | (func.lower(Merchant.name) == normalized)
+        )
+    return await db.scalar(stmt)
+
+
+async def get_product_prop(db: AsyncSession, product_id: UUID, prop_id: UUID, *, for_update: bool = False) -> ProductProp | None:
+    statement = select(ProductProp).where(
+        ProductProp.id == prop_id,
+        ProductProp.product_id == product_id,
+    )
+    if for_update:
+        statement = statement.with_for_update()
+    return await db.scalar(statement)
+
+
+async def oldest_product_prop(
+    db: AsyncSession,
+    product_id: UUID,
+    *,
+    merchant_id: UUID | None = None,
+    available_only: bool = False,
+    for_update: bool = False,
+) -> ProductProp | None:
+    """Return FIFO batch. When merchant is given, choose its oldest available batch."""
+    statement = select(ProductProp).where(ProductProp.product_id == product_id)
+    if merchant_id is not None:
+        statement = statement.join(
+            ProductMerchantStock,
+            ProductMerchantStock.product_prop_id == ProductProp.id,
+        ).where(ProductMerchantStock.merchant_id == merchant_id)
+        if available_only:
+            statement = statement.where(ProductMerchantStock.quantity > 0)
+    statement = statement.order_by(ProductProp.created_at.asc(), ProductProp.id.asc()).limit(1)
+    if for_update:
+        statement = statement.with_for_update()
+    return await db.scalar(statement)
+
+
+async def find_matching_product_prop(
+    db: AsyncSession,
+    product_id: UUID,
+    *,
+    price=None,
+    color_name: str | None = None,
+    color_hex: str | None = None,
+    currency: str | None = None,
+    for_update: bool = False,
+) -> ProductProp | None:
+    """Find the oldest batch matching the attributes explicitly supplied by a stock command.
+
+    At least one selector must be provided. If several receipts share identical
+    attributes, FIFO chooses the oldest matching ProductProp.
+    """
+    if all(value is None for value in (price, color_name, color_hex, currency)):
+        raise ValueError("Provide a price, color, currency or ProductProp ID to select a batch.")
+
+    statement = select(ProductProp).where(ProductProp.product_id == product_id)
+    if price is not None:
+        statement = statement.where(ProductProp.price == validate_price(price))
+    if color_hex is not None:
+        code = str(color_hex).strip().upper()
+        if not re.fullmatch(r"#[0-9A-F]{6}", code):
+            raise ValueError("Color selector must be a valid #RRGGBB value.")
+        statement = statement.where(func.upper(ProductProp.color_hex) == code)
+    if color_name is not None:
+        name = " ".join(str(color_name).strip().casefold().split())
+        # extract_color_and_merchant uses the HEX token itself as a fallback
+        # name when a user specifies only #RRGGBB. In that case HEX is the
+        # complete selector; otherwise require both supplied name and HEX.
+        if name.startswith("#") and color_hex is not None:
+            name = ""
+        if name:
+            statement = statement.where(func.lower(func.trim(ProductProp.color_name)) == name)
+        elif color_hex is None:
+            raise ValueError("Color selector cannot be empty.")
+    if currency is not None:
+        statement = statement.where(ProductProp.currency == validate_currency(currency))
+
+    statement = statement.order_by(ProductProp.created_at.asc(), ProductProp.id.asc()).limit(1)
+    if for_update:
+        statement = statement.with_for_update()
+    return await db.scalar(statement)
+
+
+async def _apply_single_batch_delta(
+    db: AsyncSession,
+    product: Product,
+    prop: ProductProp,
+    merchant: Merchant,
+    quantity_delta: int,
+    actor_user_id: str | UUID | None,
+    note: str | None,
+    movement_type: str,
+    price: Decimal | None = None,
+) -> dict:
+    """creates productstockmerchant and stockmovement"""
+
+    balance: ProductMerchantStock = await get_product_merchant_stock_forupdate(db, prop, merchant)
+    print(f'TR-{dir(balance)=}')
+    before = int(balance.quantity) if balance else 0
+    print(f'TR1-{before=}')
+    after = before + quantity_delta
+    print(f'TR2-{quantity_delta=}')
+    print(f'TR3-{after=}')
+    if after < 0:
+        raise ValueError(
+            f"Cannot remove {-quantity_delta} unit(s) from batch {prop.id} at {merchant.name}; only {before} are allocated there."
+        )
+    prop_after = int(prop.quantity or 0) + quantity_delta
+    print(f'TR4-{prop.quantity=}')
+    print(f'TR5-{prop_after=}')
+    product_after = int(product.quantity or 0) + quantity_delta
+    print(f'TR6-{product_after=}')
+    if prop_after < 0 or product_after < 0 or product_after > 2_147_483_647:
+        raise ValueError("The resulting batch or product quantity is outside the supported range.")
+
+    merchant_price = price or prop.price
+    if balance is None:
+        if quantity_delta < 0: raise ValueError(f"No inventory for this batch is allocated to {merchant.name}.")
+        balance = ProductMerchantStock(
+            product_id=product.id,
+            product_prop_id=prop.id,
+            merchant_id=merchant.id,
+            quantity=before,
+            sale_price=merchant_price
+        )
+        db.add(balance)
+    else:
+        balance.quantity = before
+        balance.sale_price = merchant_price
+
+    prop.quantity = prop_after
+    product.quantity = product_after
+    # Legacy fields are a summary of the newest batch. Query explicitly rather
+    # than touching a possibly-unloaded async relationship (which would lazy-load
+    # outside SQLAlchemy's async greenlet context).
+    newest_id = await db.scalar(
+        select(ProductProp.id).where(ProductProp.product_id == product.id)
+        .order_by(ProductProp.created_at.desc(), ProductProp.id.desc()).limit(1)
+    )
+    if newest_id == prop.id:
+        product.price = prop.price # to remove
+        product.color_name = prop.color_name
+        product.color_hex = prop.color_hex
+
+    actor_uuid = UUID(str(actor_user_id)) if actor_user_id else None
+    movement = StockMovement(
+        product_id=product.id,
+        product_prop_id=prop.id,
+        merchant_id=merchant.id,
+        quantity_delta=quantity_delta,
+        quantity_before=before,
+        quantity_after=after,
+        movement_type=movement_type,
+        note=(note or "").strip()[:1000] or None,
+        actor_user_id=actor_uuid,
+    )
+    db.add(movement)
+    await db.flush()
+    return {
+        "product_id": str(product.id),
+        "product_prop_id": str(prop.id),
+        "merchant_id": str(merchant.id),
+        "merchant_name": merchant.name,
+        "price": format(merchant_price, ".2f"),
+        "color_name": prop.color_name,
+        "color_hex": prop.color_hex,
+        "currency": prop.currency,
+        "quantity_before": before,
+        "quantity_after": after,
+        "quantity_delta": quantity_delta,
+        "batch_quantity": prop_after,
+        "product_quantity": product_after,
+        "movement_id": str(movement.id),
+    }
+
+
+async def create_product_prop_batch(
+    db: AsyncSession,
+    product: Product,
+    *,
+    price,
+    quantity: int,
+    color_name: str,
+    color_hex: str,
+    currency: str = "EGP",
+    merchant_identifier: str | UUID | None = None,
+    actor_user_id: str | UUID | None = None,
+    note: str | None = None,
+    movement_type: str = "batch_received",
+) -> ProductProp:
+    """Create a batch without a merchant by default.
+
+    Product/product-batch creation leaves its quantity unassigned. Only an
+    explicit stock-receipt caller passes merchant_identifier to allocate the
+    new batch directly to the receiving merchant.
+    """
+    amount = validate_price(price)
+    quantity = int(quantity)
+    if quantity < 0 or quantity > 2_147_483_647:
+        raise ValueError("Batch quantity must be a non-negative whole number.")
+    name, color = validate_color(color_name, color_hex)
+    currency_code = validate_currency(currency)
+    # Product/batch creation is not a merchant stocking operation. Without a
+    # merchant, the entered quantity remains unallocated and can be assigned
+    # later from the dedicated stock workflow. When a merchant is supplied,
+    # this helper is being used by an explicit stock receipt and allocates it.
+    prop = ProductProp(
+        product_id=product.id,
+        price=amount,
+        quantity=0,
+        color_name=name,
+        color_hex=color,
+        currency=currency_code,
+    )
+    db.add(prop)
+    await db.flush()
+    product.price = amount
+    product.color_name = name
+    product.color_hex = color
+    if quantity > 0 and merchant_identifier:
+        # Explicit stock receipt: the newly created batch is allocated directly
+        # to the receiving merchant and increases the catalog aggregate.
+        await apply_merchant_stock_delta(
+            db, product,
+            merchant_identifier=merchant_identifier,
+            quantity_delta=quantity,
+            product_prop_id=prop.id,
+            actor_user_id=actor_user_id,
+            note=note or "Opening quantity received at merchant.",
+            movement_type=movement_type,
+            price=price
+        )
+    elif quantity > 0:
+        # Catalog creation/batch metadata entry: keep the quantity on the batch
+        # but do not assign it to a merchant until the user performs stocking.
+        product_after = int(product.quantity or 0) + quantity
+        if product_after > 2_147_483_647:
+            raise ValueError("The resulting product quantity is outside the supported range.")
+        prop.quantity = quantity
+        product.quantity = product_after
+    return prop
+
+
+async def allocate_unassigned_stock(
+    db: AsyncSession,
+    product: Product,
+    *,
+    merchant_identifier: str | UUID,
+    quantity: int,
+    actor_user_id: str | UUID | None,
+    product_prop_id: str | UUID | None = None,
+    note: str | None = None,
+) -> dict:
+    """Allocate already-recorded, unassigned batch quantity to a merchant.
+
+    This operation changes merchant balances only. ProductProp.quantity and
+    Product.quantity remain unchanged because the units were recorded when
+    the product/batch was created. FIFO applies across oldest batches unless
+    a specific ProductProp is selected.
+    """
+    if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0:
+        raise ValueError("Stock allocation quantity must be a positive whole number.")
+    merchant = await resolve_active_merchant(db, merchant_identifier)
+    if merchant is None:
+        raise ValueError("Select an active merchant/dealer before stocking the product.")
+
+    if product_prop_id is not None:
+        try:
+            selected_id = UUID(str(product_prop_id))
+        except (ValueError, TypeError) as exc:
+            raise ValueError("Invalid ProductProp batch identifier.") from exc
+        selected = await get_product_prop(db, product.id, selected_id, for_update=True)
+        if selected is None:
+            raise ValueError("The selected ProductProp batch does not belong to this product.")
+        props = [selected]
+    else:
+        props = (await db.scalars(
+            select(ProductProp).where(ProductProp.product_id == product.id)
+            .order_by(ProductProp.created_at.asc(), ProductProp.id.asc())
+            .with_for_update()
+        )).all()
+
+    # Build the allocation plan first so an insufficient unassigned balance
+    # fails before any rows are mutated. Parent product locking in the API/chat
+    # paths serializes allocations for the same product.
+    remaining = quantity
+    plan: list[tuple[ProductProp, int]] = []
+    for prop in props:
+        allocated = await db.scalar(
+            select(func.coalesce(func.sum(ProductMerchantStock.quantity), 0))
+            .where(ProductMerchantStock.product_prop_id == prop.id)
+        )
+        unassigned = max(int(prop.quantity or 0) - int(allocated or 0), 0)
+        take = min(unassigned, remaining)
+        if take > 0:
+            plan.append((prop, take))
+            remaining -= take
+        if remaining == 0:
+            break
+    if remaining > 0:
+        available = quantity - remaining
+        raise ValueError(
+            f"Only {available} unassigned unit(s) are available for this product/batch; "
+            f"{quantity} were requested. Create a new batch when receiving new stock."
+        )
+
+    items: list[dict] = []
+    for prop, take in plan:
+        balance = await db.scalar(
+            select(ProductMerchantStock)
+            .where(
+                ProductMerchantStock.product_prop_id == prop.id,
+                ProductMerchantStock.merchant_id == merchant.id,
+            )
+            .with_for_update()
+        )
+        before = int(balance.quantity) if balance else 0
+        after = before + take
+        if balance is None:
+            balance = ProductMerchantStock(
+                product_id=product.id, product_prop_id=prop.id,
+                merchant_id=merchant.id, quantity=after, sale_price=prop.price
+            )
+            db.add(balance)
+        else:
+            balance.quantity = after
+            balance.sale_price = prop.price
+        try:
+            actor_uuid = UUID(str(actor_user_id)) if actor_user_id else None
+        except (ValueError, TypeError):
+            actor_uuid = None
+        movement = StockMovement(
+            product_id=product.id, product_prop_id=prop.id, merchant_id=merchant.id,
+            quantity_delta=take, quantity_before=before, quantity_after=after,
+            movement_type="stock_allocation",
+            note=(note or "Allocated previously unassigned product quantity to merchant.").strip()[:1000],
+            actor_user_id=actor_uuid,
+        )
+        db.add(movement)
+        items.append({
+            "product_id": str(product.id), "product_prop_id": str(prop.id),
+            "merchant_id": str(merchant.id), "merchant_name": merchant.name,
+            "price": format(prop.price, ".2f"), "color_name": prop.color_name,
+            "color_hex": prop.color_hex, "currency": prop.currency,
+            "quantity_before": before, "quantity_after": after,
+            "quantity_delta": take, "batch_quantity": int(prop.quantity or 0),
+            "product_quantity": int(product.quantity or 0),
+            "unassigned_quantity_after": int(prop.quantity or 0) - (int(allocated or 0) + take),
+            "movement_id": str(movement.id),
+        })
+
+    await db.flush()
+    return {
+        "product_id": str(product.id), "merchant_id": str(merchant.id),
+        "merchant_name": merchant.name, "quantity_delta": quantity,
+        "product_quantity": int(product.quantity or 0),
+        "fifo_applied": product_prop_id is None, "items": items,
+        **(items[0] if len(items) == 1 else {}),
+    }
+
+
+async def sell_unassigned_stock_to_merchant(
+    db: AsyncSession,
+    product: Product,
+    *,
+    merchant_identifier: str | UUID,
+    quantity: int | None = None,
+    color_name: str | None = None,
+    color_hex: str | None = None,
+    price=None,
+    currency: str | None = None,
+    actor_user_id: str | UUID | None = None,
+    note: str | None = None,
+) -> dict:
+    """Move unassigned product batches to a merchant using deterministic FIFO.
+
+    Semantics:
+    - No quantity/no colour: move the oldest batch with unassigned stock in full.
+    - No quantity/colour: move all unassigned batches matching that colour.
+    - Quantity supplied: move exactly that amount FIFO, optionally colour-filtered.
+    - Price supplied: update the price on each affected batch; omitted currency
+      defaults to EGP. Without a new price, existing batch prices/currencies stay.
+
+    Product and ProductProp quantities remain the catalog aggregate; only the
+    merchant balance and append-only stock ledger record the allocation.
+    The caller owns the transaction and must commit only after success.
+    """
+    locked_product = await db.scalar(
+        select(Product).where(Product.id == product.id).with_for_update()
+    )
+    if locked_product is None:
+        raise ValueError("Product was not found; no stock was moved.")
+
+    merchant = await resolve_active_merchant(db, merchant_identifier)
+    if merchant is None:
+        raise ValueError("The requested merchant is not present or is inactive. No stock was moved.")
+
+    if quantity is not None and (
+        not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0
+    ):
+        raise ValueError("Sell quantity must be a positive whole number.")
+
+    requested_price = validate_price(price) if price is not None else None
+    requested_currency = validate_currency(currency or "EGP") if requested_price is not None else None
+    wanted_color = " ".join((color_name or "").strip().casefold().split()) or None
+    wanted_hex = (color_hex or "").strip().upper() or None
+    if wanted_hex and not re.fullmatch(r"#[0-9A-F]{6}", wanted_hex):
+        raise ValueError("The requested colour code is invalid. No stock was moved.")
+    if wanted_hex and wanted_color:
+        canonical_hex = resolve_color_hex(wanted_color)
+        if canonical_hex and canonical_hex != wanted_hex:
+            raise ValueError(
+                "The requested colour name and HEX code conflict. Clarify the intended colour; no stock was moved."
+            )
+
+    props = (await db.scalars(
+        select(ProductProp).where(ProductProp.product_id == locked_product.id)
+        .order_by(ProductProp.created_at.asc(), ProductProp.id.asc())
+        .with_for_update()
+    )).all()
+    if not props:
+        raise ValueError("This product has no inventory batches. No stock was moved.")
+
+    inventory: list[tuple[ProductProp, int]] = []
+    available_colors: dict[str, str] = {}
+    for prop in props:
+        allocated = await db.scalar(
+            select(func.coalesce(func.sum(ProductMerchantStock.quantity), 0))
+            .where(ProductMerchantStock.product_prop_id == prop.id)
+        )
+        unassigned = max(int(prop.quantity or 0) - int(allocated or 0), 0)
+        if unassigned > 0:
+            inventory.append((prop, unassigned))
+            label = (prop.color_name or "Unknown").strip()
+            key = (prop.color_hex or label).strip().upper()
+            available_colors.setdefault(key, label)
+
+    def matches_color(prop: ProductProp) -> bool:
+        prop_name = " ".join(
+            (prop.color_name or "").strip().casefold().split()
+        ) or None
+
+        prop_hex = (
+                str(prop.color_hex or "").strip().upper() or None
+        )
+
+        # An explicitly requested color name takes priority.
+        # This prevents an incorrectly extracted HEX value from
+        # rejecting a batch whose color name matches exactly.
+        if wanted_color:
+            return prop_name == wanted_color
+
+        # Use HEX only when the command has no color name.
+        if wanted_hex:
+            return prop_hex == wanted_hex
+
+        return True
+
+
+    matching = [(prop, free) for prop, free in inventory if matches_color(prop)]
+    color_label = color_name or color_hex
+    if color_label and not matching:
+        choices = ", ".join(sorted(available_colors.values(), key=str.casefold)) or "none"
+        raise ValueError(
+            f"No unassigned stock is available in colour '{color_label}'. "
+            f"Available colours: {choices}. No stock was moved."
+        )
+
+    if quantity is None:
+        # An unqualified sell targets only the oldest available batch, not every
+        # batch. A colour-qualified sell consumes every available matching batch.
+        selected = matching if color_label else matching[:1]
+        plan = [(prop, free) for prop, free in selected if free > 0]
+        total_to_move = sum(take for _prop, take in plan)
+    else:
+        available = sum(free for _prop, free in matching)
+        if available < quantity:
+            scope = f" in colour '{color_label}'" if color_label else ""
+            raise ValueError(
+                f"Only {available} unassigned unit(s) are available{scope}; "
+                f"you requested {quantity}. No stock was moved."
+            )
+        remaining = quantity
+        plan: list[tuple[ProductProp, int]] = []
+        for prop, free in matching:
+            take = min(free, remaining)
+            if take:
+                plan.append((prop, take))
+                remaining -= take
+            if remaining == 0:
+                break
+        total_to_move = quantity
+
+    if not plan or total_to_move <= 0:
+        raise ValueError("No unassigned stock is available to move to this merchant.")
+
+    newest_prop_id = props[-1].id
+    unassigned_by_prop = {prop.id: free for prop, free in inventory}
+    items: list[dict] = []
+    for prop, take in plan:
+        if requested_price is not None:
+            prop.price = requested_price
+            prop.currency = requested_currency
+            if prop.id == newest_prop_id:
+                locked_product.price = requested_price
+
+        balance = await db.scalar(
+            select(ProductMerchantStock).where(
+                ProductMerchantStock.product_prop_id == prop.id,
+                ProductMerchantStock.merchant_id == merchant.id,
+            ).with_for_update()
+        )
+        before = int(balance.quantity) if balance else 0
+        after = before + take
+        if balance is None:
+            balance = ProductMerchantStock(
+                product_id=locked_product.id, product_prop_id=prop.id,
+                merchant_id=merchant.id, quantity=after,
+            )
+            db.add(balance)
+        else:
+            balance.quantity = after
+
+        try:
+            actor_uuid = UUID(str(actor_user_id)) if actor_user_id else None
+        except (ValueError, TypeError):
+            actor_uuid = None
+        movement = StockMovement(
+            product_id=locked_product.id, product_prop_id=prop.id,
+            merchant_id=merchant.id, quantity_delta=take,
+            quantity_before=before, quantity_after=after,
+            movement_type="marketplace_sale",
+            note=(note or "Allocated unassigned batch stock to merchant through sell command.").strip()[:1000],
+            actor_user_id=actor_uuid,
+        )
+        db.add(movement)
+        items.append({
+            "product_id": str(locked_product.id),
+            "product_prop_id": str(prop.id),
+            "merchant_id": str(merchant.id), "merchant_name": merchant.name,
+            "quantity_delta": take, "merchant_quantity_before": before,
+            "merchant_quantity_after": after,
+            "batch_quantity": int(prop.quantity or 0),
+            "unassigned_quantity_after": unassigned_by_prop[prop.id] - take,
+            "price": format(prop.price, ".2f"),
+            "currency": prop.currency, "color_name": prop.color_name,
+            "color_hex": prop.color_hex,
+            "movement_id": str(movement.id),
+        })
+
+    await db.flush()
+    return {
+        "status": "sold", "action": "sell_to_merchant",
+        "product_id": str(locked_product.id),
+        "product_name": locked_product.name,
+        "merchant_id": str(merchant.id), "merchant_name": merchant.name,
+        "quantity_moved": total_to_move,
+        "batch_selection": "color_all_fifo" if color_label and quantity is None else (
+            "oldest_batch" if quantity is None else "fifo"
+        ),
+        "price_updated": requested_price is not None,
+        "price": format(requested_price, ".2f") if requested_price is not None else None,
+        "currency": requested_currency,
+        "items": items,
+    }
+
+
+async def apply_merchant_stock_delta(
+    db: AsyncSession,
+    product: Product,
+    *,
+    merchant_identifier: str | UUID,
+    quantity_delta: int,
+    actor_user_id: str | UUID | None,
+    product_prop_id: str | UUID | None = None,
+    note: str | None = None,
+    movement_type: str = "stock_adjustment",
+    price: Decimal | None = None
+) -> dict:
+    """Apply stock to one batch or use FIFO when no ProductProp was specified.
+
+    Positive receipt: increments the explicitly selected batch or oldest batch.
+    Negative removal: consumes from the oldest available batch(es) at that merchant.
+    A specified ProductProp is always honored and never silently replaced.
+    """
+    if not isinstance(quantity_delta, int) or isinstance(quantity_delta, bool) or quantity_delta == 0:
+        raise ValueError("Stock movement must be a non-zero whole number.")
+    merchant = await resolve_active_merchant(db, merchant_identifier)
+    if merchant is None: raise ValueError("Select an active merchant/dealer before changing stock.")
+
+    if product_prop_id is not None:
+        try:
+            parsed_prop_id = UUID(str(product_prop_id))
+        except (ValueError, TypeError) as exc:
+            raise ValueError("Invalid ProductProp batch identifier.") from exc
+        prop = await get_product_prop(db, product.id, parsed_prop_id, for_update=True)
+        if prop is None: raise ValueError("The selected ProductProp batch does not belong to this product.")
+        items = [await _apply_single_batch_delta(
+            db, product, prop, merchant, quantity_delta, actor_user_id, note, movement_type, price
+        )]
+    elif quantity_delta > 0:
+        prop = await oldest_product_prop(db, product.id, for_update=True)
+        if prop is None:
+            raise ValueError("This product has no ProductProp batch. Create a price/quantity/color batch first.")
+        items = [await _apply_single_batch_delta(
+            db, product, prop, merchant, quantity_delta, actor_user_id, note, movement_type, price
+        )]
+    else:
+        # FIFO outflow from the oldest batch with stock at the selected merchant.
+        stock_rows = (await db.scalars(
+            select(ProductMerchantStock)
+            .where(
+                ProductMerchantStock.product_id == product.id,
+                ProductMerchantStock.merchant_id == merchant.id,
+                ProductMerchantStock.quantity > 0,
+            )
+            .order_by(ProductMerchantStock.product_prop_id.asc())
+            .with_for_update()
+        )).all()
+        balances = {row.product_prop_id: int(row.quantity) for row in stock_rows}
+        props = (await db.scalars(
+            select(ProductProp)
+            .where(ProductProp.id.in_(list(balances.keys())))
+            .order_by(ProductProp.created_at.asc(), ProductProp.id.asc())
+            .with_for_update()
+        )).all() if balances else []
+        remaining = -quantity_delta
+        total_available = sum(balances.values())
+        if total_available < remaining:
+            raise ValueError(
+                f"Cannot remove {remaining} unit(s) from {merchant.name}; only {total_available} are available across its batches."
+            )
+        items = []
+        for prop in props:
+            if remaining <= 0:
+                break
+            available = balances.get(prop.id, 0)
+            take = min(available, remaining)
+            if take:
+                items.append(await _apply_single_batch_delta(
+                    db, product, prop, merchant, -take, actor_user_id, note,
+                    movement_type if len(props) == 1 else "fifo_" + movement_type,
+                ))
+                remaining -= take
+    await db.flush()
+    return {
+        "merchant_id": str(merchant.id),
+        "merchant_name": merchant.name,
+        "quantity_delta": quantity_delta,
+        "product_quantity": int(product.quantity or 0),
+        "fifo_applied": product_prop_id is None and quantity_delta < 0,
+        "items": items,
+        **(items[0] if len(items) == 1 else {}),
+    }
+
+
+async def set_merchant_stock_balance(
+    db: AsyncSession,
+    product: Product,
+    *,
+    merchant_identifier: str | UUID,
+    quantity: int,
+    actor_user_id: str | UUID | None,
+    product_prop_id: str | UUID | None = None,
+    note: str | None = None,
+    price: Decimal | None = None
+) -> dict:
+    if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity < 0:
+        raise ValueError("Merchant stock quantity must be a non-negative whole number.")
+    merchant = await resolve_active_merchant(db, merchant_identifier)
+    if merchant is None:
+        raise ValueError("Select an active merchant/dealer before changing stock.")
+    if product_prop_id is not None:
+        prop = await get_product_prop(db, product.id, UUID(str(product_prop_id)), for_update=True)
+    else:
+        prop = await oldest_product_prop(db, product.id, for_update=True)
+    if prop is None:
+        raise ValueError("This product has no batch to assign stock to. Create a ProductProp first.")
+    existing = await db.scalar(select(ProductMerchantStock).where(
+        ProductMerchantStock.product_prop_id == prop.id,
+        ProductMerchantStock.merchant_id == merchant.id,
+    ).with_for_update())
+    current = int(existing.quantity) if existing else 0
+    delta = quantity - current
+    if delta == 0:
+        return {
+            "product_id": str(product.id), "product_prop_id": str(prop.id),
+            "merchant_id": str(merchant.id), "merchant_name": merchant.name,
+            "quantity_before": current, "quantity_after": current,
+            "quantity_delta": 0, "batch_quantity": int(prop.quantity or 0),
+            "product_quantity": int(product.quantity or 0), "movement_id": None,
+        }
+    if delta > 0:
+        return await allocate_unassigned_stock(
+            db, product, merchant_identifier=merchant.id, quantity=delta,
+            product_prop_id=prop.id, actor_user_id=actor_user_id, note=note,
+        )
+    return await apply_merchant_stock_delta(
+        db, product, merchant_identifier=merchant.id, product_prop_id=prop.id,
+        quantity_delta=delta, actor_user_id=actor_user_id,
+        note=note, movement_type="balance_adjustment", price=price
+    )
+
+
+async def update_product_prop_fields(
+    db: AsyncSession,
+    product: Product,
+    prop_id: UUID,
+    *,
+    price=None,
+    color_name: str | None = None,
+    color_hex: str | None = None,
+    currency: str | None = None,
+) -> ProductProp:
+    prop = await get_product_prop(db, product.id, prop_id, for_update=True)
+    if prop is None:
+        raise ValueError("ProductProp batch not found for this product.")
+    if price is not None:
+        prop.price = validate_price(price)
+    if color_name is not None or color_hex is not None:
+        prop.color_name, prop.color_hex = validate_color(
+            color_name if color_name is not None else prop.color_name,
+            color_hex if color_hex is not None else prop.color_hex,
+        )
+    if currency is not None:
+        prop.currency = validate_currency(currency)
+    prop.updated_at = datetime.now(timezone.utc)
+    newest = await db.scalar(select(ProductProp).where(
+        ProductProp.product_id == product.id
+    ).order_by(ProductProp.created_at.desc(), ProductProp.id.desc()).limit(1))
+    if newest and newest.id == prop.id:
+        product.price = prop.price
+        product.color_name = prop.color_name
+        product.color_hex = prop.color_hex
+    await db.flush()
+    return prop
+
+
+async def list_product_inventory(db: AsyncSession, product_id: UUID) -> list[dict]:
+    rows = (await db.execute(
+        select(ProductMerchantStock, Merchant, ProductProp)
+        .join(Merchant, Merchant.id == ProductMerchantStock.merchant_id)
+        .join(ProductProp, ProductProp.id == ProductMerchantStock.product_prop_id)
+        .where(ProductMerchantStock.product_id == product_id)
+        .order_by(ProductProp.created_at.asc(), Merchant.name.asc())
+    )).all()
+    return [
+        {
+            "product_prop_id": str(prop.id),
+            "price": format(prop.price, ".2f"),
+            "sale_price": format(stock.sale_price, ".2f"),
+            "currency": prop.currency,
+            "color_name": prop.color_name,
+            "color_hex": prop.color_hex,
+            "batch_created_at": prop.created_at.isoformat() if prop.created_at else None,
+            "merchant_id": str(merchant.id),
+            "merchant_name": merchant.name,
+            "merchant_slug": merchant.slug,
+            "merchant_type": merchant.merchant_type,
+            "merchant_active": merchant.is_active,
+            "quantity": int(stock.quantity),
+            "updated_at": stock.updated_at.isoformat() if stock.updated_at else None,
+        }
+        for stock, merchant, prop in rows
+    ]
+
+
+def product_prop_dict(prop: ProductProp, stocks: list[ProductMerchantStock] | None = None) -> dict:
+    stocks = stocks if stocks is not None else list(prop.merchant_stocks or [])
+    return {
+        "id": str(prop.id),
+        "product_id": str(prop.product_id),
+        "price": format(prop.price or Decimal("0.00"), ".2f"),
+        "quantity": int(prop.quantity or 0),
+        "color_name": prop.color_name,
+        "color_hex": prop.color_hex,
+        "currency": prop.currency,
+        "created_at": prop.created_at.isoformat() if prop.created_at else None,
+        "updated_at": prop.updated_at.isoformat() if prop.updated_at else None,
+        "merchant_stocks": [
+            {
+                "merchant_id": str(stock.merchant_id),
+                "quantity": int(stock.quantity),
+                "merchant_name": stock.merchant.name if stock.merchant else None,
+            }
+            for stock in stocks
+        ],
+    }
+
+
+def merchant_dict(merchant: Merchant) -> dict:
+    return {
+        "id": str(merchant.id),
+        "name": merchant.name,
+        "slug": merchant.slug,
+        "merchant_type": merchant.merchant_type,
+        "is_active": merchant.is_active,
+        "is_system": merchant.is_system,
+        "contact_name": merchant.contact_name,
+        "contact_email": merchant.contact_email,
+        "contact_phone": merchant.contact_phone,
+        "notes": merchant.notes,
+        "created_at": merchant.created_at.isoformat() if merchant.created_at else None,
+        "updated_at": merchant.updated_at.isoformat() if merchant.updated_at else None,
+    }

@@ -1,0 +1,19 @@
+CatalogAI validation summary - 2026-11-23
+
+Backend available-suite: 301 passed, 2 skipped.
+Critical branch-aware suite: 69 passed, 100.00% coverage over six explicit policy/security/schema modules.
+Whole backend coverage: 30.6% line coverage, 23.1% branch coverage (6,120 statements; 2,016 covered; 4,104 missed).
+Frontend imports: 56 imports across 29 source files passed.
+Frontend regression script: passed.
+Vidstack Nuxt CSS/plugin regression: passed.
+TypeScript/Vue syntax: 34 script blocks, 0 syntax diagnostics.
+Python compilation: passed.
+Backend internal import scan: zero unresolved internal imports.
+Shell syntax: passed.
+YAML: 7 files parsed.
+GitHub Actions shell snippets: 31 passed bash -n.
+Alembic heads: 20261122_0009 (single head).
+
+Not executed: full Nuxt typecheck/build/Playwright E2E; live PostgreSQL/Alembic/trigger/WebSocket integration; Flutter tests.
+Full pytest collection requires missing pwdlib and sqlglot packages; two Qdrant integration tests require qdrant-client. Package registry DNS was unavailable for installation.
+No package-lock.json or pubspec.lock is present; dependency resolution is therefore not fully reproducible.
