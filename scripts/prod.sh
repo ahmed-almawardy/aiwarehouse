@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
-COMPOSE=(docker compose -f ../docker-compose.yml -f ../docker-compose.prod.yml)
+COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
 
 usage() {
   cat <<'USAGE'
@@ -28,8 +28,8 @@ esac
 
 command -v docker >/dev/null 2>&1 || { echo "ERROR: Docker is required." >&2; exit 1; }
 docker compose version >/dev/null 2>&1 || { echo "ERROR: Docker Compose v2 is required." >&2; exit 1; }
-[[ -f ../.env ]] || { echo "ERROR: .env is missing. Run ./deploy.sh for first-time setup or copy .env.example to .env." >&2; exit 1; }
-[[ -f ../backend/.env ]] || { echo "ERROR: backend/.env is missing. Copy backend/.env.example to backend/.env and configure secrets." >&2; exit 1; }
+[[ -f .env ]] || { echo "ERROR: .env is missing. Run ./deploy.sh for first-time setup or copy .env.example to .env." >&2; exit 1; }
+[[ -f backend/.env ]] || { echo "ERROR: backend/.env is missing. Copy backend/.env.example to backend/.env and configure secrets." >&2; exit 1; }
 
 "${COMPOSE[@]}" config --quiet
 

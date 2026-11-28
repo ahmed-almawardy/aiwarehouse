@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
-COMPOSE=(docker compose -f ../docker-compose.yml -f ../docker-compose.prod.yml)
+COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
 
 usage() {
   cat <<'USAGE'
@@ -118,7 +118,7 @@ if (( SKIP_BUILD == 0 )); then
   if (( NO_CACHE == 1 )); then
     BUILD_ARGS+=(--no-cache)
   fi
-  ./prod.sh "${BUILD_ARGS[@]}"
+  ./scripts/prod.sh "${BUILD_ARGS[@]}"
 fi
 
 compose_health() {
