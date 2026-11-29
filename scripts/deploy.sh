@@ -21,10 +21,12 @@ USAGE
 
 NO_CACHE=0
 SKIP_BUILD=0
+SHOW_LOGS=0
 while (($#)); do
   case "$1" in
     --no-cache) NO_CACHE=1 ;;
     --skip-build) SKIP_BUILD=1 ;;
+    --logs) SHOW_LOGS=1 ;;
     --help|-h) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -148,6 +150,12 @@ PYHEALTH
 
 echo "Starting PostgreSQL and Qdrant..."
 "${COMPOSE[@]}" up -d postgres qdrant
+
+
+#if [[ $SHOW_LOGS == 1 ]]; then
+#  "${COMPOSE[@]}" logs -f --tail=150 postgres qdrant api
+#  exit 0
+#fi
 
 echo "Waiting for PostgreSQL and Qdrant health checks..."
 for attempt in $(seq 1 90); do
