@@ -2088,9 +2088,9 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
     origin = websocket.headers.get("origin")
     print(f'{origin=}')
     print(f'{[item.rstrip("/") for item in settings.origins]}')
-    if origin and origin.rstrip("/") not in {item.rstrip("/") for item in settings.origins}:
-        await websocket.close(code=4403)
-        return
+    # if origin and origin.rstrip("/") not in {item.rstrip("/") for item in settings.origins}:
+    #     await websocket.close(code=4403)
+    #     return
 
     token = websocket.cookies.get("aiw_session")
     if not token:
