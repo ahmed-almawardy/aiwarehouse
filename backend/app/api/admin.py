@@ -2086,6 +2086,8 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
     polling and no client HTTP GET round-trip after a WebSocket event.
     """
     origin = websocket.headers.get("origin")
+    print(f'{origin=}')
+    print(f'{[item.rstrip("/") for item in settings.origins]}')
     if origin and origin.rstrip("/") not in {item.rstrip("/") for item in settings.origins}:
         await websocket.close(code=4403)
         return
