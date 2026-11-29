@@ -15,7 +15,7 @@ async def main(email: str, role: str) -> None:
         # when multiple administrators perform role changes concurrently.
         privileged_users = (await session.scalars(
             select(User)
-            .where(User.role.in_(["admin", "dev"]))
+            # .where(User.role.in_(["admin", "dev"]))
             .order_by(User.id)
             .with_for_update()
         )).all()
