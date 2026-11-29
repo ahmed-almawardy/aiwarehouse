@@ -13,6 +13,7 @@ services:
     volumes:
       - ./backend/data:/app/data
       - ./backend/app:/app/app
+      - ./backend/.env.example:/app/.env
       - ./backend/alembic:/app/alembic
       - ./backend/scripts:/app/scripts
       - model_cache:/models
