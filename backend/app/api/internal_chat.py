@@ -338,9 +338,9 @@ async def _persist_websocket_text_message(
 @router.websocket("/ws")
 async def internal_chat_websocket(websocket: WebSocket):
     origin = websocket.headers.get("origin")
-    if origin and origin.rstrip("/") not in {item.rstrip("/") for item in settings.origins}:
-        await websocket.close(code=4403)
-        return
+    # if origin and origin.rstrip("/") not in {item.rstrip("/") for item in settings.origins}:
+    #     await websocket.close(code=4403)
+    #     return
     token = websocket.cookies.get("aiw_session")
     if not token:
         await websocket.close(code=4401)
