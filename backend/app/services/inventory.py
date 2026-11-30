@@ -538,11 +538,16 @@ async def sell_unassigned_stock_to_merchant(
                 str(prop.color_hex or "").strip().upper() or None
         )
 
-        # An explicitly requested color name takes priority.
-        # This prevents an incorrectly extracted HEX value from
-        # rejecting a batch whose color name matches exactly.
+        # An explicitly requested color name takes priority. If it is a known
+        # localized color (for example Arabic "أبيض"), resolve it to its
+        # canonical HEX so it can match a batch stored as "White".
         if wanted_color:
-            return prop_name == wanted_color
+            if prop_name == wanted_color:
+                return True
+            canonical_hex = resolve_color_hex(wanted_color)
+            if canonical_hex:
+                return prop_hex == canonical_hex
+            return False
 
         # Use HEX only when the command has no color name.
         if wanted_hex:

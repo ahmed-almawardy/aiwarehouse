@@ -35,7 +35,6 @@ from app.services.inventory import (
     allocate_unassigned_stock, apply_merchant_stock_delta, validate_currency, validate_price,
 )
 from app.services.product_command_rules import normalize_command_text, resolve_color_hex
-from app.services.unstock_command import sale_words
 
 _AR_COLORS = {
     "اسود": "black", "ابيض": "white", "احمر": "red", "ازرق": "blue", "اخضر": "green", "اصفر": "yellow",
@@ -121,14 +120,15 @@ async def sell_product_stock(db: AsyncSession, product_id: str, *, command: dict
     """Plan and apply one sale inside the caller's transaction (the caller commits on ``sold``)."""
     lang = command.get("lang", "en")
 
-    print(f'{command=}')
     def result(status: str, english: str, arabic: str, **extra) -> dict:
         return {"status": status, "message": _say(lang, english, arabic), **extra}
 
     merchants = list((await db.scalars(
         select(Merchant).where(Merchant.is_active.is_(True)).order_by(Merchant.name)
     )).all())
-    merchant, ambiguous, left = resolve_merchant(command.get("rest_text", ""), merchants)
+    merchant_identifier = command.get("merchant_identifier")
+    merchant_text = f"to {merchant_identifier}" if merchant_identifier else command.get("rest_text", "")
+    merchant, ambiguous, left = resolve_merchant(merchant_text, merchants)
     names = ", ".join(m.name for m in (ambiguous or merchants)) or "-"
     if ambiguous:
         return result("needs_clarification", f"Several merchants match: {names}. Which one?",
@@ -147,8 +147,6 @@ async def sell_product_stock(db: AsyncSession, product_id: str, *, command: dict
     held_all: dict[UUID, int] = {}
     held_mine: dict[UUID, int] = {}
     product_merchants: list[ProductMerchantStock] = await select_product_merchant_stock_forupdate(db, product)
-    print('A')
-    print(f'{product_merchants=}')
 
     for row in product_merchants:
         held_all[row.product_prop_id] = held_all.get(row.product_prop_id, 0) + int(row.quantity)
@@ -158,15 +156,11 @@ async def sell_product_stock(db: AsyncSession, product_id: str, *, command: dict
         return _sellable(prop, held_all.get(prop.id, 0), held_mine.get(prop.id, 0))
 
     in_stock = [p for p in props if sellable(p) > 0]
-    color_phrase = " ".join(sale_words(" ".join(left)))
+    color_phrase = (command.get("color_name") or "").strip() or " ".join(left)
     color_hex = command.get("color_hex")
     color_label = color_phrase or color_hex
     pool = props
 
-    print('B')
-    print(f'{in_stock=}')
-    print(f'{color_label=}')
-    print(f'{pool=}')
 
     if color_label:
         pool = [p for p in props if color_matches(p, color_phrase, color_hex)]
@@ -180,8 +174,6 @@ async def sell_product_stock(db: AsyncSession, product_id: str, *, command: dict
                       f"لا توجد وحدات متاحة للبيع{f' باللون {color_label}' if color_label else ''}. الألوان المتوفرة: {_color_list(in_stock)}. لم يتم بيع أي شيء.")
 
     quantity = command.get("sale_quantity")
-    print('C')
-    print(f'{quantity=}')
     if quantity is None:  # whole batches: every batch of the color, otherwise only the first batch
         plan = [(p, sellable(p)) for p in (live if color_label else live[:1])]
     else:
@@ -196,9 +188,7 @@ async def sell_product_stock(db: AsyncSession, product_id: str, *, command: dict
             return result("rejected", f"Only {quantity - need} unit(s) are available to sell{f' in {color_label}' if color_label else ''}; {quantity} were requested. Nothing was sold.",
                           f"المتاح للبيع {quantity - need} وحدة فقط{f' باللون {color_label}' if color_label else ''} والمطلوب {quantity}. لم يتم بيع أي شيء.")
 
-    print('D')
     movements = []
-    print('1')
     for prop, take in plan:
         unit_price, unit_currency = (price, currency) if price is not None else (prop.price, prop.currency)
         note = (f"Sold {take} unit(s) to {merchant.name} at {unit_price:.2f} {unit_currency} per unit, "
@@ -213,7 +203,6 @@ async def sell_product_stock(db: AsyncSession, product_id: str, *, command: dict
             db, product, merchant_identifier=merchant.id, quantity_delta=-take, product_prop_id=prop.id,
             actor_user_id=actor_user_id, note=note, movement_type="sale", price=price
         )
-        print(f'{sold=}')
         if sold["quantity_after"] == 0:  # the units left the merchant balance: drop the empty row
             empty = await db.scalar(select(ProductMerchantStock).where(
                 ProductMerchantStock.product_prop_id == prop.id, ProductMerchantStock.merchant_id == merchant.id))

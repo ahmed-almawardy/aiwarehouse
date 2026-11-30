@@ -12,6 +12,8 @@ import re
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from app.services.unstock_command import is_sell_command_text
+
 _DIGIT_TRANSLATION = str.maketrans(
     "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹",
     "01234567890123456789",
@@ -343,6 +345,8 @@ def is_explicit_product_update_request(message: str, *, default_currency: str = 
     stock/restock commands) from the default photo-search mode to the database
     assistant. It deliberately does not route questions or pending-create values.
     """
+    if is_sell_command_text(message):
+        return True
     normalized = normalize_command_text(message)
     command = parse_explicit_product_command(message, default_currency=default_currency)
     if not command or command.get("action") != "update":

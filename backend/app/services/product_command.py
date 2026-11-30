@@ -1,4 +1,4 @@
-"""Extract explicit create/update requests from image or barcode chat turns.
+"""Interpret create/update/sale commands from image or barcode chat turns.
 
 The LLM only parses intent and values. It never writes SQL or decides whether
 an operation is authorized; catalog services and role checks enforce writes.
@@ -16,14 +16,16 @@ from pydantic import BaseModel, Field, ValidationError
 
 from app.ai.factory import get_chat_model
 from app.core.config import settings
-from app.services.product_command_rules import extract_color_and_merchant, parse_explicit_product_command
-from app.services.unstock_command import parse_sale_command
+from app.services.product_command_rules import (
+    extract_color_and_merchant, normalize_command_text, parse_explicit_product_command,
+)
+from app.services.unstock_command import is_sell_command_text
 
 logger = logging.getLogger(__name__)
 
 
 class ProductCommand(BaseModel):
-    action: Literal["none", "create", "update"] = "none"
+    action: Literal["none", "create", "update", "sell"] = "none"
     price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
     price_delta: Decimal | None = Field(default=None, max_digits=12, decimal_places=2)
     quantity: int | None = Field(default=None, ge=0, le=2_147_483_647)
@@ -32,6 +34,9 @@ class ProductCommand(BaseModel):
     color_name: str | None = Field(default=None, max_length=80)
     color_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
     currency: str | None = None
+    sale_quantity: int | None = Field(default=None, ge=0, le=2_147_483_647)
+    sale_unit_price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    lang: Literal["ar", "en"] = "en"
     product_prop_id: str | None = Field(default=None, max_length=64)
     create_new_batch: bool = False
     needs_clarification: bool = False
@@ -40,9 +45,9 @@ class ProductCommand(BaseModel):
 
 _COMMAND_HINT = re.compile(
     r"\b(add|create|save|register|insert|update|change|set|modify|edit|"
-    r"price|quantity|qty|stock|inventory|restock|re-stock|replenish)\b|"
+    r"price|quantity|qty|stock|inventory|restock|re-stock|replenish|sell|sold|unstock|transfer|allocate)\b|"
     r"(أضف|اضف|إضافة|اضافة|أنشئ|انشئ|سجّل|سجل|احفظ|إحفظ|"
-    r"حدّث|حدث|تعديل|عدّل|عدل|غيّر|غير|اجعل|اضبط|سعر|السعر|"
+    r"حدّث|حدث|تعديل|عدّل|عدل|غيّر|غير|اجعل|اضبط|سعر|السعر|بيع|بع|بيعلي|بيعها|بيعهم|حول|حوّل|انقل|نقل|صرف|خصم|سحب|"
     r"كمية|الكمية|عدد|المخزون|مخزون|اعادة تخزين|إعادة تخزين|خزن|خزّن)",
     re.IGNORECASE,
 )
@@ -51,9 +56,9 @@ _COMMAND_HINT = re.compile(
 # mention a product field (for example, "what is the price?").
 _COMMAND_ACTION_HINT = re.compile(
     r"\b(add|create|save|register|insert|update|change|set|modify|edit|"
-    r"increase|decrease|raise|lower|adjust|restock|re-stock|replenish|stock)\b|"
+    r"increase|decrease|raise|lower|adjust|restock|re-stock|replenish|stock|sell|sold|unstock|transfer|allocate)\b|"
     r"(أضف|اضف|إضافة|اضافة|أنشئ|انشئ|سجّل|سجل|احفظ|إحفظ|"
-    r"حدّث|حدث|تعديل|عدّل|عدل|غيّر|غير|اجعل|اضبط|زود|زد|ارفع|خفض|قلل|"
+    r"حدّث|حدث|تعديل|عدّل|عدل|غيّر|غير|اجعل|اضبط|زود|زد|ارفع|خفض|قلل|بيع|بع|بيعلي|بيعها|بيعهم|حول|حوّل|انقل|نقل|صرف|خصم|سحب|"
     r"انقص|زيادة|تغيير|اعادة تخزين|إعادة تخزين|خزن|خزّن)",
     re.IGNORECASE,
 )
@@ -180,18 +185,16 @@ async def parse_product_command(message: str) -> dict:
     if not message:
         return _empty()
 
-    # A sale ("sell to noon 21 quantity price 50000") is parsed deterministically and first: its
-    # numbers are a sale quantity/price, never a restock quantity or a photo-receipt price, so the
-    # catalog `price`/`quantity` fields stay unset.
-    sale = parse_sale_command(message)
-    if sale is not None:
-        return {**_empty(), **sale}
+    # Sale commands are interpreted by the configured chat model, just like
+    # other natural-language product commands. Regex is used only to identify
+    # a likely sale intent; it never extracts numbers, colors, or merchant names.
+    sale_intent = is_sell_command_text(message)
 
     # Handle explicit numeric catalog commands deterministically before asking
     # a model to interpret them. In particular, distinguish a relative stock
     # change ("increase by 500") from an exact target ("set to 500") and a
     # comparison ("more than 500", which is not an exact value).
-    explicit = parse_explicit_product_command(
+    explicit = None if sale_intent else parse_explicit_product_command(
         message, default_currency=settings.product_currency
     )
     if explicit is not None:
@@ -217,7 +220,7 @@ async def parse_product_command(message: str) -> dict:
             explicit["price_delta"] = format(Decimal(str(price_delta)).quantize(Decimal("0.01")), ".2f")
         return explicit
 
-    if not _COMMAND_HINT.search(message) or not _COMMAND_ACTION_HINT.search(message):
+    if not sale_intent and (not _COMMAND_HINT.search(message) or not _COMMAND_ACTION_HINT.search(message)):
         return _empty()
 
     system_prompt = """
@@ -225,7 +228,7 @@ async def parse_product_command(message: str) -> dict:
 
 أعد كائن JSON فقط بالشكل التالي:
 {
-  "action": "none | create | update",
+  "action": "none | create | update | sell",
   "price": null,
   "price_delta": null,
   "quantity": null,
@@ -236,6 +239,9 @@ async def parse_product_command(message: str) -> dict:
   "needs_clarification": false,
   "clarification_message": null,
   "currency": null,
+  "sale_quantity": null,
+  "sale_unit_price": null,
+  "lang": "ar",
   "product_prop_id": null,
   "create_new_batch": false
 }
@@ -270,6 +276,18 @@ async def parse_product_command(message: str) -> dict:
 - لا تستنتج تغييراً نسبياً من علامة النسبة المئوية؛ اطلب توضيحاً إذا كانت العملية نسبة مئوية.
 - إذا قال المستخدم: "اجعل الكمية أكثر من 500"، فلا تفترض أن القيمة 500؛ أعد needs_clarification=true واطلب القيمة النهائية الدقيقة.
 - إذا قال المستخدم: "كم سعر المنتج؟"، فالإجراء none.
+- sell فقط عندما يطلب المستخدم صراحة بيع/سحب/خصم وحدات من مخزون المنتج إلى تاجر أو منصة. لا تعتبر سؤالاً عن سعر البيع أمراً للبيع.
+- في sell استخرج sale_quantity كعدد صحيح موجب فقط إذا ذكر المستخدم الكمية صراحة، وsale_unit_price كسعر الوحدة فقط إذا ذكره صراحة. لا تخلط بين رقم السعر ورقم الكمية مهما اختلف ترتيب الكلمات أو كانت الرسالة بالعربية أو اللهجة المصرية.
+- في sell املأ merchant_identifier باسم التاجر/المنصة كما ذكره المستخدم، وcolor_name فقط إذا ذكر لوناً فعلياً، وcolor_hex فقط عند ذكر HEX صراحة. لا تعتبر كلمات مثل "الكمية" أو "السعر" أو "لون" أسماء ألوان أو تجار.
+- في sell لا تضع السعر أو الكمية في حقول price/quantity العامة؛ استخدم sale_unit_price وsale_quantity فقط. اترك القيم غير المذكورة null ولا تستنتجها من الصورة أو سجل المنتج.
+- إذا كان التاجر غائباً أو كانت الكمية/السعر ملتبسة أو تعارضت عدة قيم، اجعل needs_clarification=true واشرح المطلوب بلغة المستخدم. لا تنفذ البيع.
+- إذا لم تُذكر عملة مع سعر البيع، اترك currency=null ليستخدم النظام عملة المنتج الافتراضية. إذا ذكرت، أعد رمز ISO من ثلاثة أحرف.
+- أعد lang="ar" إذا كانت رسالة المستخدم بالعربية، وإلا lang="en".
+- أمثلة بيع صحيحة:
+  * "بيع ل (Noon) 1030 السعر 5 الكمية" => action=sell, merchant_identifier="Noon", sale_quantity=5, sale_unit_price=1030, color_name=null.
+  * "بيع ل (Noon) 5 الكمية 1030 السعر" => نفس القيم السابقة.
+  * "بيع 5 قطع لنون بسعر 1030 جنيه" => action=sell, merchant_identifier="نون", sale_quantity=5, sale_unit_price=1030, currency="EGP".
+  * "sell 5 units to Noon at 1030 EGP each" => action=sell, merchant_identifier="Noon", sale_quantity=5, sale_unit_price=1030, currency="EGP".
 """.strip()
 
     # The command parser is deliberately separate from the vision JSON-mode
@@ -324,6 +342,76 @@ async def parse_product_command(message: str) -> dict:
 
     if parsed.action == "none":
         return _empty()
+
+    if parsed.action == "sell":
+        currency = _normalize_currency(parsed.currency)
+        sale_price = (
+            format(parsed.sale_unit_price.quantize(Decimal("0.01")), ".2f")
+            if parsed.sale_unit_price is not None else None
+        )
+        clarification = parsed.needs_clarification
+        clarification_message = parsed.clarification_message
+        # A model must not turn field labels into color/merchant values. This
+        # is a small schema-sanity check, not natural-language extraction.
+        reserved_labels = {
+            "quantity", "qty", "units", "unit", "price", "cost", "color", "colour",
+            "الكمية", "كمية", "العدد", "عدد", "السعر", "سعر", "الثمن", "لون", "اللون",
+        }
+        model_color = parsed.color_name
+        if model_color and normalize_command_text(model_color).strip().casefold() in reserved_labels:
+            model_color = None
+        model_merchant = parsed.merchant_identifier
+        if model_merchant and normalize_command_text(model_merchant).strip().casefold() in reserved_labels:
+            model_merchant = None
+        # Never let generic product fields leak into a destructive sale. If
+        # the model failed to separate sale fields from catalog fields, stop
+        # and ask instead of treating a missing sale quantity as a full-batch sale.
+        generic_values_in_sale = any(value is not None for value in (
+            parsed.price, parsed.price_delta, parsed.quantity, parsed.quantity_delta,
+        ))
+        if generic_values_in_sale:
+            clarification = True
+            clarification_message = clarification_message or (
+                "لم أتمكن من فصل كمية البيع وسعره عن حقول المنتج بدقة. أعد إرسال الكمية والسعر بوضوح. لم يتم البيع."
+                if parsed.lang == "ar" else
+                "I couldn't reliably separate the sale quantity and sale price from product fields. Please restate them. Nothing was sold."
+            )
+        if parsed.sale_quantity is None or parsed.sale_quantity <= 0:
+            clarification = True
+            clarification_message = clarification_message or (
+                "اذكر كمية البيع كعدد صحيح أكبر من صفر. لم يتم البيع."
+                if parsed.lang == "ar" else
+                "Specify a whole sale quantity greater than zero. Nothing was sold."
+            )
+        if not model_merchant:
+            clarification = True
+            clarification_message = clarification_message or (
+                "إلى أي تاجر تريد البيع؟ اذكر اسم التاجر أو المنصة. لم يتم بيع أي شيء."
+                if parsed.lang == "ar" else
+                "Which merchant should receive this sale? Nothing was sold."
+            )
+        if parsed.currency is not None and not re.fullmatch(r"[A-Z]{3}", currency):
+            clarification = True
+            clarification_message = clarification_message or (
+                "رمز العملة غير صالح. استخدم رمزاً من ثلاثة أحرف مثل EGP أو USD. لم يتم البيع."
+                if parsed.lang == "ar" else
+                "The currency code is invalid. Use a three-letter code such as EGP or USD. Nothing was sold."
+            )
+        result = _empty()
+        result.update({
+            "action": "sell",
+            "sale_quantity": parsed.sale_quantity,
+            "sale_unit_price": sale_price,
+            "merchant_identifier": model_merchant,
+            "color_name": model_color,
+            "color_hex": parsed.color_hex,
+            "currency": currency,
+            "currency_explicit": parsed.currency is not None,
+            "lang": parsed.lang,
+            "needs_clarification": clarification,
+            "clarification_message": clarification_message,
+        })
+        return result
 
     try:
 

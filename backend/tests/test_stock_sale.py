@@ -21,73 +21,91 @@ from app.models.entities import (
     Merchant, Product, ProductBarcode, ProductImage, ProductMerchantStock, ProductProp, StockMovement, User,
 )
 from app.services import stock_sale
-from app.services.product_command import parse_product_command
 from app.services.stock_sale import color_matches, resolve_merchant, run_sale, sell_product_stock
-from app.services.unstock_command import is_sell_command_text, parse_sale_command, sale_words
+from app.services.unstock_command import is_sell_command_text
 
 # ---------------------------------------------------------------- parsing ----
+
+_TEST_FILLER = {
+    "sell", "sold", "sale", "unstock", "stock", "out", "to", "for", "at", "from",
+    "quantity", "qty", "unit", "units", "piece", "pieces", "item", "items", "price",
+    "cost", "currency", "بيع", "بع", "الى", "الي", "ل", "عند", "كمية", "الكمية",
+    "عدد", "وحدة", "وحدات", "قطعة", "قطع", "سعر", "السعر", "بسعر",
+}
+
+
+def _test_sale_words(text):
+    import re
+    return [word for word in re.split(r"[\s,،;:()\-_/]+", (text or "").casefold()) if word and word not in _TEST_FILLER]
+
+
+def _test_sale_command(message):
+    """Build an inventory-service payload for DB tests; production parsing is tested against a fake LLM."""
+    import re
+    from app.core.config import settings
+
+    raw = message or ""
+    normalized = raw.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789"))
+    lower = normalized.casefold()
+    merchant_match = re.search(r"\bto\s+(noon|noone|jumia|walmart|amazon(?:\s+egypt)?)\b", lower)
+    if merchant_match:
+        merchant = merchant_match.group(1).title() if merchant_match.group(1) != "amazon egypt" else "Amazon Egypt"
+    elif "لنون" in lower or "نون" in lower:
+        merchant = "Noon"
+    elif "لجوميا" in lower or "جوميا" in lower:
+        merchant = "Jumia"
+    else:
+        merchant = None
+
+    quantity_match = re.search(r"(\d[\d,]*)\s*(?:quantity|qty|units?|pieces?|وحدة|وحدات|قطعة|قطع)", lower)
+    quantity = int(quantity_match.group(1).replace(",", "")) if quantity_match else None
+    price_match = re.search(r"(?:price|cost|السعر|سعر|بسعر)\s*(?:is|هو|=|:)?\s*(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*(?:\.\d+)?)\s*(?:السعر|سعر)", lower)
+    currency_match = re.search(r"\b(USD|EUR|EGP|GBP|SAR|AED)\b|جنيه|دولار|يورو", lower)
+    currency = (currency_match.group(1).upper() if currency_match and currency_match.group(1) else
+                "USD" if "دولار" in lower else "EUR" if "يورو" in lower else "EGP")
+    price_text = next((value for value in price_match.groups() if value), None) if price_match else None
+    if price_text is None and currency_match:
+        nums = [m.group(0) for m in re.finditer(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\w.])", lower)]
+        if len(nums) == 1 and not quantity_match:
+            price_text = nums[0]
+    price = f"{Decimal(price_text.replace(',', '')).quantize(Decimal('0.01')):.2f}" if price_text else None
+
+    color = next((name for name in ("white", "black", "red", "blue", "green", "ابيض", "أبيض", "اسود", "أسود", "احمر", "أحمر") if name in lower), None)
+    number_spans = [(m.start(), m.end()) for m in re.finditer(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\w.])", lower)]
+    recognized = []
+    for span in number_spans:
+        if quantity_match and span[0] == quantity_match.start(1):
+            recognized.append(span)
+        if price_match and any(span[0] == price_match.start(i) for i in (1, 2) if price_match.group(i)):
+            recognized.append(span)
+    unclear = len(number_spans) > 1 and not price_match and not (quantity_match and len(number_spans) == 1)
+    if len(number_spans) > 1 and len(recognized) < len(number_spans):
+        unclear = True
+    return {
+        "action": "sell", "sale_quantity": quantity, "sale_unit_price": price,
+        "merchant_identifier": merchant, "color_name": color, "color_hex": None,
+        "currency": currency, "currency_explicit": bool(currency_match),
+        "lang": "ar" if re.search(r"[\u0600-\u06ff]", raw) else "en",
+        "needs_clarification": unclear, "clarification_message": (
+            "لم أتمكن من تحديد الكمية أو السعر بدقة. لم يتم البيع." if unclear else None
+        ),
+    }
 
 
 @pytest.mark.parametrize("message", [
     "sell to noon", "sell to noon white", "sell to noon 21 quantity", "unstock 5 units from noon",
     "remove from stock 3 noon", "بيع 5 وحدات لنون", "بع لنون ابيض",
 ])
-def test_sale_instructions_are_recognised(message):
+def test_sale_intent_guard_recognises_possible_sale_messages(message):
     assert is_sell_command_text(message)
-    assert parse_sale_command(message)["action"] == "sell"
 
 
 @pytest.mark.parametrize("message", [
-    "how does selling work?", "what is the sell price?", "restock noon by 20", "increase quantity by 500",
-    "set price to 500", "Create a product with price 20 and quantity 5", "",
+    "how does selling work?", "what is the sell price?", "restock noon by 20",
+    "increase quantity by 500", "set price to 500", "Create a product with price 20 and quantity 5", "",
 ])
-def test_non_sale_messages_are_ignored(message):
-    assert parse_sale_command(message) is None
-
-
-@pytest.mark.parametrize(("message", "quantity", "price", "currency", "explicit", "color_words"), [
-    ("sell to noon", None, None, None, False, ["noon"]),
-    ("sell to noon white", None, None, None, False, ["noon", "white"]),
-    ("sell to noon 21 quantity", 21, None, None, False, ["noon"]),
-    ("sell to noon 21", 21, None, None, False, ["noon"]),
-    ("sell to noon 21 quantity black", 21, None, None, False, ["noon", "black"]),
-    ("sell to noon for 21 units", 21, None, None, False, ["noon"]),
-    ("sell to noon 21 quantity price 50000", 21, "50000.00", None, False, ["noon"]),
-    ("sell to noon price 50000", None, "50000.00", None, False, ["noon"]),
-    ("sell to noon price 50,000.5 USD", None, "50000.50", "USD", True, ["noon"]),
-    ("sell to noon 50000 EUR", None, "50000.00", "EUR", True, ["noon"]),
-    ("sell to noon 4 white price $75", 4, "75.00", "USD", True, ["noon", "white"]),
-    ("بيع 5 وحدات لنون بسعر 900 جنيه", 5, "900.00", "EGP", True, ["لنون"]),
-    ("بيع ٥ وحدات عند نون", 5, None, None, False, ["نون"]),
-])
-def test_sale_values_are_extracted_exactly(message, quantity, price, currency, explicit, color_words):
-    command = parse_sale_command(message)
-    assert not command["needs_clarification"], command["clarification_message"]
-    assert command["sale_quantity"] == quantity
-    assert command["sale_unit_price"] == price
-    assert command["currency"] == currency
-    assert command["currency_explicit"] is explicit
-    assert sale_words(command["rest_text"]) == color_words
-
-
-@pytest.mark.parametrize("message", ["sell to noon 21 50", "sell to noon 0 units", "sell to noon price 5 SAR 2 3"])
-def test_unreadable_quantity_asks_instead_of_guessing(message):
-    command = parse_sale_command(message)
-    assert command["needs_clarification"] and command["sale_quantity"] is None
-
-
-def test_clarification_follows_the_user_language():
-    assert "كمية" in parse_sale_command("بيع 0 وحدات لنون")["clarification_message"]
-    assert parse_sale_command("sell to noon 0 units")["clarification_message"].startswith("Write one")
-
-
-@pytest.mark.asyncio
-async def test_sale_wins_over_restock_rules_and_never_looks_like_a_batch_receipt():
-    command = await parse_product_command("sell to noon 21 quantity price 50000")
-    assert command["action"] == "sell"
-    # The photo-receipt rule fires on price+quantity, so those must stay unset for sales.
-    assert command["price"] is None and command["quantity"] is None
-    assert command["sale_quantity"] == 21 and command["sale_unit_price"] == "50000.00"
+def test_sale_intent_guard_ignores_non_sale_messages(message):
+    assert not is_sell_command_text(message)
 
 
 # ------------------------------------------------- merchant / color matching ----
@@ -115,7 +133,7 @@ def test_merchant_resolution(text, expected, left):
     merchant, ambiguous, rest = resolve_merchant(text, _merchants())
     assert (merchant.name if merchant else None) == expected and not ambiguous
     if left is not None:
-        assert sale_words(" ".join(rest)) == left
+        assert _test_sale_words(" ".join(rest)) == left
 
 
 def test_unknown_or_ambiguous_merchant_is_not_guessed():
@@ -177,7 +195,7 @@ async def world():
 
 
 async def _sell(world, message, role="admin"):
-    command = parse_sale_command(message)
+    command = _test_sale_command(message)
     assert command and not command["needs_clarification"], message
     return await run_sale(str(world["product"].id), command, role=role, actor_user_id=None)
 
@@ -296,7 +314,7 @@ async def _tv_state(world, product_id):
 ])
 async def test_a_new_sale_price_never_creates_or_reprices_a_batch(world, stock, price, sell, sale_price, left, total):
     product_id = await _make_tv(world, stock, price)
-    command = parse_sale_command(f"sell to noon quantity {sell} price {sale_price}")
+    command = _test_sale_command(f"sell to noon quantity {sell} price {sale_price}")
     outcome = await run_sale(str(product_id), command, role="admin", actor_user_id=None)
     assert outcome["status"] == "sold" and outcome["sale_total"] == total
     assert f"total {total} EGP" in outcome["message"] and f"Total stock left: {left}" in outcome["message"]
@@ -315,7 +333,7 @@ async def test_a_new_sale_price_never_creates_or_reprices_a_batch(world, stock, 
 async def test_repeated_sales_at_different_prices_keep_one_batch(world):
     product_id = await _make_tv(world, 5, "1000")
     for message in ("sell to noon quantity 1 price 6000", "sell to noon quantity 1 price 700", "sell to noon quantity 1"):
-        outcome = await run_sale(str(product_id), parse_sale_command(message), role="admin", actor_user_id=None)
+        outcome = await run_sale(str(product_id), _test_sale_command(message), role="admin", actor_user_id=None)
         assert outcome["status"] == "sold"
     quantity, batches, inventory, moves = await _tv_state(world, product_id)
     assert (quantity, batches, inventory) == (2, [(Decimal("1000.00"), 2)], [])
@@ -333,7 +351,7 @@ async def test_units_noon_already_holds_are_sold_and_the_row_is_removed(world):
         await allocate_unassigned_stock(db, product, merchant_identifier=world["merchants"]["Noon"].id,
                                         quantity=3, actor_user_id=None)
         await db.commit()
-    await run_sale(str(product_id), parse_sale_command("sell to noon quantity 2 price 6000"), role="admin", actor_user_id=None)
+    await run_sale(str(product_id), _test_sale_command("sell to noon quantity 2 price 6000"), role="admin", actor_user_id=None)
     quantity, batches, inventory, _ = await _tv_state(world, product_id)
     assert (quantity, batches) == (3, [(Decimal("1000.00"), 3)])
     assert [(r["merchant_name"], r["quantity"]) for r in inventory] == [("Noon", 1)]  # 3 held - 2 sold, row kept
@@ -446,7 +464,7 @@ async def test_sold_result_carries_the_refreshed_product(world):
 @needs_db
 @pytest.mark.asyncio
 async def test_sell_product_stock_leaves_commit_to_the_caller(world):
-    command = parse_sale_command("sell to noon")
+    command = _test_sale_command("sell to noon")
     async with world["factory"]() as db:
         outcome = await sell_product_stock(db, str(world["product"].id), command=command, actor_user_id=None)
         assert outcome["status"] == "sold"
@@ -491,6 +509,13 @@ async def chat(world, tmp_path, monkeypatch):
     monkeypatch.setattr(g, "AsyncSessionLocal", world["factory"])
     monkeypatch.setattr(g, "search_image", lambda path, limit: [candidate])
     monkeypatch.setattr(g, "verify_product_candidates_async", no_vision)
+
+    async def fake_ai_product_command(message):
+        if is_sell_command_text(message):
+            return _test_sale_command(message)
+        return {"action": "none"}
+
+    monkeypatch.setattr(g, "parse_product_command", fake_ai_product_command)
     graph = g.build_product_graph(InMemorySaver(), InMemoryStore())
 
     async def ask(message, *, mode="image", role="admin", barcode=None):

@@ -8,12 +8,7 @@ from app.core.config import settings
 from app.ai.providers.cloudflare import CloudflareVisionProvider, CloudflareFluxImageGenerator
 from app.ai.providers.openai import OpenAIVisionProvider, OpenAIImageGenerator
 from app.ai.providers.groq import GroqVisionProvider
-from app.ai.providers.modelscope import ModelScopeImageGenerator
-from app.ai.providers.ai_horde import AIHordeImageGenerator
 from app.ai.providers.fallback import FallbackImageGenerator
-from app.ai.providers.civitai import CivitaiJuggernautXLImageGenerator, CivitaiQwenImageEditGenerator
-from app.ai.providers.sensenova import SenseNovaImageGenerator
-from app.ai.providers.zhipu_cogview import ZhipuCogViewBackgroundGenerator
 
 GROQ_OPENAI_BASE_URL = "https://api.groq.com/openai/v1"
 
