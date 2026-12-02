@@ -189,21 +189,14 @@ async def _apply_single_batch_delta(
     """creates productstockmerchant and stockmovement"""
 
     balance: ProductMerchantStock = await get_product_merchant_stock_forupdate(db, prop, merchant)
-    print(f'TR-{dir(balance)=}')
     before = int(balance.quantity) if balance else 0
-    print(f'TR1-{before=}')
     after = before + quantity_delta
-    print(f'TR2-{quantity_delta=}')
-    print(f'TR3-{after=}')
     if after < 0:
         raise ValueError(
             f"Cannot remove {-quantity_delta} unit(s) from batch {prop.id} at {merchant.name}; only {before} are allocated there."
         )
     prop_after = int(prop.quantity or 0) + quantity_delta
-    print(f'TR4-{prop.quantity=}')
-    print(f'TR5-{prop_after=}')
     product_after = int(product.quantity or 0) + quantity_delta
-    print(f'TR6-{product_after=}')
     if prop_after < 0 or product_after < 0 or product_after > 2_147_483_647:
         raise ValueError("The resulting batch or product quantity is outside the supported range.")
 

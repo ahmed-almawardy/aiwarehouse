@@ -1146,7 +1146,8 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
             await send_command_error(command_id, str(exc.detail))
         except (ValueError, TypeError) as exc:
             await send_command_error(command_id, f"Invalid command payload: {exc}")
-        except Exception:
+        except Exception as _e:
+            print(f'{_e=}')
             logger.exception("Realtime WebSocket command failed: %s", command_type)
             await send_command_error(command_id, "The realtime command could not be completed")
 
