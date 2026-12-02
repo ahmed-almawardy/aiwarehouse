@@ -107,7 +107,7 @@ const timelineChart = computed(() => {
   const maxValue = Math.max(1, ...rows.map(row => Math.max(row.received, row.sold)))
   const step = plotWidth / Math.max(rows.length, 1)
   const barWidth = Math.max(2, Math.min(18, (step - 5) / 2))
-  const labelEvery = Math.max(1, Math.ceil(rows.length / 8))
+  const labelEvery = Math.max(1, Math.ceil(rows.length / 5))
   return {
     viewBox: `0 0 ${width} ${height}`,
     gridlines: [0, 1, 2, 3, 4].map(index => ({
@@ -128,7 +128,7 @@ const timelineChart = computed(() => {
         receivedHeight,
         soldHeight,
         labelX: left + index * step + step / 2,
-        showLabel: index === 0 || index === rows.length - 1 || index % labelEvery === 0
+        showLabel: index % labelEvery === 0
       }
     })
   }
