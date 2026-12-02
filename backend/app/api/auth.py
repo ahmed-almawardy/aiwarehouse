@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
 def set_session_cookie(response: Response, token: str):
     response.set_cookie(
         key="aiw_session", value=token, httponly=True, secure=settings.cookie_secure,
-        samesite=settings.cookie_samesite, max_age=int(SESSION_TTL.total_seconds()), path="/",
+        samesite=None, max_age=int(SESSION_TTL.total_seconds()), path="/",
     )
 
 def _user_view(user: User) -> UserView:
