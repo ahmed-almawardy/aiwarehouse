@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { ProductForm } from '../../types/catalog.ts'
-import type {EntityAutocompleteItem} from '../../types/catalog.ts'
+import type { ProductForm } from '~/types/catalog.ts'
+import type {EntityAutocompleteItem} from '~/types/catalog.ts'
 
 import {
   Barcode, Boxes, CalendarClock, CalendarDays, ChevronDown,
@@ -605,6 +605,7 @@ async function receiveStock() {
       const colorName = stockForm.value.colorName.trim()
 
       await api.stockProduct(product.id, {
+        mode:stockForm.value.mode,
         merchant_id: stockForm.value.merchantId,
         quantity,
         price,
@@ -619,6 +620,7 @@ async function receiveStock() {
       })
     } else {
       await api.stockProduct(product.id, {
+        mode:stockForm.value.mode,
         merchant_id: stockForm.value.merchantId,
         quantity,
         product_prop_id:

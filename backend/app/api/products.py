@@ -423,6 +423,11 @@ async def receive_product_stock(
                 quantity=payload.quantity, product_prop_id=payload.product_prop_id,
                 actor_user_id=str(user.id), note=payload.note,
             )
+        if product.quantity < payload.quantity:
+            raise HTTPException(status_code=422,
+                                detail="Product Quantity can not be less than Zero!")
+        product.quantity-=payload.quantity
+        db.add(product)
         await db.commit()
     except ValueError as exc:
         await db.rollback()
