@@ -42,7 +42,7 @@ async def _load_product(db: AsyncSession, product_id: str, *, for_update: bool =
         select(Product)
         .where(Product.id == parsed)
         .options(
-            selectinload(Product.images), selectinload(Product.barcodes),
+            selectinload(Product.images), selectinload(Product.barcodes), selectinload(Product.merchant_from),
             selectinload(Product.product_props).selectinload(ProductProp.merchant_stocks).selectinload(ProductMerchantStock.merchant),
         )
     )
