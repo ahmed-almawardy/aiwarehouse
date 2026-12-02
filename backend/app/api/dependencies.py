@@ -18,11 +18,13 @@ async def get_current_user(
     db: AsyncSession = Depends(get_db),
 ) -> User:
     token = request.cookies.get("aiw_session")
+    print(f'{token=}')
     if token:
         try:
             claims = decode_access_claims(token)
             user_id = UUID(claims["sub"])
             session = await db.get(AccountSession, user_id)
+            print(f'{session=}')
             if (session is None or session.revoked_at is not None or
                 str(session.session_id) != str(claims.get("jti")) or
                 session.expires_at <= datetime.now(timezone.utc)):
