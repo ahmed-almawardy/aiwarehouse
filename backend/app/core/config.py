@@ -14,10 +14,8 @@ class Settings(BaseSettings):
     frontend_origins: str = "http://localhost:8080,http://127.0.0.1:8080"
     # Legacy Pollinations environment values are accepted for compatibility only;
     # no active image-generation factory route uses the Pollinations adapter.
-    pollinations_base_url: str = "https://gen.pollinations.ai/v1"
-    pollinations_api_key: str = ""
     dev_auth_bypass: bool = False
-    dev_user_email: str = "developer@ai-warehouse.local"
+    dev_user_email: str = "developer@aiwarehouse.cod"
     jwt_secret: str = "change-me-before-production"
     admin_session_secret: str = ""
     jwt_algorithm: str = "HS256"
@@ -59,81 +57,12 @@ class Settings(BaseSettings):
     # Product-image generation providers. SenseNova edits the supplied product
     # photo; Zhipu CogView-3-Flash is text-to-image only and is adapted to generate
     # background plates that are composited with a conservatively extracted source.
-    image_generation_provider: str = "sensenova"
-    image_generation_model: str = "sensenova-u1.5-lite"
+    image_generation_provider: str = ""
+    image_generation_model: str = ""
     image_generation_api_key: str = ""
     image_generation_base_url: str = ""
-    image_generation_fallback_provider: str = "zhipu_cogview"
+    image_generation_fallback_provider: str = ""
 
-    sensenova_api_key: str = ""
-    sensenova_base_url: str = "https://token.sensenova.cn/v1"
-    sensenova_image_model: str = "sensenova-u1.5-lite"
-    sensenova_response_format: str = "b64_json"
-    sensenova_watermark: bool = False
-    # Prompt extension is disabled by default to reduce model rewriting of SKU details.
-    sensenova_prompt_extend: bool = False
-    sensenova_timeout_seconds: int = Field(default=240, ge=30, le=600)
-    sensenova_max_input_dimension: int = Field(default=2048, ge=512, le=4096)
-    sensenova_max_concurrency: int = Field(default=1, ge=1, le=8)
-
-    zhipu_api_key: str = ""
-    zhipu_base_url: str = "https://open.bigmodel.cn/api/paas/v4"
-    zhipu_cogview_model: str = "cogview-3-flash"
-    zhipu_cogview_size: str = "1024x1024"
-    zhipu_timeout_seconds: int = Field(default=240, ge=30, le=600)
-    zhipu_max_concurrency: int = Field(default=1, ge=1, le=8)
-    zhipu_background_color_tolerance: int = Field(default=38, ge=10, le=90)
-
-    civitai_api_token: str = ""
-    civitai_orchestrator_base_url: str = "https://orchestration.civitai.com"
-    # Public CatalogAI origin needed only for Juggernaut XL's URL-based img2img source.
-    # Private uploads are exposed through short-lived HMAC-signed single-file URLs.
-    civitai_source_image_base_url: str = ""
-    civitai_source_url_ttl_seconds: int = Field(default=900, ge=120, le=1800)
-    civitai_poll_interval_seconds: float = Field(default=5.0, gt=0, le=30)
-    # Retry transient errors only for what-if cost previews (never resubmit generation jobs).
-    civitai_preview_retry_attempts: int = Field(default=3, ge=1, le=5)
-    civitai_preview_retry_base_seconds: float = Field(default=1.0, ge=0.1, le=15.0)
-    civitai_preview_retry_max_seconds: float = Field(default=8.0, ge=0.5, le=30.0)
-    civitai_task_timeout_seconds: int = Field(default=600, ge=60, le=1800)
-    civitai_image_max_dimension: int = Field(default=1024, ge=512, le=2048)
-    # Hard ceiling per image. Preview costs above this amount are refused before submit.
-    civitai_max_blue_buzz_per_image: float = Field(default=50.0, gt=0, le=500)
-    civitai_sdxl_model_urn: str = "urn:air:sdxl:checkpoint:civitai:101055@128078"
-    civitai_sdxl_strength: float = Field(default=0.55, ge=0.05, le=0.95)
-    civitai_sdxl_steps: int = Field(default=20, ge=10, le=60)
-    civitai_sdxl_cfg_scale: float = Field(default=7.0, ge=1.0, le=15.0)
-    civitai_negative_prompt: str = (
-        "blurry, low quality, distorted logo, misspelled text, deformed packaging, "
-        "extra product parts, missing product parts, duplicate product, watermark"
-    )
-    civitai_qwen_edit_version: str = "2511"
-    civitai_qwen_steps: int = Field(default=20, ge=10, le=60)
-    civitai_qwen_cfg_scale: float = Field(default=2.5, ge=1.0, le=6.0)
-
-    # Legacy adapter settings retained so old installations/tests can read their
-    # existing values. They are not selected by the active image-generation factory.
-    modelscope_api_token: str = ""
-    modelscope_api_base_url: str = "https://api-inference.modelscope.ai"
-    modelscope_poll_interval_seconds: float = Field(default=5.0, gt=0, le=30)
-    modelscope_task_timeout_seconds: int = Field(default=600, ge=60, le=1800)
-
-    ai_horde_api_key: str = ""
-    ai_horde_api_base_url: str = "https://aihorde.net/api/v2"
-    ai_horde_client_agent: str = "CatalogAI:1.0:your-contact-email"
-    ai_horde_image_model: str = "Juggernaut XL"
-    ai_horde_poll_interval_seconds: float = Field(default=5.0, ge=1, le=30)
-    ai_horde_request_timeout_seconds: int = Field(default=480, ge=60, le=900)
-    ai_horde_submission_retries: int = Field(default=3, ge=0, le=5)
-    ai_horde_submission_retry_seconds: float = Field(default=5.0, ge=1.0, le=60.0)
-    ai_horde_submission_interval_seconds: float = Field(default=2.0, ge=0.0, le=30.0)
-    ai_horde_denoising_strength: float = Field(default=0.50, ge=0.05, le=0.95)
-    ai_horde_steps: int = Field(default=30, ge=10, le=60)
-    ai_horde_cfg_scale: float = Field(default=7.0, ge=1.0, le=15.0)
-    ai_horde_sampler: str = "k_euler_a"
-    ai_horde_image_max_dimension: int = Field(default=1024, ge=512, le=2048)
-
-    # Cloudflare credentials are retained only for optional chat/vision provider
     # configurations. The active product image-generation path does not use them.
     # Product image retrieval is local: DINOv2 + Qdrant + DISK/LightGlue.
     cloudflare_account_id: str = ""

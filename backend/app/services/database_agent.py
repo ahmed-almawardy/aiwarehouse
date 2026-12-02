@@ -190,6 +190,7 @@ def _create_product_tool(role: str, actor_user_id: str):
         color_name: str | None = None,
         color_hex: str | None = None,
         currency: str | None = None,
+        merchant_id: str | None = None,
     ) -> str:
         """Create a product and its first price/quantity/color batch. No merchant is selected during product creation; positive quantity stays unallocated until a separate Admin/Dev stock action. If a description is supplied, provide both Arabic and English."""
         if role not in PRODUCT_EDITOR_ROLES:
@@ -226,6 +227,7 @@ def _create_product_tool(role: str, actor_user_id: str):
             product = Product(
                 name=clean_name,
                 sku=clean_sku,
+                merchant_id=merchant_id,
                 brand=clean_brand,
                 description=clean_description,
                 # Legacy summary fields mirror the newest ProductProp only.

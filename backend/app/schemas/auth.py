@@ -73,6 +73,19 @@ class ConversationCreate(BaseModel):
     title: str = Field(default="New conversation", max_length=160)
 
 
+class ProductBatchCreate(BaseModel):
+    """One separately tracked batch supplied while creating a catalog product."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    quantity: int = Field(ge=0, le=2_147_483_647)
+    color_name: str = Field(min_length=1, max_length=80)
+    color_hex: str = Field(default="#808080", pattern=r"^#[0-9A-Fa-f]{6}$")
+    # Empty/omitted batch price inherits the product's main price.
+    price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    description: str | None = Field(default=None, max_length=5000)
+
+
 class ProductCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     brand: str | None = Field(default=None, max_length=160)
@@ -87,6 +100,10 @@ class ProductCreate(BaseModel):
     # No merchant is accepted here; initial quantity remains unassigned until a stock action.
     price: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
     quantity: int = Field(ge=0, le=2_147_483_647)
+    merchant_id: str | None = Field(None)
+    # New dashboard flow: one or more independently defined batches. The legacy
+    # fields above remain accepted for older clients and approved chat workflows.
+    batches: list[ProductBatchCreate] | None = Field(default=None, min_length=1, max_length=50)
 
 
 class ProductUpdate(BaseModel):
@@ -134,9 +151,9 @@ class MerchantUpdate(BaseModel):
 class ProductPropCreate(BaseModel):
     """Create a price/color/quantity batch without assigning it to a merchant."""
     price: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
-    quantity: int = Field(default=0, ge=0, le=2_147_483_647)
-    color_name: str = Field(min_length=1, max_length=80)
-    color_hex: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
+    quantity: int = Field(ge=0, le=2_147_483_647)
+    color_name: str | None = Field(default=None, min_length=1, max_length=80)
+    color_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
     currency: str = Field(default="EGP", min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
     note: str | None = Field(default=None, max_length=1000)
 
@@ -153,8 +170,9 @@ class ProductStockReceive(BaseModel):
     merchant_id: UUID
     quantity: int = Field(gt=0, le=2_147_483_647)
     product_prop_id: UUID | None = None
-    # Supplying all three batch properties creates a new ProductProp. Supplying
-    # none selects the requested batch or falls back to FIFO oldest.
+    # Supplying a price creates a new ProductProp for this receipt. Quantity is
+    # required and color is optional; without a price, select the requested
+    # existing batch or fall back to FIFO oldest.
     price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
     color_name: str | None = Field(default=None, min_length=1, max_length=80)
     color_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")

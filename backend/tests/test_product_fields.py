@@ -27,6 +27,59 @@ def test_product_price_and_quantity_have_no_implicit_defaults():
     assert Product.__table__.c.quantity.default is None
 
 
+def test_product_batch_details_are_nullable_text_fields():
+    from sqlalchemy import Text
+    from app.models.entities import ProductProp
+
+    assert isinstance(ProductProp.__table__.c.description.type, Text)
+    assert ProductProp.__table__.c.description.nullable is True
+    assert isinstance(ProductProp.__table__.c.photo_path.type, Text)
+    assert ProductProp.__table__.c.photo_path.nullable is True
+
+
+def test_product_creation_accepts_multiple_batches_with_optional_price_and_details():
+    from app.schemas.auth import ProductCreate
+
+    product = ProductCreate(
+        name="Storage Cabinet",
+        price="2500.00",
+        quantity=12,
+        color_name="White",
+        color_hex="#FFFFFF",
+        batches=[
+            {"quantity": 5, "color_name": "White", "color_hex": "#FFFFFF"},
+            {
+                "quantity": 7,
+                "color_name": "Black",
+                "color_hex": "#111111",
+                "price": "2700.00",
+                "description": "Matte black finish",
+            },
+        ],
+    )
+    assert product.batches is not None
+    assert len(product.batches) == 2
+    assert product.batches[0].price is None
+    assert product.batches[0].quantity == 5
+    assert product.batches[1].price == Decimal("2700.00")
+    assert product.batches[1].description == "Matte black finish"
+
+
+def test_product_batch_requires_quantity_and_color_and_rejects_empty_list():
+    from pydantic import ValidationError
+    from app.schemas.auth import ProductBatchCreate, ProductCreate
+
+    with pytest.raises(ValidationError):
+        ProductBatchCreate(color_name="Red")
+    with pytest.raises(ValidationError):
+        ProductBatchCreate(quantity=2)
+    with pytest.raises(ValidationError):
+        ProductCreate(
+            name="Desk", price="100.00", quantity=0,
+            color_name="Gray", color_hex="#808080", batches=[],
+        )
+
+
 def test_product_create_requires_price_and_quantity():
     from pydantic import ValidationError
     from app.schemas.auth import ProductCreate

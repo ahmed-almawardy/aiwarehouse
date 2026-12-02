@@ -182,7 +182,16 @@ class Product(Base):
     product_props: Mapped[list["ProductProp"]] = relationship(
         back_populates="product", cascade="all, delete-orphan", order_by="ProductProp.created_at"
     )
+    merchant_id: Mapped[PyUUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("merchants.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
+    merchant_from: Mapped["Merchant | None"] = relationship(
+        back_populates="source_products"
+    )
 
 class ProductProp(Base):
     """A dated commercial/inventory batch for one barcode-level product.
@@ -209,6 +218,8 @@ class ProductProp(Base):
     color_name: Mapped[str] = mapped_column(String(80), nullable=False)
     color_hex: Mapped[str] = mapped_column(String(7), nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="EGP", server_default="EGP")
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    photo_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=func.now(), nullable=False)
 
@@ -241,7 +252,9 @@ class Merchant(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
     stocks: Mapped[list["ProductMerchantStock"]] = relationship(back_populates="merchant")
     movements: Mapped[list["StockMovement"]] = relationship(back_populates="merchant")
-
+    source_products: Mapped[list["Product"]] = relationship( # the products that we GOT from him
+        back_populates="merchant_from"
+    )
 
 class ProductMerchantStock(Base):
     """Current stock balance for one commercial batch at one merchant."""

@@ -41,7 +41,7 @@ def test_migration_chain_has_one_head():
             parents.update(parent)
         elif parent:
             parents.add(parent)
-    assert revisions - parents == {"20261122_0009"}, "Unexpected migration head(s)"
+    assert revisions - parents == {"20261201_0010"}, "Unexpected migration head(s)"
 
 
 def test_legacy_revision_anchor_is_the_parent_of_the_current_baseline():
@@ -56,3 +56,12 @@ def test_legacy_revision_anchor_is_the_parent_of_the_current_baseline():
 def test_migrations_are_valid_python():
     for path in MIGRATIONS.glob("*.py"):
         ast.parse(path.read_text(encoding="utf-8"))
+
+
+def test_batch_details_migration_adds_only_nullable_batch_metadata():
+    revision = (MIGRATIONS / "20261201_0010_product_batch_details.py").read_text(encoding="utf-8")
+    assert 'revision = "20261201_0010"' in revision
+    assert 'down_revision = "839356f996d9"' in revision
+    assert 'op.add_column("product_props", sa.Column("description", sa.Text(), nullable=True))' in revision
+    assert 'op.add_column("product_props", sa.Column("photo_path", sa.Text(), nullable=True))' in revision
+    assert 'op.drop_column("product_props", "photo_path")' in revision

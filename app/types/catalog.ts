@@ -188,3 +188,23 @@ export interface AdminUser {
   is_active: boolean
   created_at?: string | null
 }
+
+export type ProductForm = {
+  name: string
+  brand: string
+  sku: string
+  merchant: string
+  description: string
+  price: string
+  currency: string
+  quantity: string
+  colorName: string
+  colorHex: string
+}
+
+
+export interface EntityAutocompleteItem {
+  id: string
+  label: string
+  description?: string
+}

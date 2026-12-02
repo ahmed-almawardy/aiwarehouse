@@ -17,7 +17,7 @@ from app.api.dependencies import (
 )
 from app.core.config import settings
 from app.db.session import get_db
-from app.models.entities import Product, ProductProp, ProductBarcode, ProductImage, ProductMerchantStock, User
+from app.models.entities import Product, ProductProp, ProductBarcode, ProductImage, ProductMerchantStock, User, Merchant
 from app.schemas.auth import ProductCreate, ProductUpdate, ProductStockReceive, ProductPropCreate, ProductPropUpdate
 from app.services.barcodes import new_internal_barcode, write_code128_svg, decode_barcodes
 from app.services.catalog import get_product_by_barcode, serialize_product, set_audit_actor
@@ -28,6 +28,7 @@ from app.services.inventory import (
 from app.services.storage import save_upload, public_media_url, copy_into_product_media
 from app.services.vector_search import index_image, search_image, delete_product_images
 from app.services.image_match_scoring import filter_image_matches
+from app.services.product_command_rules import resolve_batch_color
 
 router = APIRouter(prefix="/api/v1/products", tags=["Products"])
 
@@ -166,11 +167,29 @@ async def create_product(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_product_editor),
 ):
+    if payload.batches is not None and user.role not in {"admin", "dev"}:
+        raise HTTPException(status_code=403, detail="Creating products with multiple batches is restricted to Admin and Dev accounts.")
+    if payload.batches is not None:
+        batches_quantity = sum(int(batch.quantity) for batch in payload.batches)
+        if batches_quantity != payload.quantity:
+            raise HTTPException(status_code=422, detail="Product quantity must equal the sum of all batch quantities.")
+
     await set_audit_actor(db, str(user.id))
     if payload.quantity > 0 and user.role not in {"admin", "dev"}:
         raise HTTPException(status_code=403, detail="Only Admin/Dev may set a positive initial quantity. Assign a merchant later in the stock workflow.")
+
+    merchant = None
+    if payload.merchant_id is not None:
+        merchant = await db.get(Merchant, payload.merchant_id)
+        if merchant is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Merchant not found."
+            )
+
     product = Product(
         name=payload.name,
+        merchant_from=merchant,
         brand=payload.brand.strip() if payload.brand else None,
         sku=payload.sku,
         description=payload.description,
@@ -182,15 +201,35 @@ async def create_product(
     )
     db.add(product)
     await db.flush()
+    created_props: list[ProductProp] = []
     try:
-        await create_product_prop_batch(
-            db, product, price=payload.price, quantity=payload.quantity,
-            color_name=payload.color_name, color_hex=payload.color_hex,
-            currency=payload.currency,
-            actor_user_id=str(user.id),
-            note="Initial ProductProp batch created with unassigned quantity.",
-            movement_type="initial_batch",
-        )
+        if payload.batches is not None:
+            for index, batch in enumerate(payload.batches, start=1):
+                prop = await create_product_prop_batch(
+                    db,
+                    product,
+                    price=batch.price if batch.price is not None else payload.price,
+                    quantity=batch.quantity,
+                    color_name=batch.color_name,
+                    color_hex=batch.color_hex,
+                    currency=payload.currency,
+                    actor_user_id=str(user.id),
+                    note=f"Initial ProductProp batch {index} created with product creation form.",
+                    movement_type="initial_batch",
+                    description=batch.description,
+                )
+                created_props.append(prop)
+        else:
+            # Backward compatibility for older clients and approved creation flows.
+            prop = await create_product_prop_batch(
+                db, product, price=payload.price, quantity=payload.quantity,
+                color_name=payload.color_name, color_hex=payload.color_hex,
+                currency=payload.currency,
+                actor_user_id=str(user.id),
+                note="Initial ProductProp batch created with unassigned quantity.",
+                movement_type="initial_batch",
+            )
+            created_props.append(prop)
     except ValueError as exc:
         await db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -216,7 +255,10 @@ async def create_product(
     except IntegrityError as exc:
         await db.rollback()
         raise HTTPException(status_code=409, detail="SKU or barcode already exists") from exc
-    return {"product": serialize_product(product) if product else None}
+    return {
+        "product": serialize_product(product) if product else None,
+        "created_batch_ids": [str(prop.id) for prop in created_props],
+    }
 
 
 @router.patch("/{product_id}")
@@ -231,6 +273,7 @@ async def update_product(
     prop_id = changes.pop("product_prop_id", None)
     target_merchant_quantity = changes.pop("quantity", None)
     product = await _load_product(db, product_id, for_update=target_merchant_quantity is not None)
+
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
     if target_merchant_quantity is not None and user.role not in {"admin", "dev"}:
@@ -239,6 +282,17 @@ async def update_product(
         raise HTTPException(status_code=422, detail="Select a merchant/dealer when changing stock. Quantity represents that merchant's balance.")
     if not changes and target_merchant_quantity is None:
         raise HTTPException(status_code=422, detail="Provide at least one product field to update")
+
+
+    if "merchant_id" in changes and changes['merchant_id']:
+        merchant = await db.get(Merchant, changes['merchant_id'])
+        if not merchant:
+            raise HTTPException(
+                status_code=404,
+                detail="Merchant not found."
+            )
+        product.merchant_from = merchant
+
 
     if "sku" in changes and changes["sku"]:
         duplicate = await db.scalar(
@@ -253,8 +307,14 @@ async def update_product(
     prop_color_name = changes.pop("color_name", None)
     prop_color_hex = changes.pop("color_hex", None)
     prop_currency = changes.pop("currency", None)
+    has_batch_field_changes = any(
+        value is not None for value in (prop_price, prop_color_name, prop_color_hex, prop_currency)
+    )
+    if has_batch_field_changes and user.role not in {"admin", "dev"}:
+        await db.rollback()
+        raise HTTPException(status_code=403, detail="Only Admin/Dev may edit an existing batch from the dashboard.")
     await set_audit_actor(db, str(user.id))
-    if prop_price is not None or prop_color_name is not None or prop_color_hex is not None or prop_currency is not None:
+    if has_batch_field_changes:
         from app.services.inventory import oldest_product_prop, get_product_prop, update_product_prop_fields
         if prop_id:
             prop = await get_product_prop(db, product.id, UUID(str(prop_id)), for_update=True)
@@ -321,18 +381,30 @@ async def receive_product_stock(
     if product is None:
         raise HTTPException(status_code=404, detail="Product not found")
     await set_audit_actor(db, str(user.id))
-    batch_fields = (payload.price, payload.color_name, payload.color_hex, payload.currency)
+    batch_fields = (payload.price, payload.color_name, payload.color_hex, payload.currency if payload.currency else None)
     any_batch_fields = any(value is not None for value in batch_fields)
-    all_required_batch_fields = payload.price is not None and payload.color_name is not None and payload.color_hex is not None
     if payload.product_prop_id is not None and any_batch_fields:
-        raise HTTPException(status_code=422, detail="Select an existing batch OR provide new batch price/color fields, not both.")
-    if any_batch_fields and not all_required_batch_fields:
-        raise HTTPException(status_code=422, detail="Creating a new batch requires price, color_name and color_hex. Currency is optional.")
+        raise HTTPException(status_code=422, detail="Select an existing batch OR provide a new batch price/color, not both.")
+    if payload.price is None and any(value is not None for value in (payload.color_name, payload.color_hex)):
+        raise HTTPException(status_code=422, detail="A new stock-receipt batch requires an explicit price. Color is optional.")
     try:
-        if all_required_batch_fields:
+        if payload.price is not None:
+            latest_props = sorted(
+                product.product_props or [],
+                key=lambda row: (row.created_at, str(row.id)),
+            )
+            latest_prop = latest_props[-1] if latest_props else None
+            color_name, color_hex, _color_source = resolve_batch_color(
+                explicit_color_name=payload.color_name,
+                explicit_color_hex=payload.color_hex,
+                existing_color_name=latest_prop.color_name if latest_prop else None,
+                existing_color_hex=latest_prop.color_hex if latest_prop else None,
+                product_color_name=product.color_name,
+                product_color_hex=product.color_hex,
+            )
             prop = await create_product_prop_batch(
                 db, product, price=payload.price, quantity=payload.quantity,
-                color_name=payload.color_name, color_hex=payload.color_hex,
+                color_name=color_name, color_hex=color_hex,
                 currency=payload.currency or settings.product_currency.upper(),
                 merchant_identifier=payload.merchant_id,
                 actor_user_id=str(user.id), note=payload.note,
@@ -371,11 +443,24 @@ async def add_product_prop(
         raise HTTPException(status_code=404, detail="Product not found")
     if payload.quantity > 0 and user.role not in {"admin", "dev"}:
         raise HTTPException(status_code=403, detail="Only Admin/Dev may add a stocked batch.")
+    latest_props = sorted(
+        product.product_props or [],
+        key=lambda row: (row.created_at, str(row.id)),
+    )
+    latest_prop = latest_props[-1] if latest_props else None
+    color_name, color_hex, _color_source = resolve_batch_color(
+        explicit_color_name=payload.color_name,
+        explicit_color_hex=payload.color_hex,
+        existing_color_name=latest_prop.color_name if latest_prop else None,
+        existing_color_hex=latest_prop.color_hex if latest_prop else None,
+        product_color_name=product.color_name,
+        product_color_hex=product.color_hex,
+    )
     await set_audit_actor(db, str(user.id))
     try:
         prop = await create_product_prop_batch(
             db, product, price=payload.price, quantity=payload.quantity,
-            color_name=payload.color_name, color_hex=payload.color_hex,
+            color_name=color_name, color_hex=color_hex,
             currency=payload.currency,
             actor_user_id=str(user.id), note=payload.note,
             movement_type="batch_created",
@@ -396,7 +481,7 @@ async def edit_product_prop(
     prop_id: UUID,
     payload: ProductPropUpdate,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_product_editor),
+    user: User = Depends(require_admin_or_dev),
 ):
     product = await _load_product(db, str(product_id), for_update=True)
     if product is None:
@@ -464,6 +549,54 @@ async def add_product_image(
         image_type="original",
     )
     return {"image_id": str(image.id), "url": public_media_url(destination)}
+
+
+@router.post("/{product_id}/props/{prop_id}/image", status_code=201)
+async def add_product_prop_image(
+    product_id: str,
+    prop_id: UUID,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin_or_dev),
+):
+    """Store the optional photo on one specific batch; never on another batch."""
+    product = await _load_product(db, product_id, for_update=True)
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    prop = next((item for item in product.product_props if item.id == prop_id), None)
+    if prop is None:
+        raise HTTPException(status_code=404, detail="Product batch not found")
+
+    uploaded = await save_upload(file, private=True)
+    destination = copy_into_product_media(
+        uploaded, str(product.id), f"batch-{prop.id}-{uuid4().hex}.jpg"
+    )
+    previous_path = Path(prop.photo_path) if prop.photo_path else None
+    prop.photo_path = str(destination)
+    try:
+        await set_audit_actor(db, str(user.id))
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        destination.unlink(missing_ok=True)
+        raise
+    finally:
+        uploaded.unlink(missing_ok=True)
+
+    if previous_path:
+        try:
+            previous_path.resolve().relative_to(
+                (settings.media_dir / "products" / str(product.id)).resolve()
+            )
+        except ValueError:
+            pass
+        else:
+            previous_path.unlink(missing_ok=True)
+    return {
+        "product_id": str(product.id),
+        "product_prop_id": str(prop.id),
+        "photo_url": public_media_url(destination),
+    }
 
 
 @router.get("/{product_id}/barcode.svg")

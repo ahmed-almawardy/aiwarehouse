@@ -131,9 +131,25 @@ def _extract_json(text: str | dict | list) -> dict:
     raise ValueError("Product command parser did not return a JSON object")
 
 
-def _command_fallback(message: str, *, pending_create: bool = False) -> dict:
-    """Fail closed when the chat model ignores the JSON-only instruction."""
+def _command_fallback(
+    message: str, *, pending_create: bool = False, sale_intent: bool = False
+) -> dict:
+    """Fail closed when the chat model is unavailable or returns unusable output."""
     result = _empty()
+    if sale_intent:
+        is_arabic = bool(re.search(r"[\u0600-\u06ff]", message or ""))
+        result.update({
+            "action": "sell",
+            "lang": "ar" if is_arabic else "en",
+            "needs_clarification": True,
+            "clarification_message": (
+                "مش قادر أحلل أمر البيع دلوقتي بسبب مشكلة في خدمة الذكاء الاصطناعي. "
+                "مفيش أي بيع اتنفذ. جرّب تاني بعد شوية."
+                if is_arabic else
+                "The AI service could not interpret this sale request. Nothing was sold. Please try again shortly."
+            ),
+        })
+        return result
     if pending_create:
         # The user is answering a staged product draft. Keep the draft intact
         # and ask for values again; never infer values from model prose.
@@ -182,8 +198,8 @@ def _normalize_currency(value: str | None) -> str:
 async def parse_product_command(message: str) -> dict:
     """Return normalized action/price/quantity, without performing any write."""
     message = (message or "").strip()
-    if not message:
-        return _empty()
+    print(f'[[parse_product_command]]:{message=}')
+    if not message: return _empty()
 
     # Sale commands are interpreted by the configured chat model, just like
     # other natural-language product commands. Regex is used only to identify
@@ -197,6 +213,7 @@ async def parse_product_command(message: str) -> dict:
     explicit = None if sale_intent else parse_explicit_product_command(
         message, default_currency=settings.product_currency
     )
+    print(f'{explicit=}')
     if explicit is not None:
         from app.services.product_command_rules import extract_color_and_merchant
         explicit.update({key: value for key, value in extract_color_and_merchant(message).items() if value is not None})
@@ -228,7 +245,7 @@ async def parse_product_command(message: str) -> dict:
 
 أعد كائن JSON فقط بالشكل التالي:
 {
-  "action": "none | create | update | sell",
+  "action": "none | create  | sell",
   "price": null,
   "price_delta": null,
   "quantity": null,
@@ -298,11 +315,45 @@ async def parse_product_command(message: str) -> dict:
         "create this pending product using only these values:",
         "create a product from the uploaded image using only these values:",
     ))
+    structured_response = False
     try:
         model = get_chat_model()
+        provider = settings.chat_provider.strip().lower()
+        model_id = settings.chat_model.strip().lower()
+
+        # Groq documents JSON Object Mode for its GPT-OSS 20B/120B deployments.
+        # Bind it only to this extraction call, never to ordinary chat/agent calls.
+        bind_model = getattr(model, "bind", None)
+        if (
+            callable(bind_model)
+            and provider == "groq"
+            and model_id in {"openai/gpt-oss-120b", "openai/gpt-oss-20b"}
+        ):
+            model = bind_model(response_format={"type": "json_object"})
+
+        # Cloudflare documents function calling for @cf/openai/gpt-oss-20b,
+        # but its published JSON Mode support list does not include GPT-OSS.
+        # Use the model's function-calling interface for typed extraction rather
+        # than sending an unsupported response_format to Workers AI.
+        elif (
+            provider == "cloudflare"
+            and model_id in {"@cf/openai/gpt-oss-20b", "@cf/openai/gpt-oss-120b"}
+        ):
+            structured_factory = getattr(model, "with_structured_output", None)
+            if not callable(structured_factory):
+                raise RuntimeError(
+                    "The configured Cloudflare GPT-OSS chat model does not expose structured function calling"
+                )
+            model = structured_factory(ProductCommand, method="function_calling")
+            structured_response = True
     except Exception:
-        logger.warning("Product command model is unavailable; no mutation will be attempted", exc_info=True)
-        return _command_fallback(message, pending_create=pending_create)
+        logger.warning(
+            "Product command model is unavailable (provider=%s model=%s); no mutation will be attempted",
+            settings.chat_provider, settings.chat_model, exc_info=True,
+        )
+        return _command_fallback(
+            message, pending_create=pending_create, sale_intent=sale_intent
+        )
     messages = [
         ("system", system_prompt + "\n\nCRITICAL: Return exactly one valid JSON object. No Markdown, no explanation, no text before or after the object."),
         ("human", message[:8000]),
@@ -313,6 +364,12 @@ async def parse_product_command(message: str) -> dict:
         response = None
         try:
             response = await model.ainvoke(messages)
+            if structured_response and isinstance(response, ProductCommand):
+                parsed = response
+                break
+            if structured_response and isinstance(response, dict):
+                parsed = ProductCommand.model_validate(response)
+                break
             content = getattr(response, "content", None)
             if content is None:
                 content = getattr(response, "additional_kwargs", {}).get("parsed")
@@ -324,21 +381,28 @@ async def parse_product_command(message: str) -> dict:
             if attempt == 0:
                 if response is not None:
                     messages.append(("assistant", str(getattr(response, "content", "") or "")[:2000]))
-                messages.append(("human", "Your previous response was not a valid JSON object matching the requested fields. Return ONLY one valid JSON object now. Do not explain."))
+                messages.append(("human", "Your previous response did not match the requested command fields. Return one complete result using the requested structured fields only."))
                 continue
             break
         except Exception:
             # Provider/network errors are not JSON-format failures. Keep them
             # visible in logs but do not let them crash the product-command path.
-            logger.warning("Product command model call failed; no mutation will be attempted", exc_info=True)
-            return _command_fallback(message, pending_create=pending_create)
+            logger.warning(
+                "Product command model call failed (provider=%s model=%s); no mutation will be attempted",
+                settings.chat_provider, settings.chat_model, exc_info=True,
+            )
+            return _command_fallback(
+                message, pending_create=pending_create, sale_intent=sale_intent
+            )
 
     if parsed is None:
         logger.warning(
             "Product command model returned an unusable structured response; no mutation will be attempted (%s)",
             type(parse_failure).__name__ if parse_failure else "unknown",
         )
-        return _command_fallback(message, pending_create=pending_create)
+        return _command_fallback(
+            message, pending_create=pending_create, sale_intent=sale_intent
+        )
 
     if parsed.action == "none":
         return _empty()

@@ -42,9 +42,21 @@ def _chat_api_key() -> str:
     raise ValueError(f"Unsupported CHAT_PROVIDER: {settings.chat_provider}")
 
 
+def _chat_model_kwargs() -> dict:
+    """Provider-specific compatibility parameters for the configured chat model."""
+    provider = settings.chat_provider.strip().lower()
+    model = settings.chat_model.strip().lower()
+    if provider == "groq" and model in {"openai/gpt-oss-120b", "openai/gpt-oss-20b"}:
+        # Groq supports tool use for GPT-OSS, but not parallel tool calls.
+        # Make LangChain agents issue tool calls sequentially instead of letting
+        # the OpenAI-compatible API default to parallel calls.
+        return {"model_kwargs": {"parallel_tool_calls": False}}
+    return {}
+
+
 @lru_cache(maxsize=1)
 def get_chat_model() -> ChatOpenAI:
-    """A LangChain chat model configured independently from the LangGraph graph."""
+    """A LangChain chat model configured independently of the LangGraph graph."""
     return ChatOpenAI(
         model=settings.chat_model,
         api_key=_chat_api_key(),
@@ -52,6 +64,7 @@ def get_chat_model() -> ChatOpenAI:
         temperature=0,
         max_retries=2,
         timeout=180,
+        **_chat_model_kwargs(),
     )
 
 
@@ -69,21 +82,22 @@ def get_vision_provider():
 
 def _build_image_provider(provider_name: str):
     provider = provider_name.strip().lower()
-    if provider  == "cloudflare":
-        return CloudflareFluxImageGenerator()
-    if provider == "openai":
-        return OpenAIImageGenerator()
-    raise ValueError(f"Unsupported image-generation provider: {provider_name}")
+    match provider:
+        case "cloudflare":
+            return CloudflareFluxImageGenerator()
+        case "openai":
+            return OpenAIImageGenerator()
+        case _:
+            raise ValueError(f"Unsupported image-generation provider: {provider_name}")
 
 
 @lru_cache(maxsize=1)
 def get_image_generator():
-    """Return the configured primary image provider with its all-or-nothing fallback."""
+    """Return the configured image provider"""
     primary_name = settings.image_generation_provider.strip().lower()
     primary = _build_image_provider(primary_name)
     fallback_name = settings.image_generation_fallback_provider.strip().lower()
-    if not fallback_name or fallback_name in {"none", "disabled", "off"}:
-        return primary
+    if not fallback_name or fallback_name in {"none", "disabled", "off"}: return primary
     if fallback_name == primary_name:
         raise ValueError("IMAGE_GENERATION_FALLBACK_PROVIDER must differ from the primary provider")
     backup = _build_image_provider(fallback_name)

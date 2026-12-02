@@ -9,7 +9,7 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.store.postgres.aio import AsyncPostgresStore
 
 from app.agents.product_graph import build_product_graph
-from app.api import admin, auth, chat, memory, products, dev_assistant, internal_chat, civitai_media
+from app.api import admin, auth, chat, memory, products, dev_assistant, internal_chat
 from app.admin_panel import install_admin_panel
 from app.core.config import settings
 from app.db.session import engine
@@ -117,7 +117,6 @@ app.include_router(memory.router)
 app.include_router(products.router)
 app.include_router(dev_assistant.router)
 app.include_router(internal_chat.router)
-app.include_router(civitai_media.router)
 
 settings.media_dir.mkdir(parents=True, exist_ok=True)
 app.mount("/media", StaticFiles(directory=settings.media_dir), name="media")

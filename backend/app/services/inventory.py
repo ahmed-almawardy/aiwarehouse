@@ -281,6 +281,7 @@ async def create_product_prop_batch(
     actor_user_id: str | UUID | None = None,
     note: str | None = None,
     movement_type: str = "batch_received",
+    description: str | None = None,
 ) -> ProductProp:
     """Create a batch without a merchant by default.
 
@@ -305,6 +306,7 @@ async def create_product_prop_batch(
         color_name=name,
         color_hex=color,
         currency=currency_code,
+        description=(description.strip() or None) if description else None,
     )
     db.add(prop)
     await db.flush()
@@ -538,16 +540,11 @@ async def sell_unassigned_stock_to_merchant(
                 str(prop.color_hex or "").strip().upper() or None
         )
 
-        # An explicitly requested color name takes priority. If it is a known
-        # localized color (for example Arabic "أبيض"), resolve it to its
-        # canonical HEX so it can match a batch stored as "White".
+        # An explicitly requested color name takes priority.
+        # This prevents an incorrectly extracted HEX value from
+        # rejecting a batch whose color name matches exactly.
         if wanted_color:
-            if prop_name == wanted_color:
-                return True
-            canonical_hex = resolve_color_hex(wanted_color)
-            if canonical_hex:
-                return prop_hex == canonical_hex
-            return False
+            return prop_name == wanted_color
 
         # Use HEX only when the command has no color name.
         if wanted_hex:

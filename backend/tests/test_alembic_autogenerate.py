@@ -27,11 +27,12 @@ def test_revision_graph_has_one_head_and_contains_schema_revisions():
     config = Config(str(BACKEND / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["20261122_0009"]
+    assert scripts.get_heads() == ["20261201_0010"]
     revisions = {revision.revision for revision in scripts.walk_revisions()}
     assert {
         "20261122_0001", "20261122_0002", "20261122_0003", "20261122_0004",
-        "20261122_0005", "20261122_0006", "20261122_0007", "20261122_0008", "20261122_0009"
+        "20261122_0005", "20261122_0006", "20261122_0007", "20261122_0008", "20261122_0009",
+        "839356f996d9", "20261201_0010"
     }.issubset(revisions)
 
 
@@ -149,6 +150,13 @@ def test_frozen_baseline_contains_all_preapproval_orm_tables_and_columns():
             expected_columns.remove("is_superadmin")
             expected_columns.remove("phone")
             expected_columns.remove("is_active")
+        if table_name == "product_merchant_stocks":
+            # Merchant-specific sale_price is introduced by the latest revision.
+            expected_columns.remove("sale_price")
+        if table_name == "product_props":
+            # Optional batch descriptions and photo paths are introduced by revision 0010.
+            expected_columns.remove("description")
+            expected_columns.remove("photo_path")
         assert created[table_name] == expected_columns, table_name
 
 
@@ -162,3 +170,14 @@ def test_websocket_realtime_migration_uses_one_ddl_command_per_execute():
     assert upgrade_source.count("op.execute(sa.text(") >= 8
     assert "DROP TRIGGER IF EXISTS trg_catalogai_realtime_notification_insert ON admin_notifications;\n        CREATE TRIGGER" not in revision
     assert "DROP TRIGGER IF EXISTS trg_catalogai_realtime_chat_message ON chat_messages;\n        CREATE TRIGGER" not in revision
+
+
+def test_latest_stock_sale_price_migration_backfills_existing_rows():
+    revision = (BACKEND / "alembic" / "versions" / "839356f996d9_.py").read_text(encoding="utf-8")
+    assert 'sa.Column("sale_price", sa.Numeric(12, 2), nullable=True)' in revision
+    assert "UPDATE product_merchant_stocks AS stock" in revision
+    assert "SET sale_price = prop.price" in revision
+    assert "WHERE prop.id = stock.product_prop_id" in revision
+    assert "WHERE sale_price IS NULL" in revision
+    assert 'nullable=False' in revision
+    assert "Cannot migrate sale_price" in revision

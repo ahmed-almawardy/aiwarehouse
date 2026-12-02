@@ -98,7 +98,7 @@ class GroqVisionProvider:
             "Analyze this product photo. Return a JSON object with keys: subject, description_ar, "
             "description_en, primary_color_name, primary_color_hex, primary_color_confidence, "
             "objects (array), colors (array), materials (array), preservation_constraints (array), "
-            "generation_prompt. description_ar MUST be natural, professional Modern Standard Arabic. "
+            "generation_prompt. description_ar MUST be natural, professional Modern EGYPTIAN Arabic. "
             "description_en MUST be a faithful, natural English equivalent. Both sections must describe "
             "the same visible facts with equivalent detail; Arabic must come first in the final product "
             "description. Write 2-4 concise sentences per language. Describe only what is visible; do not "
