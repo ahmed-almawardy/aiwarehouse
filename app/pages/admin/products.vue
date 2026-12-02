@@ -1953,7 +1953,7 @@ async function removeProduct(product: AdminProduct) {
                   <option value="selected">
                     {{ t('selectExistingBatch') }}
                   </option>
-                  <option value="new">{{ t('createNewBatch') }}</option>
+<!--                  <option value="new">{{ t('createNewBatch') }}</option>-->
                 </select>
               </label>
 
@@ -2555,12 +2555,12 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .overview-main strong {
-  font-size: 17px;
+  font-size: 19px;
   color: #293a63;
 }
 
 .overview-main small {
-  font-size: 10px;
+  font-size: 12px;
   color: #8894ad;
 }
 
@@ -2569,7 +2569,7 @@ async function removeProduct(product: AdminProduct) {
   align-items: center;
   gap: 7px;
   color: #7e8bac;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .product-list-card {
@@ -2616,7 +2616,7 @@ async function removeProduct(product: AdminProduct) {
   background: transparent;
   color: #34435a;
   font: inherit;
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .product-search input::placeholder {
@@ -2645,7 +2645,7 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .stock-filter span {
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .stock-filter select {
@@ -2654,7 +2654,7 @@ async function removeProduct(product: AdminProduct) {
   outline: 0;
   background: transparent;
   color: #435169;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   padding-right: 14px;
   cursor: pointer;
@@ -2704,7 +2704,7 @@ async function removeProduct(product: AdminProduct) {
   gap: 10px;
   padding: 18px;
   color: #a24f5b;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .products-error button {
@@ -2712,7 +2712,7 @@ async function removeProduct(product: AdminProduct) {
   border: 0;
   background: transparent;
   color: #5470e5;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 750;
   cursor: pointer;
 }
@@ -2724,7 +2724,7 @@ async function removeProduct(product: AdminProduct) {
   justify-content: center;
   gap: 10px;
   color: #8996a9;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .products-empty {
@@ -2747,13 +2747,13 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .products-empty strong {
-  font-size: 13px;
+  font-size: 15px;
   color: #3a4860;
   margin-top: 12px;
 }
 
 .products-empty p {
-  font-size: 11px;
+  font-size: 13px;
   margin: 5px 0 14px;
 }
 
@@ -2763,7 +2763,7 @@ async function removeProduct(product: AdminProduct) {
   color: #5570e5;
   padding: 8px 12px;
   border-radius: 8px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 750;
   cursor: pointer;
 }
@@ -2823,7 +2823,7 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .product-name-button {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 750;
   text-align: left;
   color: #304057;
@@ -2842,7 +2842,7 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .product-sku {
-  font-size: 10px;
+  font-size: 12px;
   color: #8290a4;
 }
 
@@ -2851,7 +2851,7 @@ async function removeProduct(product: AdminProduct) {
   align-items: center;
   gap: 5px;
   color: #697a91;
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .product-color-label i {
@@ -2862,7 +2862,7 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .product-id {
-  font-size: 9px;
+  font-size: 11px;
   color: #b0b8c5;
 }
 
@@ -2877,7 +2877,7 @@ async function removeProduct(product: AdminProduct) {
 .product-price-cell strong,
 .product-quantity-cell strong,
 .product-value-cell strong {
-  font-size: 11px;
+  font-size: 13px;
   color: #344158;
 }
 
@@ -2885,7 +2885,7 @@ async function removeProduct(product: AdminProduct) {
 .product-quantity-cell small,
 .product-images-cell small,
 .product-value-cell small {
-  font-size: 9px;
+  font-size: 11px;
   color: #9ca7b6;
 }
 
@@ -2902,7 +2902,7 @@ async function removeProduct(product: AdminProduct) {
 
 .product-total-inline strong {
   color: #246c50;
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .product-batch-total {
@@ -2917,13 +2917,13 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .product-batch-total span {
-  font-size: 9px;
+  font-size: 11px;
   color: #557763;
   font-weight: 700;
 }
 
 .product-batch-total strong {
-  font-size: 11px;
+  font-size: 13px;
   color: #1f724c;
 }
 
@@ -2939,7 +2939,7 @@ async function removeProduct(product: AdminProduct) {
   gap: 5px;
   border-radius: 999px;
   padding: 5px 8px;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 750;
   white-space: nowrap;
 }
@@ -2957,7 +2957,7 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .catalog-status {
-  font-size: 9px;
+  font-size: 11px;
   color: #a5aebe;
   text-transform: capitalize;
   padding-left: 3px;
@@ -2968,7 +2968,7 @@ async function removeProduct(product: AdminProduct) {
   align-items: center;
   gap: 5px;
   color: #66758e;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 750;
 }
 
@@ -3013,7 +3013,7 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .detail-eyebrow {
-  font-size: 9px;
+  font-size: 11px;
   letter-spacing: 1.3px;
   color: #93a0b3;
   font-weight: 800;
@@ -3021,14 +3021,14 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .detail-heading h3 {
-  font-size: 15px;
+  font-size: 17px;
   color: #304057;
   letter-spacing: -.2px;
   margin: 0;
 }
 
 .detail-stock {
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 750;
   padding: 6px 9px;
   border-radius: 999px;
@@ -3057,12 +3057,12 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .detail-meta-grid span {
-  font-size: 9px;
+  font-size: 11px;
   color: #96a1b1;
 }
 
 .detail-meta-grid strong {
-  font-size: 10px;
+  font-size: 12px;
   color: #435169;
   display: flex;
   align-items: center;
@@ -3088,7 +3088,7 @@ async function removeProduct(product: AdminProduct) {
   align-items: center;
   gap: 7px;
   color: #42516a;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 800;
 }
 
@@ -3097,7 +3097,7 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .detail-description p {
-  font-size: 11px;
+  font-size: 13px;
   color: #44536b;
   line-height: 1.8;
   margin: 8px 0 0;
@@ -3113,7 +3113,7 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .bilingual-description strong {
-  font-size: 10px;
+  font-size: 12px;
   color: #35445e;
 }
 
@@ -3167,7 +3167,7 @@ async function removeProduct(product: AdminProduct) {
   background: #f0f3ff;
   padding: 8px 11px;
   border-radius: 8px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 750;
 }
 
@@ -3203,7 +3203,7 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .generated-image-card span {
-  font-size: 9px;
+  font-size: 11px;
   color: #8794a8;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3226,7 +3226,7 @@ async function removeProduct(product: AdminProduct) {
   border-radius: 99px;
   background: #f0f3fa;
   padding: 3px 6px;
-  font-size: 9px;
+  font-size: 11px;
   color: #8593a8;
 }
 
@@ -3238,7 +3238,7 @@ async function removeProduct(product: AdminProduct) {
   border-radius: 8px;
   color: #a0aabc;
   text-align: center;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .barcode-section {
@@ -3280,14 +3280,14 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .barcode-copy strong {
-  font-size: 12px;
+  font-size: 14px;
   color: #3e4b60;
   font-family: ui-monospace, monospace;
   letter-spacing: .3px;
 }
 
 .barcode-copy small {
-  font-size: 9px;
+  font-size: 11px;
   color: #9aa5b4;
 }
 
@@ -3304,7 +3304,7 @@ async function removeProduct(product: AdminProduct) {
   justify-content: space-between;
   gap: 12px;
   color: #9aa5b4;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .products-pagination strong {
@@ -3357,7 +3357,7 @@ async function removeProduct(product: AdminProduct) {
   color: #526fe3;
   padding: 0 11px;
   border-radius: 8px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 800;
   cursor: pointer;
 }
@@ -3413,7 +3413,7 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .product-editor-modal > header p {
-  font-size: 9px;
+  font-size: 11px;
   letter-spacing: 1.3px;
   font-weight: 850;
   color: #8a98ae;
@@ -3421,7 +3421,7 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .product-editor-modal > header h2 {
-  font-size: 20px;
+  font-size: 22px;
   letter-spacing: -.4px;
   color: #25344b;
   margin: 0;
@@ -3457,7 +3457,7 @@ async function removeProduct(product: AdminProduct) {
   display: grid;
   gap: 7px;
   color: #56647b;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 750;
 }
 
@@ -3471,7 +3471,7 @@ async function removeProduct(product: AdminProduct) {
   color: #344158;
   padding: 10px 11px;
   font: inherit;
-  font-size: 11px;
+  font-size: 13px;
   outline: 0;
 }
 
@@ -3488,9 +3488,9 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .product-form-field small {
-  font-size: 9px;
+  font-size: 11px;
   color: #9aa5b4;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .product-editor-modal form > footer {
@@ -3505,7 +3505,7 @@ async function removeProduct(product: AdminProduct) {
 
 .product-editor-modal form > footer > span {
   max-width: 260px;
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.5;
   color: #9aa5b4;
 }
@@ -3520,7 +3520,7 @@ async function removeProduct(product: AdminProduct) {
   height: 36px;
   padding: 0 13px;
   border-radius: 8px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 800;
   cursor: pointer;
 }
@@ -3547,7 +3547,7 @@ async function removeProduct(product: AdminProduct) {
   margin: 14px 0 0;
   padding: 10px 12px;
   border-radius: 8px;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .product-form-error {
@@ -3576,12 +3576,12 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .product-batches-panel > header strong {
-  font-size: 11px;
+  font-size: 13px;
   color: #33445d;
 }
 
 .product-batches-panel > header small {
-  font-size: 9px;
+  font-size: 11px;
   color: #8693a7;
 }
 
@@ -3605,14 +3605,14 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .product-batch-top strong {
-  font-size: 12px;
+  font-size: 14px;
   color: #263852;
 }
 
 .batch-quantity {
   margin-left: auto;
   color: #42536c;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 800;
 }
 
@@ -3622,7 +3622,7 @@ async function removeProduct(product: AdminProduct) {
   color: #526fe3;
   border-radius: 7px;
   padding: 5px 8px;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 800;
   cursor: pointer;
 }
@@ -3633,7 +3633,7 @@ async function removeProduct(product: AdminProduct) {
   gap: 9px;
   margin: 7px 0;
   color: #78869b;
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .product-batch-merchants {
@@ -3648,7 +3648,7 @@ async function removeProduct(product: AdminProduct) {
   border-radius: 6px;
   color: #5a6b83;
   background: white;
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .product-batch-editor {
@@ -3667,12 +3667,12 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .product-batch-editor-header strong {
-  font-size: 12px;
+  font-size: 14px;
   color: #33445d;
 }
 
 .product-batch-editor-header small {
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.5;
   color: #8693a7;
 }
@@ -3688,7 +3688,7 @@ async function removeProduct(product: AdminProduct) {
   border-radius: 8px;
   background: #eef2ff;
   color: #506be0;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 800;
   white-space: nowrap;
   cursor: pointer;
@@ -3717,7 +3717,7 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .product-batch-draft > header strong {
-  font-size: 10px;
+  font-size: 12px;
   color: #3b4c66;
 }
 
@@ -3743,7 +3743,7 @@ async function removeProduct(product: AdminProduct) {
   border-radius: 7px;
   background: #f7f9fc;
   color: #64738a;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.55;
   white-space: pre-wrap;
 }
@@ -3780,12 +3780,12 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .merchant-inventory-panel > header strong {
-  font-size: 11px;
+  font-size: 13px;
   color: #33445d;
 }
 
 .merchant-inventory-panel > header small {
-  font-size: 9px;
+  font-size: 11px;
   color: #8693a7;
 }
 
@@ -3803,7 +3803,7 @@ async function removeProduct(product: AdminProduct) {
   border: 1px solid #e8edf4;
   border-radius: 8px;
   padding: 8px 10px;
-  font-size: 10px;
+  font-size: 12px;
   color: #56657c;
 }
 
@@ -3817,7 +3817,7 @@ async function removeProduct(product: AdminProduct) {
 
 .inventory-empty,
 .inventory-loading {
-  font-size: 10px;
+  font-size: 12px;
   color: #8794a8;
   margin: 12px 0 0;
 }
@@ -3832,7 +3832,7 @@ async function removeProduct(product: AdminProduct) {
   border-radius: 10px;
   margin-bottom: 14px;
   color: #485970;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .color-dot {
@@ -3846,7 +3846,7 @@ async function removeProduct(product: AdminProduct) {
 
 .product-color-line code {
   color: #8b98aa;
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .color-picker-wrap {
@@ -3876,11 +3876,11 @@ async function removeProduct(product: AdminProduct) {
   color: #344158;
   padding: 10px 11px;
   font: inherit;
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .form-hint {
-  font-size: 10px;
+  font-size: 12px;
   color: #78869b;
   padding: 10px;
   background: #f6f8fc;
@@ -3904,12 +3904,12 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .stock-product-summary strong {
-  font-size: 12px;
+  font-size: 14px;
   color: #33445d;
 }
 
 .stock-product-summary small {
-  font-size: 10px;
+  font-size: 12px;
   color: #8190a5;
 }
 
@@ -4115,7 +4115,7 @@ async function removeProduct(product: AdminProduct) {
   }
 
   .stock-pill {
-    font-size: 8px;
+    font-size: 10px;
     padding: 5px 6px;
   }
 
