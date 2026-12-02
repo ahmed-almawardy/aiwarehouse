@@ -49,6 +49,56 @@ export interface AdminDashboardMetrics {
   }
 }
 
+export interface AdminDashboardStockAnalytics {
+  start_date: string
+  end_date: string
+  group_by: 'day' | 'week' | 'month'
+  timezone: string
+  totals: { received: number; sold: number }
+  timeline: Array<{ period: string; received: number; sold: number }>
+  merchants: Array<{
+    merchant_id: string | null
+    merchant_name: string
+    received: number
+    sold: number
+    product_count: number
+    batch_count: number
+  }>
+  products: Array<{
+    product_id: string
+    product_name: string
+    sku: string | null
+    received: number
+    sold: number
+    merchant_count: number
+    batch_count: number
+  }>
+  product_merchants: Array<{
+    product_id: string
+    product_name: string
+    sku: string | null
+    merchant_id: string | null
+    merchant_name: string
+    received: number
+    sold: number
+    batches: Array<{
+      product_prop_id: string
+      color_name: string | null
+      color_hex: string | null
+      batch_created_at: string | null
+      received: number
+      sold: number
+    }>
+  }>
+  merchant_products: Array<{
+    merchant_id: string | null
+    merchant_name: string
+    received: number
+    sold: number
+    products: AdminDashboardStockAnalytics['product_merchants']
+  }>
+}
+
 export interface ProductPropBatch {
   id: string
   price: string
@@ -221,6 +271,23 @@ export function useAdminApi() {
     return realtimeRequest<AdminDashboardMetrics>('dashboard.snapshot')
   }
 
+  function getDashboardStockAnalytics(params: {
+    startDate: string
+    endDate: string
+    groupBy: 'day' | 'week' | 'month'
+    merchantId?: string | null
+    productId?: string | null
+  }): Promise<AdminDashboardStockAnalytics> {
+    const query = new URLSearchParams({
+      start_date: params.startDate,
+      end_date: params.endDate,
+      group_by: params.groupBy,
+    })
+    if (params.merchantId) query.set('merchant_id', params.merchantId)
+    if (params.productId) query.set('product_id', params.productId)
+    return request<AdminDashboardStockAnalytics>(`/api/v1/admin/dashboard/stock-analytics?${query.toString()}`)
+  }
+
   function getProducts(params: { search?: string; stockStatus?: string; limit?: number; offset?: number }) {
     return realtimeRequest<AdminProductsResponse>('products.list', {
       search: params.search?.trim() || undefined,
@@ -337,5 +404,5 @@ export function useAdminApi() {
     }
   }
 
-  return { apiUrl, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getProducts, createProduct, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, uploadProductImage, uploadProductBatchImage, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
+  return { apiUrl, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getProducts, createProduct, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, uploadProductImage, uploadProductBatchImage, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
 }

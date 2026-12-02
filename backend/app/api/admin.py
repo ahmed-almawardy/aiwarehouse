@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import mimetypes
 from uuid import UUID
@@ -22,6 +22,7 @@ from app.services.catalog import serialize_product, create_draft_product, index_
 from app.services.product_approvals import serialize_approval_request
 from app.services.inventory import merchant_dict, list_product_inventory, serialize_inventory_value_totals
 from app.services.dashboard_metrics import get_user_role_counts
+from app.services.dashboard_stock_analytics import get_dashboard_stock_analytics
 from app.services.dashboard_realtime import subscribe_dashboard_events
 from app.core.security import decode_access_claims
 import jwt
@@ -407,6 +408,30 @@ async def dashboard_metrics(
     if user_counts is not None:
         response["users"] = user_counts
     return response
+
+
+@router.get("/dashboard/stock-analytics")
+async def dashboard_stock_analytics(
+    start_date: date = Query(..., description="First reporting date in Africa/Cairo"),
+    end_date: date = Query(..., description="Last reporting date in Africa/Cairo"),
+    group_by: str = Query("day", pattern="^(day|week|month)$"),
+    merchant_id: UUID | None = Query(None),
+    product_id: UUID | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+    actor: User = Depends(require_roles("admin", "dev", "moderator")),
+):
+    """Aggregated received/sold quantities by period, product, merchant, and batch."""
+    try:
+        return await get_dashboard_stock_analytics(
+            db,
+            start_date=start_date,
+            end_date=end_date,
+            group_by=group_by,
+            merchant_id=merchant_id,
+            product_id=product_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/products")
