@@ -49,12 +49,64 @@ export interface AdminDashboardMetrics {
   }
 }
 
+export interface AdminDashboardStockAnalytics {
+  start_date: string
+  end_date: string
+  group_by: 'day' | 'week' | 'month'
+  timezone: string
+  totals: { received: number; sold: number }
+  timeline: Array<{ period: string; received: number; sold: number }>
+  merchants: Array<{
+    merchant_id: string | null
+    merchant_name: string
+    received: number
+    sold: number
+    product_count: number
+    batch_count: number
+  }>
+  products: Array<{
+    product_id: string
+    product_name: string
+    sku: string | null
+    received: number
+    sold: number
+    merchant_count: number
+    batch_count: number
+  }>
+  product_merchants: Array<{
+    product_id: string
+    product_name: string
+    sku: string | null
+    merchant_id: string | null
+    merchant_name: string
+    received: number
+    sold: number
+    batches: Array<{
+      product_prop_id: string
+      color_name: string | null
+      color_hex: string | null
+      batch_created_at: string | null
+      received: number
+      sold: number
+    }>
+  }>
+  merchant_products: Array<{
+    merchant_id: string | null
+    merchant_name: string
+    received: number
+    sold: number
+    products: AdminDashboardStockAnalytics['product_merchants']
+  }>
+}
+
 export interface ProductPropBatch {
   id: string
   price: string
   quantity: number
   color_name: string
   color_hex: string
+  description?: string | null
+  photo_url?: string | null
   currency: string
   batch_total_value?: string
   allocated_quantity?: number
@@ -85,6 +137,8 @@ export interface AdminProduct {
   currency: string
   quantity: number
   status: string
+  merchant_id: string | null
+  merchant_from: string | null
   stock_status: 'in_stock' | 'sold_out'
   barcode: string | null
   barcode_format: string | null
@@ -217,6 +271,23 @@ export function useAdminApi() {
     return realtimeRequest<AdminDashboardMetrics>('dashboard.snapshot')
   }
 
+  function getDashboardStockAnalytics(params: {
+    startDate: string
+    endDate: string
+    groupBy: 'day' | 'week' | 'month'
+    merchantId?: string | null
+    productId?: string | null
+  }): Promise<AdminDashboardStockAnalytics> {
+    const query = new URLSearchParams({
+      start_date: params.startDate,
+      end_date: params.endDate,
+      group_by: params.groupBy,
+    })
+    if (params.merchantId) query.set('merchant_id', params.merchantId)
+    if (params.productId) query.set('product_id', params.productId)
+    return request<AdminDashboardStockAnalytics>(`/api/v1/admin/dashboard/stock-analytics?${query.toString()}`)
+  }
+
   function getProducts(params: { search?: string; stockStatus?: string; limit?: number; offset?: number }) {
     return realtimeRequest<AdminProductsResponse>('products.list', {
       search: params.search?.trim() || undefined,
@@ -226,11 +297,29 @@ export function useAdminApi() {
     })
   }
 
-  function createProduct(payload: { name: string; brand?: string | null; sku?: string | null; description?: string | null; color_name: string; color_hex: string; price: string; quantity: number; currency?: string }) {
-    return realtimeRequest<{ product: AdminProduct }>('products.create', payload as unknown as Record<string, unknown>)
+  function createProduct(payload: {
+    name: string
+    brand?: string | null
+    sku?: string | null
+    description?: string | null
+    merchant_id?: string | null
+    color_name: string
+    color_hex: string
+    price: string
+    quantity: number
+    currency?: string
+    batches?: Array<{
+      quantity: number
+      color_name: string
+      color_hex: string
+      price?: string
+      description?: string | null
+    }>
+  }) {
+    return realtimeRequest<{ product: AdminProduct; created_batch_ids?: string[] }>('products.create', payload as unknown as Record<string, unknown>)
   }
 
-  function updateProduct(productId: string, payload: { name?: string; brand?: string | null; sku?: string | null; description?: string | null; color_name?: string; color_hex?: string; price?: string; currency?: string; product_prop_id?: string; status?: string }) {
+  function updateProduct(productId: string, payload: { name?: string; brand?: string | null; sku?: string | null; description?: string | null; color_name?: string; color_hex?: string; price?: string; currency?: string; product_prop_id?: string; status?: string; merchant_id?: string | null; }) {
     return realtimeRequest<{ product: AdminProduct }>('products.update', { product_id: productId, ...payload })
   }
 
@@ -262,7 +351,7 @@ export function useAdminApi() {
     return realtimeRequest<{ movement: Record<string, unknown>; product: AdminProduct }>('products.receive_stock', { product_id: productId, ...payload })
   }
 
-  function createProductProp(productId: string, payload: { price: string; quantity: number; color_name: string; color_hex: string; currency?: string; note?: string }) {
+  function createProductProp(productId: string, payload: { price: string; quantity: number; color_name?: string; color_hex?: string; currency?: string; note?: string }) {
     return realtimeRequest<{ product_prop: ProductPropBatch; product: AdminProduct }>('products.create_batch', { product_id: productId, ...payload })
   }
 
@@ -279,6 +368,17 @@ export function useAdminApi() {
     const data = await response.json().catch(() => ({})) as ErrorBody
     if (!response.ok) throw new Error(data.detail || data.message || `Image upload failed (${response.status})`)
     return data
+  }
+
+  async function uploadProductBatchImage(productId: string, batchId: string, file: File) {
+    const form = new FormData()
+    form.append('file', file)
+    const response = await fetch(apiUrl(`/api/v1/products/${encodeURIComponent(productId)}/props/${encodeURIComponent(batchId)}/image`), {
+      method: 'POST', credentials: 'include', body: form
+    })
+    const data = await response.json().catch(() => ({})) as ErrorBody
+    if (!response.ok) throw new Error(data.detail || data.message || `Batch photo upload failed (${response.status})`)
+    return data as { product_id: string; product_prop_id: string; photo_url: string }
   }
 
   function imageDownloadUrl(productId: string, imageId: string) {
@@ -304,5 +404,5 @@ export function useAdminApi() {
     }
   }
 
-  return { apiUrl, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getProducts, createProduct, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, uploadProductImage, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
+  return { apiUrl, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getProducts, createProduct, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, uploadProductImage, uploadProductBatchImage, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
 }

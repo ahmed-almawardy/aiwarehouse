@@ -144,11 +144,13 @@ def serialize_product(product: Product, confidence: float | None = None) -> dict
         ).quantize(Decimal("0.01"))
 
         product_value_by_currency[batch_currency] += batch_total
-
+        product_merchant_name = ''
         serialized_props.append({
             "id": str(prop.id),
             "price": format(batch_price, ".2f"),
             "quantity": batch_quantity,
+            "merchant_id":   product.merchant_id,
+            "merchant_from": product.merchant_from.name if product.merchant_from else None,
             "allocated_quantity": allocated_quantity,
             # "unassigned_quantity": unassigned_quantity,
             "unassigned_quantity": prop.quantity,
@@ -156,6 +158,12 @@ def serialize_product(product: Product, confidence: float | None = None) -> dict
             "currency": batch_currency,
             "color_name": prop.color_name,
             "color_hex": prop.color_hex,
+            "description": prop.description,
+            "photo_url": (
+                media_url(prop.photo_path)
+                if prop.photo_path and Path(prop.photo_path).is_file()
+                else None
+            ),
             "created_at": (
                 prop.created_at.isoformat() if prop.created_at else None
             ),
@@ -482,23 +490,31 @@ async def update_product_price_quantity(
     merchant_id: str | None = None,
     actor_user_id: str | None = None,
 ) -> Product | None:
-    """Update one ProductProp commercial batch; quantity allocation is merchant-scoped. ProductProp creation itself does not select a merchant.
+    """Apply merchant-scoped stock movements; never edit ProductProp fields.
 
-    If no batch is supplied, price changes target the newest batch while stock
-    increases target the oldest FIFO batch. Stock removals are FIFO across the
-    merchant's oldest available batches.
+    Price/color/currency values may identify an existing batch for a stock
+    movement, but this chatbot service never changes a batch's commercial data.
+    Commercial edits are either a new ProductProp batch from chat or an
+    Admin/Dev-only dashboard operation.
     """
     if not can_write_products(actor_role):
         raise PermissionError("Your role is read-only; you cannot update products.")
     if all(value is None for value in (price, price_delta, quantity, quantity_delta, color_name, color_hex, currency)):
-        raise ValueError("Provide at least one batch price or quantity value to update.")
+        raise ValueError("Provide a stock quantity change.")
     if price is not None and price_delta is not None:
-        raise ValueError("Provide an exact price OR a relative price change, not both.")
+        raise ValueError("Price values cannot be combined with a relative price change.")
+    if price_delta is not None:
+        raise ValueError("Chatbot stock commands cannot change a batch price. Use a dashboard batch edit or create a new batch.")
     if quantity is not None and quantity_delta is not None:
         raise ValueError("Provide an exact quantity OR a relative quantity change, not both.")
     if (quantity is not None or quantity_delta is not None) and not can_manage_stock(actor_role):
         raise ValueError("Only Admin/Dev may change stock or assign a merchant balance.")
-    if (quantity is not None or quantity_delta is not None) and not merchant_id:
+    stock_requested = quantity is not None or quantity_delta is not None
+    if not stock_requested:
+        raise ValueError(
+            "Chatbot commands cannot edit an existing batch. Provide exact price and quantity to create a new batch; existing batches can only be edited from the dashboard by Admin/Dev."
+        )
+    if not merchant_id:
         raise ValueError("Select a merchant/receiving merchant for every stock change.")
 
     try:
@@ -520,10 +536,9 @@ async def update_product_price_quantity(
     await set_audit_actor(db, actor_user_id)
     from app.services.inventory import (
         allocate_unassigned_stock, apply_merchant_stock_delta, find_matching_product_prop,
-        get_product_prop, update_product_prop_fields,
+        get_product_prop,
     )
 
-    stock_requested = quantity_value is not None or quantity_delta is not None
     stock_operation_result = None
     prop = None
     batch_selectors_supplied = any(value is not None for value in (price_value, color_name, color_hex, currency))
@@ -536,6 +551,14 @@ async def update_product_price_quantity(
             prop = None
         if prop is None:
             raise ValueError("The selected price/color batch does not belong to this product.")
+        if price_value is not None and Decimal(str(prop.price)) != price_value:
+            raise ValueError("The supplied price does not match the selected batch. No batch fields were changed.")
+        if color_name is not None and str(prop.color_name or "").casefold() != str(color_name).casefold():
+            raise ValueError("The supplied color does not match the selected batch. No batch fields were changed.")
+        if color_hex is not None and str(prop.color_hex or "").upper() != str(color_hex).upper():
+            raise ValueError("The supplied color code does not match the selected batch. No batch fields were changed.")
+        if currency is not None and str(prop.currency or "").upper() != str(currency).upper():
+            raise ValueError("The supplied currency does not match the selected batch. No batch fields were changed.")
     elif stock_requested and batch_selectors_supplied:
         if price_delta_value is not None:
             raise ValueError("A relative price change cannot also select a stock batch. Select a ProductProp ID or use an exact price/color.")
@@ -549,27 +572,8 @@ async def update_product_price_quantity(
     elif stock_requested:
         # No batch attributes supplied: the stock service deliberately applies FIFO.
         prop = None
-    elif any(value is not None for value in (price_value, price_delta_value, color_name, color_hex, currency)):
-        prop = await db.scalar(
-            select(ProductProp).where(ProductProp.product_id == product.id)
-            .order_by(ProductProp.created_at.desc(), ProductProp.id.desc()).limit(1)
-            .with_for_update()
-        )
-        if prop is None:
-            raise ValueError("This product has no ProductProp batch. Create one before editing its commercial attributes.")
-
-    # In a stock command, exact price/color/currency are selectors, not edits.
-    # Editing commercial fields while stocking requires an explicit ProductProp ID.
-    if prop is not None and not selector_match and (not stock_requested or product_prop_id) and any(
-        value is not None for value in (price_value, price_delta_value, color_name, color_hex, currency)
-    ):
-        new_price = price_value if price_value is not None else (
-            _validated_price(prop.price + price_delta_value) if price_delta_value is not None else None
-        )
-        await update_product_prop_fields(
-            db, product, prop.id, price=new_price, color_name=color_name,
-            color_hex=color_hex, currency=currency,
-        )
+    # Price/color/currency are only selectors for stock movements here.
+    # This chatbot-facing service intentionally never calls update_product_prop_fields.
     if quantity_value is not None:
         from app.services.inventory import set_merchant_stock_balance
         stock_operation_result = await set_merchant_stock_balance(
@@ -656,6 +660,7 @@ async def create_draft_product(
     product = Product(
         name=name[:255] or "New product",
         description=description,
+        merchant_id=None, # add parsers for the merchant
         color_name=color_name.strip()[:80],
         color_hex=color_hex.strip().upper(),
         price=price_value,

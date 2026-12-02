@@ -281,6 +281,7 @@ async def create_product_prop_batch(
     actor_user_id: str | UUID | None = None,
     note: str | None = None,
     movement_type: str = "batch_received",
+    description: str | None = None,
 ) -> ProductProp:
     """Create a batch without a merchant by default.
 
@@ -305,6 +306,7 @@ async def create_product_prop_batch(
         color_name=name,
         color_hex=color,
         currency=currency_code,
+        description=(description.strip() or None) if description else None,
     )
     db.add(prop)
     await db.flush()

@@ -5,7 +5,6 @@ from uuid import uuid4
 import pytest
 
 from app.models.entities import Merchant, Product, ProductProp, ProductMerchantStock, StockMovement
-from app.services.sell_commands import parse_sell_command
 from app.services.inventory import sell_unassigned_stock_to_merchant
 
 
@@ -77,34 +76,6 @@ def _catalog():
     return product, merchant, props
 
 
-@pytest.mark.parametrize(
-    ("message", "expected"),
-    [
-        ("sell to noon", {"merchant_identifier": "Noon", "quantity": None, "color_name": None, "price": None}),
-        ("sell to amazon white", {"merchant_identifier": "Amazon Egypt", "quantity": None, "color_name": "white", "price": None}),
-        ("sell to noon 21 quantity", {"merchant_identifier": "Noon", "quantity": 21, "color_name": None, "price": None}),
-        ("sell to noon 21 quantity black", {"merchant_identifier": "Noon", "quantity": 21, "color_name": "black", "price": None}),
-        ("sell to noon 21 quantity price 50000", {"merchant_identifier": "Noon", "quantity": 21, "price": "50000.00", "currency": "EGP"}),
-        ("sell to noon price 50000 USD", {"merchant_identifier": "Noon", "quantity": None, "price": "50000.00", "currency": "USD"}),
-        ("sell to noon price 50000 CNY", {"merchant_identifier": "Noon", "quantity": None, "price": "50000.00", "currency": "CNY"}),
-        ("sell to noon price 50000 currency JPY", {"merchant_identifier": "Noon", "quantity": None, "price": "50000.00", "currency": "JPY"}),
-        ("بيع الى نون ٢١ وحدة ابيض", {"merchant_identifier": "Noon", "quantity": 21, "color_name": "ابيض"}),
-    ],
-)
-def test_sell_command_examples_parse_deterministically(message, expected):
-    command = parse_sell_command(message)
-    assert command is not None
-    assert command["action"] == "sell_to_merchant"
-    for key, value in expected.items():
-        assert command[key] == value
-
-
-def test_sell_command_requires_an_explicit_merchant():
-    command = parse_sell_command("sell this product")
-    assert command["needs_clarification"] is True
-    assert command["merchant_identifier"] is None
-
-
 def test_sell_command_is_routed_to_database_from_default_photo_tab():
     from app.services.product_command_rules import is_explicit_product_update_request
 
@@ -113,20 +84,29 @@ def test_sell_command_is_routed_to_database_from_default_photo_tab():
 
 
 @pytest.mark.asyncio
-async def test_product_command_parser_returns_sell_action_without_calling_llm(monkeypatch):
+async def test_product_command_parser_uses_chat_model_for_sale_interpretation(monkeypatch):
+    import json
+    from types import SimpleNamespace
     from app.services import product_command
 
-    monkeypatch.setattr(
-        product_command, "get_chat_model",
-        lambda: (_ for _ in ()).throw(AssertionError("Sell commands must be parsed deterministically")),
-    )
-    command = await product_command.parse_product_command("sell to noon 21 quantity black price 50000")
-    assert command["action"] == "sell_to_merchant"
+    class FakeModel:
+        async def ainvoke(self, messages):
+            assert messages[-1][1] == "sell 21 units to Noon, black, at 50000 EGP"
+            return SimpleNamespace(content=json.dumps({
+                "action": "sell", "sale_quantity": 21, "sale_unit_price": "50000",
+                "merchant_identifier": "Noon", "color_name": "black", "color_hex": None,
+                "currency": "EGP", "lang": "en", "needs_clarification": False,
+            }))
+
+    monkeypatch.setattr(product_command, "get_chat_model", lambda: FakeModel())
+    command = await product_command.parse_product_command("sell 21 units to Noon, black, at 50000 EGP")
+    assert command["action"] == "sell"
     assert command["merchant_identifier"] == "Noon"
-    assert command["quantity"] == 21
-    assert command["color_hex"] == "#000000"
-    assert command["price"] == "50000.00"
+    assert command["sale_quantity"] == 21
+    assert command["sale_unit_price"] == "50000.00"
+    assert command["color_name"] == "black"
     assert command["currency"] == "EGP"
+    assert command["price"] is None and command["quantity"] is None
 
 
 @pytest.mark.asyncio

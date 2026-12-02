@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import json
@@ -400,15 +401,184 @@ class CloudflareVisionProvider:
                 result["relation"] = "uncertain"
         return result
 
+# class CloudflareFluxImageGenerator:
+#     """FLUX.1 schnell text-to-image adapter.
+#
+#     IMPORTANT: flux-1-schnell is TEXT-TO-IMAGE ONLY. Unlike flux-2-klein-4b it
+#     does NOT accept a reference image, so it cannot preserve the exact source
+#     product identity. Generation is driven entirely by the text prompt built
+#     from the product description. Output resolution is fixed by the model
+#     (1024x1024); there are no width/height parameters.
+#     """
+#
+#     VARIANTS = (
+#         ("studio", "Create a high-end clean studio product photograph. Preserve the exact source product identity, geometry, proportions, colors, materials, logos and visible labels. Change only background and studio lighting."),
+#         ("lifestyle", "Create a realistic lifestyle product photograph in an appropriate environment. Preserve the product itself as faithfully as possible. Change the surroundings and lighting, not the product design."),
+#         ("editorial", "Create a premium editorial product photograph with sophisticated composition and background. Keep the source product recognizable and faithful. Do not add, remove or redesign product components."),
+#     )
+#
+#     # flux-1-schnell: steps 1-8, default 4. Fixed 4-step sampler is fine.
+#     STEPS = 4
+#     # flux-1-schnell prompt limit is 2048 characters.
+#     MAX_PROMPT_CHARS = 2048
+#
+#     def __init__(self) -> None:
+#         if not settings.cloudflare_account_id or not settings.cloudflare_api_token:
+#             raise RuntimeError("Cloudflare account ID and Workers AI token are required")
+#         self.url = f"{settings.workers_ai_run_url}/{settings.image_generation_model}"
+#         # flux-1-schnell uses a JSON body, not multipart form data.
+#         self.headers = {
+#             "Authorization": f"Bearer {settings.cloudflare_api_token}",
+#             "Content-Type": "application/json",
+#         }
+#
+#     @staticmethod
+#     def _extract_image(response: httpx.Response) -> bytes:
+#         content_type = response.headers.get("content-type", "")
+#         if content_type.startswith("image/"):
+#             if not response.content:
+#                 raise RuntimeError("Cloudflare FLUX response contained an empty image")
+#             return response.content
+#         try:
+#             payload = response.json()
+#         except ValueError as exc:
+#             detail = (response.text or "")[:500]
+#             raise RuntimeError(
+#                 f"Cloudflare FLUX returned a non-image, non-JSON response: {detail}"
+#             ) from exc
+#         result = payload.get("result", payload) if isinstance(payload, dict) else None
+#         encoded = result.get("image") if isinstance(result, dict) else None
+#         if not encoded:
+#             raise RuntimeError(
+#                 "Workers AI image response did not contain result.image: "
+#                 f"{str(payload)[:800]}"
+#             )
+#         try:
+#             return base64.b64decode(encoded, validate=True)
+#         except (ValueError, TypeError) as exc:
+#             raise RuntimeError("Cloudflare FLUX returned invalid base64 image data") from exc
+#
+#     @staticmethod
+#     def _error_detail(response: httpx.Response) -> str:
+#         """Keep Cloudflare's internal error code/message in the application log."""
+#         raw = (response.text or "").strip()
+#         try:
+#             payload = response.json()
+#         except ValueError:
+#             return raw[:700] or "No error body returned"
+#
+#         errors = payload.get("errors") if isinstance(payload, dict) else None
+#         if isinstance(errors, list) and errors:
+#             details: list[str] = []
+#             for item in errors[:3]:
+#                 if isinstance(item, dict):
+#                     code = item.get("code")
+#                     message = item.get("message") or item.get("error") or str(item)
+#                     details.append(f"code={code}: {message}" if code is not None else str(message))
+#                 else:
+#                     details.append(str(item))
+#             return "; ".join(details)[:700]
+#         return raw[:700] or "No error detail returned"
+#
+#     async def _generate_one(
+#         self,
+#         client: httpx.AsyncClient,
+#         *,
+#         prompt: str,
+#         variant: str,
+#     ) -> bytes:
+#         body = {
+#             "prompt": prompt[: self.MAX_PROMPT_CHARS],
+#             "steps": self.STEPS,
+#         }
+#
+#         # A transient 408/429/5xx is retried once.
+#         for transient_attempt in range(2):
+#             try:
+#                 response = await client.post(self.url, headers=self.headers, json=body)
+#             except httpx.TimeoutException as exc:
+#                 if transient_attempt == 0:
+#                     await asyncio.sleep(1.0)
+#                     continue
+#                 raise RuntimeError(
+#                     f"Cloudflare FLUX client timeout for variant {variant}: {exc}"
+#                 ) from exc
+#
+#             if response.status_code < 400:
+#                 return self._extract_image(response)
+#
+#             detail = self._error_detail(response)
+#
+#             if response.status_code == 408:
+#                 # Workers AI model-side timeout (error 3007). Retry once.
+#                 if transient_attempt == 0:
+#                     await asyncio.sleep(1.0)
+#                     continue
+#                 raise RuntimeError(
+#                     f"Cloudflare FLUX inference timed out for variant {variant} "
+#                     f"(HTTP 408; {detail}). This timeout is returned by Workers AI, "
+#                     "not by the local HTTP client."
+#                 )
+#
+#             if (response.status_code == 429 or response.status_code >= 500) and transient_attempt == 0:
+#                 await asyncio.sleep(1.5)
+#                 continue
+#
+#             raise RuntimeError(
+#                 f"Cloudflare FLUX request failed for variant {variant} "
+#                 f"(HTTP {response.status_code}; {detail})"
+#             )
+#
+#         raise RuntimeError(
+#             f"Cloudflare FLUX could not generate variant {variant} after retries."
+#         )
+#
+#     async def generate_variants(self, source: Path, description: dict[str, Any]) -> list[dict[str, Any]]:
+#         output_dir = settings.media_dir / "generated"
+#         output_dir.mkdir(parents=True, exist_ok=True)
+#         subject = str(description.get("subject", "the product"))
+#         constraints = "; ".join(str(x) for x in description.get("preservation_constraints", []))
+#         results: list[dict[str, Any]] = []
+#
+#         # NOTE: `source` is kept for signature compatibility but is NOT sent to
+#         # flux-1-schnell — the model is text-to-image only.
+#         async with httpx.AsyncClient(timeout=httpx.Timeout(300.0)) as client:
+#             for variant, instruction in self.VARIANTS:
+#                 prompt = f"{instruction}\nSubject: {subject}.\nPreservation constraints: {constraints}."
+#                 image_bytes = await self._generate_one(
+#                     client,
+#                     prompt=prompt,
+#                     variant=variant,
+#                 )
+#                 # flux-1-schnell returns JPEG bytes.
+#                 filename = f"{uuid4().hex}_{variant}.jpg"
+#                 output_path = output_dir / filename
+#                 output_path.write_bytes(image_bytes)
+#                 results.append({"variant": variant, "path": str(output_path)})
+#         return results
+
+
 
 class CloudflareFluxImageGenerator:
-    """FLUX.2 Klein 4B reference-image editing adapter."""
+    """FLUX.2 Klein 4B reference-image editing adapter.
+
+    Cloudflare can return HTTP 408 / Workers AI error 3007 when an inference
+    request exceeds the model-side execution window. Increasing httpx's local
+    timeout cannot extend that server-side limit. Start with a smaller output
+    canvas and fall back once to 512x512 when Cloudflare reports a timeout.
+    """
 
     VARIANTS = (
         ("studio", "Create a high-end clean studio product photograph. Preserve the exact source product identity, geometry, proportions, colors, materials, logos and visible labels. Change only background and studio lighting."),
         ("lifestyle", "Create a realistic lifestyle product photograph in an appropriate environment. Preserve the product itself as faithfully as possible. Change the surroundings and lighting, not the product design."),
         ("editorial", "Create a premium editorial product photograph with sophisticated composition and background. Keep the source product recognizable and faithful. Do not add, remove or redesign product components."),
     )
+    # Cloudflare documents reference images as <512x512. Keep margin below the
+    # limit and reduce input pixels to make image-conditioned inference lighter.
+    REFERENCE_MAX_SIDE = 448
+    # 768 is a practical initial product-image canvas; 512 is the single
+    # timeout fallback. FLUX.2 Klein 4B has a fixed four-step sampler.
+    OUTPUT_SIZES = ((768, 768), (512, 512))
 
     def __init__(self) -> None:
         if not settings.cloudflare_account_id or not settings.cloudflare_api_token:
@@ -416,26 +586,143 @@ class CloudflareFluxImageGenerator:
         self.url = f"{settings.workers_ai_run_url}/{settings.image_generation_model}"
         self.headers = {"Authorization": f"Bearer {settings.cloudflare_api_token}"}
 
-    @staticmethod
-    def _reference_bytes(path: Path) -> bytes:
+    @classmethod
+    def _reference_bytes(cls, path: Path) -> bytes:
         with Image.open(path) as image:
             image = ImageOps.exif_transpose(image).convert("RGB")
-            image.thumbnail((500, 500))
+            image.thumbnail((cls.REFERENCE_MAX_SIDE, cls.REFERENCE_MAX_SIDE))
             buffer = io.BytesIO()
-            image.save(buffer, format="JPEG", quality=90)
+            image.save(buffer, format="JPEG", quality=85, optimize=True)
             return buffer.getvalue()
 
     @staticmethod
     def _extract_image(response: httpx.Response) -> bytes:
         content_type = response.headers.get("content-type", "")
         if content_type.startswith("image/"):
+            if not response.content:
+                raise RuntimeError("Cloudflare FLUX response contained an empty image")
             return response.content
-        payload = response.json()
-        result = payload.get("result", payload)
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            detail = (response.text or "")[:500]
+            raise RuntimeError(
+                f"Cloudflare FLUX returned a non-image, non-JSON response: {detail}"
+            ) from exc
+        result = payload.get("result", payload) if isinstance(payload, dict) else None
         encoded = result.get("image") if isinstance(result, dict) else None
         if not encoded:
-            raise RuntimeError(f"Workers AI image response did not contain result.image: {payload}")
-        return base64.b64decode(encoded)
+            raise RuntimeError(
+                "Workers AI image response did not contain result.image: "
+                f"{str(payload)[:800]}"
+            )
+        try:
+            return base64.b64decode(encoded, validate=True)
+        except (ValueError, TypeError) as exc:
+            raise RuntimeError("Cloudflare FLUX returned invalid base64 image data") from exc
+
+    @staticmethod
+    def _error_detail(response: httpx.Response) -> str:
+        """Keep Cloudflare's internal error code/message in the application log."""
+        raw = (response.text or "").strip()
+        try:
+            payload = response.json()
+        except ValueError:
+            return raw[:700] or "No error body returned"
+
+        errors = payload.get("errors") if isinstance(payload, dict) else None
+        if isinstance(errors, list) and errors:
+            details: list[str] = []
+            for item in errors[:3]:
+                if isinstance(item, dict):
+                    code = item.get("code")
+                    message = item.get("message") or item.get("error") or str(item)
+                    details.append(f"code={code}: {message}" if code is not None else str(message))
+                else:
+                    details.append(str(item))
+            return "; ".join(details)[:700]
+        return raw[:700] or "No error detail returned"
+
+    async def _generate_one(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        source: Path,
+        reference: bytes,
+        subject: str,
+        constraints: str,
+        variant: str,
+        instruction: str,
+    ) -> bytes:
+        prompt = f"{instruction}\nSubject: {subject}.\nPreservation constraints: {constraints}."
+
+        for size_index, (width, height) in enumerate(self.OUTPUT_SIZES):
+            # A transient 429/5xx is retried once at the same resolution.
+            for transient_attempt in range(2):
+                files = {
+                    "input_image_0": (source.name, reference, "image/jpeg"),
+                }
+                data = {
+                    "prompt": prompt,
+                    "width": str(width),
+                    "height": str(height),
+                }
+                try:
+                    response = await client.post(
+                        self.url,
+                        headers=self.headers,
+                        data=data,
+                        files=files,
+                    )
+                except httpx.TimeoutException as exc:
+                    # This is a client/network timeout, distinct from Cloudflare's
+                    # HTTP 408 response. Do not retry indefinitely.
+                    if transient_attempt == 0:
+                        await asyncio.sleep(1.0)
+                        continue
+                    raise RuntimeError(
+                        f"Cloudflare FLUX client timeout for variant {variant} "
+                        f"at {width}x{height}: {exc}"
+                    ) from exc
+
+                if response.status_code < 400:
+                    return self._extract_image(response)
+
+                detail = self._error_detail(response)
+                if response.status_code == 408:
+                    if size_index == 0:
+                        # Workers AI error 3007 is model-side timeout; changing
+                        # the local httpx timeout does not fix it. Retry once at
+                        # the smaller supported output size instead.
+                        await asyncio.sleep(1.0)
+                        break
+                    raise RuntimeError(
+                        f"Cloudflare FLUX inference timed out for variant {variant} "
+                        f"even at {width}x{height} (HTTP 408; {detail}). "
+                        "This timeout is returned by Workers AI, not by the local HTTP client."
+                    )
+
+                if (response.status_code == 429 or response.status_code >= 500) and transient_attempt == 0:
+                    await asyncio.sleep(1.5)
+                    continue
+
+                raise RuntimeError(
+                    f"Cloudflare FLUX request failed for variant {variant} "
+                    f"at {width}x{height} (HTTP {response.status_code}; {detail})"
+                )
+            else:
+                # The inner loop exhausted a transient retry; do not silently
+                # switch dimensions for capacity/authentication/server errors.
+                continue
+            # A 408 at the first size breaks the inner loop and reaches the
+            # smaller fallback size above.
+            if response.status_code == 408 and size_index == 0:
+                continue
+
+        raise RuntimeError(
+            f"Cloudflare FLUX could not generate variant {variant}; all supported "
+            "timeout fallback sizes were exhausted."
+        )
 
     async def generate_variants(self, source: Path, description: dict[str, Any]) -> list[dict[str, Any]]:
         output_dir = settings.media_dir / "generated"
@@ -444,16 +731,20 @@ class CloudflareFluxImageGenerator:
         constraints = "; ".join(str(x) for x in description.get("preservation_constraints", []))
         reference = self._reference_bytes(source)
         results: list[dict[str, Any]] = []
+
+        # Keep calls sequential: launching three heavy image inferences at once
+        # can worsen account/model capacity pressure and increase 408/429 errors.
         async with httpx.AsyncClient(timeout=httpx.Timeout(300.0)) as client:
             for variant, instruction in self.VARIANTS:
-                prompt = f"{instruction}\nSubject: {subject}.\nPreservation constraints: {constraints}."
-                files = {
-                    "input_image_0": (source.name, reference, "image/jpeg"),
-                }
-                data = {"prompt": prompt, "width": "1024", "height": "1024"}
-                response = await client.post(self.url, headers=self.headers, data=data, files=files)
-                response.raise_for_status()
-                image_bytes = self._extract_image(response)
+                image_bytes = await self._generate_one(
+                    client,
+                    source=source,
+                    reference=reference,
+                    subject=subject,
+                    constraints=constraints,
+                    variant=variant,
+                    instruction=instruction,
+                )
                 filename = f"{uuid4().hex}_{variant}.png"
                 output_path = output_dir / filename
                 output_path.write_bytes(image_bytes)

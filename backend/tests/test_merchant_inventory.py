@@ -198,8 +198,10 @@ async def test_create_product_prop_batch_keeps_quantity_unassigned_without_merch
         session, product, price="850.00", quantity=3,
         color_name="White", color_hex="#FFFFFF", currency="EGP",
         note="New product batch; merchant assigned later.",
+        description="White painted wood finish.",
     )
     assert prop.quantity == 3
+    assert prop.description == "White painted wood finish."
     assert product.quantity == 3
     assert not any(isinstance(item, (ProductMerchantStock, StockMovement)) for item in session.added)
 
