@@ -63,7 +63,15 @@ export default defineNuxtPlugin(() => {
           HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
         >('input, select, textarea')
       ).filter((field) => {
-        if (field.disabled || field.readOnly) return false
+        if (field.disabled) return false
+
+        if (
+          (field instanceof HTMLInputElement ||
+            field instanceof HTMLTextAreaElement) &&
+          field.readOnly
+        ) {
+          return false
+        }
         if (field.tabIndex < 0) return false
         if (field.getClientRects().length === 0) return false
 
