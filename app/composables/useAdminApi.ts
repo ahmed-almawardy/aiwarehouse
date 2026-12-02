@@ -347,7 +347,7 @@ export function useAdminApi() {
     return realtimeRequest<{ merchant: AdminMerchant; items: Array<{ product_id: string; name: string; sku: string | null; brand: string | null; color_name: string | null; color_hex: string | null; product_quantity: number; merchant_quantity: number }>; limit: number; offset: number }>('merchants.inventory', { merchant_id: merchantId, offset, limit })
   }
 
-  function stockProduct(productId: string, payload: { merchant_id: string; quantity: number; product_prop_id?: string; price?: string; color_name?: string; color_hex?: string; currency?: string; note?: string }) {
+  function stockProduct(productId: string, payload: { mode: string ,merchant_id: string; quantity: number; product_prop_id?: string; price?: string; color_name?: string; color_hex?: string; currency?: string; note?: string }) {
     return realtimeRequest<{ movement: Record<string, unknown>; product: AdminProduct }>('products.receive_stock', { product_id: productId, ...payload })
   }
 

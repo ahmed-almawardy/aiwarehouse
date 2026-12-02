@@ -178,3 +178,4 @@ class ProductStockReceive(BaseModel):
     color_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
     currency: str | None = Field(default=None, min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
     note: str | None = Field(default=None, max_length=1000)
+    mode: str | None = None
