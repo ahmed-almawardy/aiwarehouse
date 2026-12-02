@@ -198,7 +198,6 @@ def _normalize_currency(value: str | None) -> str:
 async def parse_product_command(message: str) -> dict:
     """Return normalized action/price/quantity, without performing any write."""
     message = (message or "").strip()
-    print(f'[[parse_product_command]]:{message=}')
     if not message: return _empty()
 
     # Sale commands are interpreted by the configured chat model, just like
@@ -213,7 +212,6 @@ async def parse_product_command(message: str) -> dict:
     explicit = None if sale_intent else parse_explicit_product_command(
         message, default_currency=settings.product_currency
     )
-    print(f'{explicit=}')
     if explicit is not None:
         from app.services.product_command_rules import extract_color_and_merchant
         explicit.update({key: value for key, value in extract_color_and_merchant(message).items() if value is not None})

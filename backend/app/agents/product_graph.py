@@ -985,7 +985,6 @@ async def generate_images(state: AgentState, runtime: Runtime[AgentContext]):
             }
             staged_price = command.get("price") if valid_explicit_values else None
             staged_quantity = command.get("quantity") if not command.get("parse_error") else None
-            print(f'{staged_quantity=}')
             pending["price"] = staged_price
             pending["quantity"] = staged_quantity
             pending["color_name"] = color_name
