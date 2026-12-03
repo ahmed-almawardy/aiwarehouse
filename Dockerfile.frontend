@@ -1,0 +1,37 @@
+# Build Nuxt with Bun. Keep app sources present before installation so
+# Nuxt's postinstall prepare script can generate the correct Nuxt 4 types.
+FROM oven/bun:1.4.5 AS build
+
+WORKDIR /app
+
+COPY package.json bun.lock ./
+COPY nuxt.config.ts tsconfig.json ./
+COPY app ./app
+COPY server ./server
+COPY scripts/check-frontend-imports.mjs ./scripts/check-frontend-imports.mjs
+
+RUN bun install --frozen-lockfile
+
+ARG NUXT_PUBLIC_API_BASE=
+ENV NUXT_PUBLIC_API_BASE=${NUXT_PUBLIC_API_BASE}
+
+RUN bun --bun run check:imports
+# Nuxt typeCheck: 'build' runs the type check as part of this build.
+RUN bun --bun run build
+
+# Run the generated Nuxt server on Bun in production.
+FROM oven/bun:1.4.5 AS runtime
+
+WORKDIR /app
+
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=3000
+
+COPY --from=build --chown=bun:bun /app/.output ./.output
+
+USER bun
+
+EXPOSE 3000
+
+CMD ["bun", "run", "./.output/server/index.mjs"]

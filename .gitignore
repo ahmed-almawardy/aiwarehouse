@@ -1,0 +1,127 @@
+node_modules/
+.nuxt/
+.output/
+.dist/
+.env
+.env.local
+.DS_Store
+*.log
+
+backend/.env
+backend/.venv/
+backend/data/media/**
+backend/data/private_uploads/**
+backend/data/barcodes/**
+
+# Local catalog data, model/vector caches, uploads, and test output
+backend/data/**
+!backend/data/.gitkeep
+playwright-report/
+test-results/
+newman-results.xml
+
+# TLS private keys and generated local certificates (never commit credentials).
+deploy/nginx/certs/local/*
+!deploy/nginx/certs/local/README.md
+!deploy/nginx/certs/local/.gitkeep
+
+
+# ==========================================
+# Environment variables and secrets
+# ==========================================
+.env.*
+!.env.example
+!.env.template
+
+# ==========================================
+# Frontend - Nuxt / Vue / Node
+# ==========================================
+dist/
+.nitro/
+.cache/
+.vite/
+coverage/
+.nyc_output/
+
+# Package manager logs
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# TypeScript
+*.tsbuildinfo
+
+# ==========================================
+# Backend - Python / FastAPI
+# ==========================================
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python packaging
+build/
+*.egg-info/
+.eggs/
+wheels/
+pip-wheel-metadata/
+
+# Testing and coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# Type checking and linting
+.mypy_cache/
+.dmypy.json
+.pyre/
+.ruff_cache/
+
+# ==========================================
+# Database and local data
+# ==========================================
+*.sqlite
+*.sqlite3
+*.db
+
+# Uploads and generated media
+uploads/
+media/
+storage/
+generated/
+
+# ==========================================
+# IDEs and operating systems
+# ==========================================
+.idea/
+.vscode/
+.data/
+.jbeval/
+*.swp
+*.swo
+*~
+Thumbs.db
+
+# ==========================================
+# Docker / local development
+# ==========================================
+docker-compose.override.yml
+logs/
+tmp/
+temp/
+
+
+# Keep safe backend environment templates in Git
+!backend/.env.cloudflare.example
+!backend/.env.example
+!backend/.env.production.example
+

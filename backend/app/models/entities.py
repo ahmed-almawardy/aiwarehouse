@@ -1,0 +1,421 @@
+from datetime import datetime, timezone
+from decimal import Decimal
+from uuid import UUID as PyUUID, uuid4
+
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, JSON, UniqueConstraint, func, text
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import Base
+
+
+def utcnow(): return datetime.now(timezone.utc)
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('admin', 'dev', 'moderator', 'normal')",
+            name="ck_users_role_allowed",
+        ),
+        Index("uq_users_phone", "phone", unique=True),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
+    # Nullable for accounts created before phone registration was introduced;
+    # new registrations are required to supply a unique phone number.
+    phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    password_hash: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    role: Mapped[str] = mapped_column(String(20), nullable=False, default="normal", server_default="normal", index=True)
+    is_superadmin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"), index=True)
+    # Publicly registered accounts remain blocked until an authorized superadmin activates them.
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+class AccountSession(Base):
+    """One encrypted, account-wide JWT shared by every authenticated device."""
+    __tablename__ = "account_sessions"
+
+    user_id: Mapped[PyUUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    session_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), unique=True, nullable=False, index=True)
+    token_ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+    __table_args__ = (Index("ix_conversations_owner_updated", "owner_user_id", "updated_at"),)
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    owner_user_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(160), default="New conversation")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    messages: Mapped[list["ChatMessage"]] = relationship(back_populates="conversation", cascade="all, delete-orphan", order_by="ChatMessage.created_at")
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+    __table_args__ = (Index("ix_chat_messages_conversation_created", "conversation_id", "created_at"),)
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    conversation_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(16))
+    content: Mapped[str] = mapped_column(Text, default="")
+    mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    barcode: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    attachment_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attachment_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    response_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    conversation: Mapped[Conversation] = relationship(back_populates="messages")
+
+
+class UserMemorySetting(Base):
+    __tablename__ = "user_memory_settings"
+
+    user_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AdminNotification(Base):
+    __tablename__ = "admin_notifications"
+    __table_args__ = (
+        Index("ix_admin_notifications_recipient_created", "recipient_user_id", "created_at"),
+        Index("ix_admin_notifications_recipient_unread", "recipient_user_id", "read_at"),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    recipient_user_id: Mapped[PyUUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(60), nullable=False)
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    resource_type: Mapped[str] = mapped_column(String(40), nullable=False, default="product")
+    resource_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True, index=True)
+    payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ProductCreationRequest(Base):
+    """Moderator-submitted AI product draft awaiting superadmin review."""
+    __tablename__ = "product_creation_requests"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'approved', 'rejected')", name="ck_product_creation_requests_status"),
+        CheckConstraint("price >= 0", name="ck_product_creation_requests_price_nonnegative"),
+        CheckConstraint("quantity >= 0", name="ck_product_creation_requests_quantity_nonnegative"),
+        Index("ix_product_creation_requests_status_created", "status", "created_at"),
+        Index("ix_product_creation_requests_moderator_created", "moderator_user_id", "created_at"),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    moderator_user_id: Mapped[PyUUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    conversation_id: Mapped[PyUUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    source_message_id: Mapped[PyUUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("chat_messages.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    product_id: Mapped[PyUUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("products.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", server_default="pending", index=True)
+    product_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    description_data: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    color_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    color_hex: Mapped[str] = mapped_column(String(7), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="EGP", server_default="EGP")
+    source_image_path: Mapped[str] = mapped_column(Text, nullable=False)
+    generated_images: Mapped[list[dict]] = mapped_column(JSON, nullable=False)
+    reviewer_user_id: Mapped[PyUUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    moderator: Mapped[User] = relationship(foreign_keys=[moderator_user_id])
+    reviewer: Mapped[User | None] = relationship(foreign_keys=[reviewer_user_id])
+    conversation: Mapped[Conversation] = relationship()
+    product: Mapped["Product | None"] = relationship()
+
+
+class Product(Base):
+    __tablename__ = "products"
+    __table_args__ = (
+        CheckConstraint("quantity >= 0", name="ck_products_quantity_nonnegative"),
+        CheckConstraint("price >= 0", name="ck_products_price_nonnegative"),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    sku: Mapped[str | None] = mapped_column(String(100), unique=True, nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(255))
+    brand: Mapped[str | None] = mapped_column(String(160), nullable=True, index=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    color_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    color_hex: Mapped[str | None] = mapped_column(String(7), nullable=True)
+    # No application defaults: all product creation paths must supply both values.
+    price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    barcodes: Mapped[list["ProductBarcode"]] = relationship(back_populates="product", cascade="all, delete-orphan")
+    images: Mapped[list["ProductImage"]] = relationship(back_populates="product", cascade="all, delete-orphan")
+    merchant_stocks: Mapped[list["ProductMerchantStock"]] = relationship(back_populates="product", cascade="all, delete-orphan")
+    stock_movements: Mapped[list["StockMovement"]] = relationship(back_populates="product", cascade="all, delete-orphan")
+    product_props: Mapped[list["ProductProp"]] = relationship(
+        back_populates="product", cascade="all, delete-orphan", order_by="ProductProp.created_at"
+    )
+    merchant_id: Mapped[PyUUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("merchants.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    merchant_from: Mapped["Merchant | None"] = relationship(
+        back_populates="source_products"
+    )
+
+class ProductProp(Base):
+    """A dated commercial/inventory batch for one barcode-level product.
+
+    Every new price/color/currency receipt or catalog batch creates a ProductProp.
+    Its quantity contributes to product totals and remains unassigned until a
+    separate stock operation allocates some or all units to a receiving merchant.
+    """
+    __tablename__ = "product_props"
+    __table_args__ = (
+        CheckConstraint("price >= 0", name="ck_product_props_price_nonnegative"),
+        CheckConstraint("quantity >= 0", name="ck_product_props_quantity_nonnegative"),
+        CheckConstraint("color_hex ~ '^#[0-9A-Fa-f]{6}$'", name="ck_product_props_color_hex_format"),
+        CheckConstraint("currency ~ '^[A-Z]{3}$'", name="ck_product_props_currency_format"),
+        Index("ix_product_props_product_created", "product_id", "created_at", "id"),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    product_id: Mapped[PyUUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    color_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    color_hex: Mapped[str] = mapped_column(String(7), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="EGP", server_default="EGP")
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    photo_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=func.now(), nullable=False)
+
+    product: Mapped[Product] = relationship(back_populates="product_props")
+    merchant_stocks: Mapped[list["ProductMerchantStock"]] = relationship(
+        back_populates="product_prop", cascade="all, delete-orphan"
+    )
+    stock_movements: Mapped[list["StockMovement"]] = relationship(back_populates="product_prop")
+
+
+class Merchant(Base):
+    """A marketplace, first-party website, or external dealer receiving stock."""
+    __tablename__ = "merchants"
+    __table_args__ = (
+        UniqueConstraint("slug", name="uq_merchants_slug"),
+        CheckConstraint("merchant_type IN ('marketplace', 'website', 'dealer', 'legacy', 'other')", name="ck_merchants_type_allowed"),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    slug: Mapped[str] = mapped_column(String(180), nullable=False, index=True)
+    merchant_type: Mapped[str] = mapped_column(String(30), nullable=False, default="dealer")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
+    is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    contact_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    contact_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    contact_phone: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    stocks: Mapped[list["ProductMerchantStock"]] = relationship(back_populates="merchant")
+    movements: Mapped[list["StockMovement"]] = relationship(back_populates="merchant")
+    source_products: Mapped[list["Product"]] = relationship( # the products that we GOT from him
+        back_populates="merchant_from"
+    )
+
+class ProductMerchantStock(Base):
+    """Current stock balance for one commercial batch at one merchant."""
+    __tablename__ = "product_merchant_stocks"
+    __table_args__ = (
+        UniqueConstraint("product_prop_id", "merchant_id", name="uq_product_prop_merchant_stock"),
+        CheckConstraint("quantity >= 0", name="ck_product_merchant_stock_nonnegative"),
+        Index("ix_product_merchant_stocks_merchant_quantity", "merchant_id", "quantity"),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    product_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True)
+    product_prop_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("product_props.id", ondelete="CASCADE"), nullable=False, index=True)
+    merchant_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("merchants.id", ondelete="RESTRICT"), nullable=False, index=True)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    sale_price: Mapped[Decimal]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    product: Mapped[Product] = relationship(back_populates="merchant_stocks")
+    product_prop: Mapped[ProductProp] = relationship(back_populates="merchant_stocks")
+    merchant: Mapped[Merchant] = relationship(back_populates="stocks")
+
+
+class StockMovement(Base):
+    """Append-only stock ledger for receiving and adjusting merchant inventory."""
+    __tablename__ = "stock_movements"
+    __table_args__ = (
+        CheckConstraint("quantity_delta <> 0", name="ck_stock_movements_nonzero_delta"),
+        Index("ix_stock_movements_product_created", "product_id", "created_at"),
+        Index("ix_stock_movements_merchant_created", "merchant_id", "created_at"),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    product_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True)
+    product_prop_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("product_props.id", ondelete="CASCADE"), nullable=False, index=True)
+    merchant_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("merchants.id", ondelete="RESTRICT"), nullable=False, index=True)
+    quantity_delta: Mapped[int] = mapped_column(Integer, nullable=False)
+    quantity_before: Mapped[int] = mapped_column(Integer, nullable=False)
+    quantity_after: Mapped[int] = mapped_column(Integer, nullable=False)
+    movement_type: Mapped[str] = mapped_column(String(40), nullable=False, default="restock")
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    actor_user_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    product: Mapped[Product] = relationship(back_populates="stock_movements")
+    product_prop: Mapped[ProductProp] = relationship(back_populates="stock_movements")
+    merchant: Mapped[Merchant] = relationship(back_populates="movements")
+
+
+class ProductBarcode(Base):
+    __tablename__ = "product_barcodes"
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    product_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), index=True)
+    value: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    symbology: Mapped[str] = mapped_column(String(30), default="CODE_128")
+    source: Mapped[str] = mapped_column(String(30), default="internal")
+    is_primary: Mapped[bool] = mapped_column(Boolean, default=True)
+    file_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    product: Mapped[Product] = relationship(back_populates="barcodes")
+
+
+class ProductImage(Base):
+    __tablename__ = "product_images"
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    product_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), index=True)
+    image_path: Mapped[str] = mapped_column(Text)
+    image_type: Mapped[str] = mapped_column(String(30), default="original")
+    variant: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    product: Mapped[Product] = relationship(back_populates="images")
+
+
+class ProductAuditEvent(Base):
+    """Immutable catalog change event written by PostgreSQL triggers."""
+    __tablename__ = "product_audit_events"
+    __table_args__ = (
+        Index("ix_product_audit_events_created", "created_at"),
+        Index("ix_product_audit_events_type_created", "event_type", "created_at"),
+        Index("ix_product_audit_events_product_created", "product_id", "created_at"),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    product_id: Mapped[PyUUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("products.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    product_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    sku: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
+    quantity_before: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    quantity_after: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    price_before: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    price_after: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    status_before: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    status_after: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    actor_user_id: Mapped[PyUUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    details: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class GeneratedReport(Base):
+    """Owner-scoped report artifacts generated through the assistant."""
+    __tablename__ = "generated_reports"
+    __table_args__ = (Index("ix_generated_reports_owner_created", "owner_user_id", "created_at"),)
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    owner_user_id: Mapped[PyUUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    period: Mapped[str] = mapped_column(String(20), nullable=False)
+    start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    event_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    pdf_path: Mapped[str] = mapped_column(Text, nullable=False)
+    xlsx_path: Mapped[str] = mapped_column(Text, nullable=False)
+    chart_path: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class InternalChatRoom(Base):
+    """Dashboard-only internal conversation: global room or one-to-one DM."""
+    __tablename__ = "internal_chat_rooms"
+    __table_args__ = (
+        CheckConstraint("kind IN ('all', 'direct')", name="ck_internal_chat_rooms_kind"),
+        CheckConstraint(
+            "(kind = 'all' AND user_low_id IS NULL AND user_high_id IS NULL) OR "
+            "(kind = 'direct' AND user_low_id IS NOT NULL AND user_high_id IS NOT NULL AND user_low_id < user_high_id)",
+            name="ck_internal_chat_rooms_participants",
+        ),
+        UniqueConstraint("user_low_id", "user_high_id", name="uq_internal_chat_rooms_direct_pair"),
+        Index("ix_internal_chat_rooms_low_user", "user_low_id", "updated_at"),
+        Index("ix_internal_chat_rooms_high_user", "user_high_id", "updated_at"),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    title: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    user_low_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
+    user_high_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
+    created_by_user_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=func.now(), nullable=False)
+
+
+class InternalChatMessage(Base):
+    """Persistent internal message with an optional private attachment."""
+    __tablename__ = "internal_chat_messages"
+    __table_args__ = (
+        Index("ix_internal_chat_messages_room_created", "room_id", "created_at"),
+        Index("ix_internal_chat_messages_sender_created", "sender_user_id", "created_at"),
+        CheckConstraint("length(content) <= 10000", name="ck_internal_chat_messages_content_length"),
+        CheckConstraint("content <> '' OR attachment_path IS NOT NULL", name="ck_internal_chat_messages_content_or_attachment"),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    room_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("internal_chat_rooms.id", ondelete="CASCADE"), nullable=False)
+    sender_user_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    attachment_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attachment_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    attachment_content_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    attachment_size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
