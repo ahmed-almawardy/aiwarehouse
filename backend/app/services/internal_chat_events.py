@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy.engine import make_url
 
@@ -18,6 +18,15 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 INTERNAL_CHAT_EVENTS_CHANNEL = "catalogai_internal_chat_events"
+CALL_EVENTS_CHANNEL = "catalogai_call_events"
+
+
+def _is_chat_message_event(event: dict[str, Any]) -> bool:
+    return bool(event.get("room_id") and event.get("message_id"))
+
+
+def _is_call_event(event: dict[str, Any]) -> bool:
+    return bool(event.get("call_event") and event.get("room_id"))
 
 
 class InternalChatEventSubscription:
@@ -36,7 +45,13 @@ class InternalChatEventSubscription:
 class InternalChatEventHub:
     """Fan out committed message hints to sockets in this API worker."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        channel: str = INTERNAL_CHAT_EVENTS_CHANNEL,
+        accept: Callable[[dict[str, Any]], bool] = _is_chat_message_event,
+    ) -> None:
+        self._channel = channel
+        self._accept = accept
         self._subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._wake = asyncio.Event()
         self._connected = asyncio.Event()
@@ -49,7 +64,7 @@ class InternalChatEventHub:
             self._subscribers.add(queue)
             self._wake.set()
             if self._task is None or self._task.done():
-                self._task = asyncio.create_task(self._run(), name="catalogai-internal-chat-listener")
+                self._task = asyncio.create_task(self._run(), name=f"catalogai-listener-{self._channel}")
         try:
             # Do not accept a WebSocket that cannot currently receive events.
             await asyncio.wait_for(self._connected.wait(), timeout=8)
@@ -82,7 +97,7 @@ class InternalChatEventHub:
         except (TypeError, ValueError):
             logger.warning("Ignoring malformed internal-chat event")
             return
-        if not isinstance(event, dict) or not event.get("room_id") or not event.get("message_id"):
+        if not isinstance(event, dict) or not self._accept(event):
             return
         # Each local WebSocket gets a copy.  On overflow, discard its oldest
         # hint; the UI recovers full message history on reconnect.
@@ -114,7 +129,7 @@ class InternalChatEventHub:
                 connection = await asyncpg.connect(
                     dsn=url.render_as_string(hide_password=False), timeout=8
                 )
-                await connection.add_listener(INTERNAL_CHAT_EVENTS_CHANNEL, self._on_event)
+                await connection.add_listener(self._channel, self._on_event)
                 self._connection = connection
                 self._connected.set()
                 backoff = 0.5
@@ -142,6 +157,8 @@ class InternalChatEventHub:
 
 
 _hub = InternalChatEventHub()
+# Voice/video call presence and signalling hints (see services/call_rooms.py).
+_call_hub = InternalChatEventHub(CALL_EVENTS_CHANNEL, _is_call_event)
 
 
 async def subscribe_internal_chat_events(
@@ -150,5 +167,12 @@ async def subscribe_internal_chat_events(
     return await _hub.subscribe(queue)
 
 
+async def subscribe_call_events(
+    queue: asyncio.Queue[dict[str, Any]],
+) -> InternalChatEventSubscription:
+    return await _call_hub.subscribe(queue)
+
+
 async def shutdown_internal_chat_event_hub() -> None:
     await _hub.shutdown()
+    await _call_hub.shutdown()

@@ -11,6 +11,7 @@ import { useAppPreferences } from '../composables/useAppPreferences'
 import ProductApprovalReviewModal from './ProductApprovalReviewModal.vue'
 import UserRegistrationReviewModal from './UserRegistrationReviewModal.vue'
 import InternalChatPanel from './InternalChatPanel.vue'
+import CallDock from './CallDock.vue'
 
 const props = defineProps<{
   active: 'dashboard' | 'products' | 'stock-out' | 'withdrawals' | 'merchants' | 'users'
@@ -252,6 +253,8 @@ async function signOut() {
       :current-user-id="user?.id || ''"
       @close="internalChatOpen = false"
     />
+    <!-- Live voice/video call window; stays open when the chat panel is closed. -->
+    <CallDock />
   </div>
 </template>
 

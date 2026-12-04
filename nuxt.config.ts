@@ -11,6 +11,7 @@ export default defineNuxtConfig({
   // Fonts are self-hosted from @fontsource packages (see css below), so the remote font downloader is off.
   // Generate Nuxt UI styles only for the components the app actually uses (it uses InputMenu),
   // instead of every Nuxt UI component (~130 KB less CSS on every page).
+  ui: { fonts: false, experimental: { componentDetection: true } },
   compatibilityDate: '2026-11-01',
   debug: { templates: true },
   devtools: {
@@ -22,7 +23,7 @@ export default defineNuxtConfig({
   // The catalog assistant is a highly interactive workspace. Keep its root
   // route client-rendered while the SSR memory issue is isolated.
   routeRules: {
-    '/': { ssr: true },
+    '/': { ssr: false },
     // Dev only: Vite DevTools loads its dock scripts from "/@id/..." but Nuxt
     // serves Vite under "/_nuxt/", so those requests fell through to Vue Router
     // (VUE_ROUTER_R0004) and the Vue inspector never loaded.

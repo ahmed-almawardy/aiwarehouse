@@ -2,12 +2,12 @@ from app.models.entities import (
     User, Conversation, ChatMessage, UserMemorySetting,
     Product, ProductBarcode, ProductImage, AdminNotification, ProductAuditEvent, GeneratedReport,
     Merchant, ProductProp, ProductMerchantStock, StockMovement, MerchantStockMovement, AccountSession, ProductCreationRequest,
-    InternalChatRoom, InternalChatMessage,
+    InternalChatRoom, InternalChatMessage, CallRoom, CallParticipant, CallSignal,
 )
 
 __all__ = [
     "User", "Conversation", "ChatMessage", "UserMemorySetting",
     "Product", "ProductBarcode", "ProductImage", "AdminNotification", "ProductAuditEvent", "GeneratedReport",
     "Merchant", "ProductProp", "ProductMerchantStock", "StockMovement", "MerchantStockMovement", "AccountSession", "ProductCreationRequest",
-    "InternalChatRoom", "InternalChatMessage",
+    "InternalChatRoom", "InternalChatMessage", "CallRoom", "CallParticipant", "CallSignal",
 ]

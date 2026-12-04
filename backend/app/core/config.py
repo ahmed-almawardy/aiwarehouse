@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     product_currency: str = "EGP"
     report_timezone: str = "Africa/Cairo"
     report_artifact_ttl_days: int = Field(default=7, ge=1, le=90)
+    # Voice/video call rooms (WebRTC). JSON list of RTCIceServer objects, e.g.
+    # [{"urls":["turn:turn.example.com:3478"],"username":"u","credential":"p"}].
+    # Empty = public STUN only; add a TURN server for users behind strict NAT/firewalls.
+    call_ice_servers: str = ""
 
     database_url: str = "postgresql+asyncpg://aiw:aiw_password@localhost:5432/ai_warehouse"
     langgraph_database_url: str = "postgresql://aiw:aiw_password@localhost:5432/ai_warehouse"

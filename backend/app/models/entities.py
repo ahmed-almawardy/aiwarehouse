@@ -3,7 +3,7 @@ from decimal import Decimal
 from uuid import UUID as PyUUID, uuid4
 
 from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, JSON, UniqueConstraint, func, text
-from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -437,6 +437,64 @@ class InternalChatRoom(Base):
     created_by_user_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=func.now(), nullable=False)
+
+
+class CallRoom(Base):
+    """Password-protected voice/video room for dashboard users (WebRTC, peer-to-peer)."""
+    __tablename__ = "call_rooms"
+    __table_args__ = (
+        CheckConstraint("kind IN ('voice', 'video')", name="ck_call_rooms_kind"),
+        CheckConstraint("max_participants BETWEEN 2 AND 6", name="ck_call_rooms_max_participants"),
+        Index("ix_call_rooms_active_created", "closed_at", "created_at"),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    max_participants: Mapped[int] = mapped_column(Integer, nullable=False, default=6, server_default="6")
+    created_by_user_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class CallParticipant(Base):
+    """One live connection (peer) inside a call room. Rows are removed on leave/disconnect."""
+    __tablename__ = "call_participants"
+    __table_args__ = (
+        UniqueConstraint("room_id", "user_id", name="uq_call_participants_room_user"),
+        Index("ix_call_participants_room", "room_id"),
+        Index("ix_call_participants_last_seen", "last_seen_at"),
+    )
+
+    peer_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    room_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("call_rooms.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    audio_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    video_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
+
+
+class CallSignal(Base):
+    """WebRTC signalling message (offer/answer/ICE) waiting for its recipient peer.
+
+    SDP offers can exceed PostgreSQL's 8 KB NOTIFY limit, so the payload is stored
+    here and only its id is announced; the recipient's socket reads and deletes it.
+    """
+    __tablename__ = "call_signals"
+    __table_args__ = (
+        CheckConstraint("signal_type IN ('offer', 'answer', 'ice')", name="ck_call_signals_type"),
+        Index("ix_call_signals_created", "created_at"),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    room_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("call_rooms.id", ondelete="CASCADE"), nullable=False)
+    from_peer_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    to_peer_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), nullable=False, index=True)
+    signal_type: Mapped[str] = mapped_column(String(8), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
 
 
 class InternalChatMessage(Base):

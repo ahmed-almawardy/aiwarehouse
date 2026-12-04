@@ -7,7 +7,7 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import jwt
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect, status
@@ -21,7 +21,8 @@ from app.core.config import settings
 from app.core.security import decode_access_claims
 from app.db.session import AsyncSessionLocal, get_db
 from app.models.entities import AccountSession, InternalChatMessage, InternalChatRoom, User
-from app.services.internal_chat_events import subscribe_internal_chat_events
+from app.services import call_rooms
+from app.services.internal_chat_events import subscribe_call_events, subscribe_internal_chat_events
 from app.services.internal_chat_policy import can_access_room, canonical_direct_pair
 
 router = APIRouter(prefix="/api/v1/internal-chat", tags=["Internal dashboard chat"])
@@ -335,6 +336,76 @@ async def _persist_websocket_text_message(
         return message.id
 
 
+async def _deliver_call_event(websocket: WebSocket, event: dict[str, Any], peer_id: UUID, joined_call: UUID | None) -> UUID | None:
+    """Forward one call event to this socket; returns the (possibly cleared) joined room."""
+    try:
+        room_id = UUID(str(event["room_id"]))
+    except (KeyError, ValueError, TypeError):
+        return joined_call
+    kind = event.get("call_event")
+    if kind == "signal":
+        if str(event.get("to_peer_id")) != str(peer_id):
+            return joined_call
+        async with AsyncSessionLocal() as db:
+            signal = await call_rooms.take_signal(db, UUID(str(event.get("signal_id"))), peer_id)
+            await db.commit()
+        if signal:
+            await websocket.send_json({"type": "call_signal", **signal})
+        return joined_call
+    if kind == "presence" and joined_call == room_id:
+        async with AsyncSessionLocal() as db:
+            participants = await call_rooms.participants_view(db, room_id)
+        if any(item["peer_id"] == str(peer_id) for item in participants):
+            await websocket.send_json({"type": "call_presence", "room_id": str(room_id), "participants": participants})
+        else:   # replaced by another tab/device, or dropped as stale
+            await websocket.send_json({"type": "call_ended", "room_id": str(room_id), "reason": "removed"})
+            joined_call = None
+    elif kind == "closed" and joined_call == room_id:
+        await websocket.send_json({"type": "call_ended", "room_id": str(room_id), "reason": "closed"})
+        joined_call = None
+    await websocket.send_json({"type": "call_rooms_changed"})
+    return joined_call
+
+
+async def _call_command(
+    db: AsyncSession, actor: User, command: str, payload: dict[str, Any], peer_id: UUID, joined_call: UUID | None,
+) -> tuple[dict[str, Any], UUID | None]:
+    """Voice/video room commands. Each one commits its own change (and NOTIFY)."""
+    if command == "calls.config":
+        return {"ice_servers": call_rooms.ice_servers(), "max_participants": call_rooms.MAX_PARTICIPANTS}, joined_call
+    if command == "calls.list":
+        result = await call_rooms.list_rooms(db, actor)
+    elif command == "calls.create":
+        result = await call_rooms.create_room(db, actor, name=payload.get("name"), kind=payload.get("kind"), password=payload.get("password"))
+    elif command == "calls.join":
+        room_id = UUID(str(payload.get("room_id", "")))
+        if joined_call is not None:
+            await call_rooms.leave_room(db, peer_id)
+        result = await call_rooms.join_room(db, actor, room_id=room_id, password=payload.get("password"), peer_id=peer_id)
+        joined_call = room_id
+    elif command == "calls.leave":
+        await call_rooms.leave_room(db, peer_id)
+        result, joined_call = {"ok": True}, None
+    elif command == "calls.signal":
+        if joined_call is None:
+            raise HTTPException(status_code=409, detail="Join the call first")
+        await call_rooms.relay_signal(
+            db, actor, from_peer_id=peer_id, to_peer_id=payload.get("to_peer_id"),
+            signal_type=payload.get("signal_type"), data=payload.get("data"),
+        )
+        result = {"ok": True}
+    elif command == "calls.media":
+        await call_rooms.set_media(db, peer_id, audio=payload.get("audio"), video=payload.get("video"))
+        result = {"ok": True}
+    elif command == "calls.close":
+        await call_rooms.close_room(db, actor, UUID(str(payload.get("room_id", ""))))
+        result = {"ok": True}
+    else:
+        raise HTTPException(status_code=422, detail="Unsupported call command")
+    await db.commit()
+    return result, joined_call
+
+
 @router.websocket("/ws")
 async def internal_chat_websocket(websocket: WebSocket):
     origin = websocket.headers.get("origin")
@@ -367,10 +438,17 @@ async def internal_chat_websocket(websocket: WebSocket):
 
     queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=200)
     subscription = None
+    call_subscription = None
     receive_task: asyncio.Task[Any] | None = None
+    # This connection's identity inside voice/video rooms (one room at a time).
+    peer_id = uuid4()
+    joined_call: UUID | None = None
     try:
         subscription = await subscribe_internal_chat_events(queue)
+        call_subscription = await subscribe_call_events(queue)
     except Exception:
+        if subscription is not None:
+            await subscription.close()
         await websocket.close(code=1013)
         return
 
@@ -390,6 +468,9 @@ async def internal_chat_websocket(websocket: WebSocket):
 
             if event_task in done:
                 event = event_task.result()
+                if event.get("call_event"):
+                    joined_call = await _deliver_call_event(websocket, event, peer_id, joined_call)
+                    event = {}
                 try:
                     event_room_id = UUID(str(event["room_id"]))
                 except (KeyError, ValueError, TypeError):
@@ -452,6 +533,8 @@ async def internal_chat_websocket(websocket: WebSocket):
                             result = await create_or_get_direct_room(
                                 other_user_id=other_user_id, db=db, actor=actor,
                             )
+                        elif command_type.startswith("calls."):
+                            result, joined_call = await _call_command(db, actor, command_type, payload, peer_id, joined_call)
                         else:
                             raise HTTPException(status_code=422, detail="Unsupported chat command")
                     await websocket.send_json({
@@ -483,6 +566,13 @@ async def internal_chat_websocket(websocket: WebSocket):
                     ):
                         await websocket.close(code=4401)
                         return
+                    if joined_call is not None:
+                        still_in_call = await call_rooms.touch_peer(db, peer_id)
+                        await call_rooms.cleanup_stale(db)
+                        await db.commit()
+                        if not still_in_call:
+                            await websocket.send_json({"type": "call_ended", "room_id": str(joined_call), "reason": "removed"})
+                            joined_call = None
                 await websocket.send_json({"type": "heartbeat", "server_time": datetime.now(timezone.utc).isoformat()})
                 last_auth_check = now
     except WebSocketDisconnect:
@@ -496,8 +586,16 @@ async def internal_chat_websocket(websocket: WebSocket):
         if receive_task is not None and not receive_task.done():
             receive_task.cancel()
             await asyncio.gather(receive_task, return_exceptions=True)
-        if subscription is not None:
-            try:
-                await subscription.close()
+        if joined_call is not None:
+            try:   # leaving the page or losing the socket leaves the call
+                async with AsyncSessionLocal() as db:
+                    await call_rooms.leave_room(db, peer_id)
+                    await db.commit()
             except Exception:
                 pass
+        for sub in (subscription, call_subscription):
+            if sub is not None:
+                try:
+                    await sub.close()
+                except Exception:
+                    pass
