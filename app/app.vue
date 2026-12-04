@@ -10,7 +10,7 @@ useHead(computed(() => ({
   },
   meta: [{
     name: 'theme-color',
-    content: theme.value === 'aurum' ? '#F7F9FC' : theme.value === 'porcelain' ? '#F7F5F0' : '#F3F6F9',
+    content: theme.value === 'aurum' ? '#0A0B0F' : theme.value === 'porcelain' ? '#F6F3EC' : '#F1F4FA',
   }],
 })))
 </script>

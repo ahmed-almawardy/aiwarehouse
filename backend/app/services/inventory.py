@@ -800,10 +800,27 @@ async def update_product_prop_fields(
     color_name: str | None = None,
     color_hex: str | None = None,
     currency: str | None = None,
+    quantity: int | None = None,
+    description: str | None = None,
 ) -> ProductProp:
     prop = await get_product_prop(db, product.id, prop_id, for_update=True)
     if prop is None:
         raise ValueError("ProductProp batch not found for this product.")
+    if quantity is not None:
+        # The product total follows the batch; units held by merchant balances cannot be removed here.
+        allocated = int(await db.scalar(
+            select(func.coalesce(func.sum(ProductMerchantStock.quantity), 0))
+            .where(ProductMerchantStock.product_prop_id == prop.id)
+        ) or 0)
+        if quantity < allocated:
+            raise ValueError(f"This batch has {allocated} unit(s) allocated to merchants; its quantity cannot go below that.")
+        product_after = int(product.quantity or 0) + quantity - int(prop.quantity or 0)
+        if not 0 <= product_after <= 2_147_483_647:
+            raise ValueError("The resulting product quantity is outside the supported range.")
+        prop.quantity = quantity
+        product.quantity = product_after
+    if description is not None:
+        prop.description = description.strip() or None
     if price is not None:
         prop.price = validate_price(price)
     if color_name is not None or color_hex is not None:

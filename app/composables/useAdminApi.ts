@@ -111,6 +111,7 @@ export interface ProductPropBatch {
   batch_total_value?: string
   allocated_quantity?: number
   unassigned_quantity?: number
+  merchant_from?: string | null
   created_at: string | null
   updated_at: string | null
   merchant_stocks: Array<{ merchant_id: string; merchant_name: string | null; quantity: number }>
@@ -154,6 +155,40 @@ export interface AdminProduct {
 }
 
 
+/** One batch sent out of inventory to a merchant (merchant_stock_movements row). */
+export interface BatchWithdrawal {
+  id: string
+  stock_movement_id: string | null
+  product_id: string | null
+  product_prop_id: string | null
+  product_name: string
+  product_sku: string | null
+  merchant_id: string
+  merchant_name: string | null
+  movement_type: string
+  quantity: number
+  unit_price: string
+  total: string
+  currency: string
+  color_name: string | null
+  color_hex: string | null
+  batch_quantity_before: number
+  batch_quantity_after: number
+  product_quantity_before: number
+  product_quantity_after: number
+  note: string | null
+  photo_url: string | null
+  actor_email: string | null
+  created_at: string | null
+}
+export interface BatchWithdrawalsResponse {
+  items: BatchWithdrawal[]
+  total: number
+  limit: number
+  offset: number
+  has_more: boolean
+  totals: Array<{ currency: string; quantity: number; amount: string }>
+}
 export interface AdminMerchant {
   id: string
   name: string
@@ -351,12 +386,22 @@ export function useAdminApi() {
     return realtimeRequest<{ movement: Record<string, unknown>; product: AdminProduct }>('products.receive_stock', { product_id: productId, ...payload })
   }
 
-  function createProductProp(productId: string, payload: { price: string; quantity: number; color_name?: string; color_hex?: string; currency?: string; note?: string }) {
+  function createProductProp(productId: string, payload: { price: string; quantity: number; color_name?: string; color_hex?: string; currency?: string; note?: string; description?: string | null }) {
     return realtimeRequest<{ product_prop: ProductPropBatch; product: AdminProduct }>('products.create_batch', { product_id: productId, ...payload })
   }
 
-  function updateProductProp(productId: string, propId: string, payload: { price?: string; color_name?: string; color_hex?: string; currency?: string }) {
+  function updateProductProp(productId: string, propId: string, payload: { price?: string; color_name?: string; color_hex?: string; currency?: string; quantity?: number; description?: string }) {
     return realtimeRequest<{ product_prop: ProductPropBatch; product: AdminProduct }>('products.update_batch', { product_id: productId, product_prop_id: propId, ...payload })
+  }
+
+  function withdrawBatch(productId: string, propId: string, payload: { merchant_id: string; quantity?: number; note?: string }) {
+    return realtimeRequest<{ withdrawal: BatchWithdrawal; product: AdminProduct }>('products.withdraw_batch', { product_id: productId, product_prop_id: propId, ...payload })
+  }
+
+  function getWithdrawals(params: { search?: string; merchantId?: string; limit?: number; offset?: number } = {}) {
+    return realtimeRequest<BatchWithdrawalsResponse>('products.withdrawals', {
+      search: params.search || '', merchant_id: params.merchantId || '', limit: params.limit ?? 25, offset: params.offset ?? 0
+    })
   }
 
   async function uploadProductImage(productId: string, file: File) {
@@ -404,5 +449,5 @@ export function useAdminApi() {
     }
   }
 
-  return { apiUrl, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getProducts, createProduct, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, uploadProductImage, uploadProductBatchImage, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
+  return { apiUrl, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getProducts, createProduct, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, withdrawBatch, getWithdrawals, uploadProductImage, uploadProductBatchImage, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
 }

@@ -1,6 +1,20 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useAppPreferences } from '../composables/useAppPreferences'
+
+// Video.js (~760 KB) is loaded only when a player is actually shown, instead of
+// on every page. Importing a module registers its custom elements; elements
+// already in the DOM upgrade automatically once they are defined.
+const loaders = {
+  video: () => Promise.all([import('@videojs/html/video/player'), import('@videojs/html/video/skin')]),
+  audio: () => Promise.all([import('@videojs/html/audio/player'), import('@videojs/html/audio/skin')]),
+}
+const loaded = new Set<'audio' | 'video'>()
+function loadPlayer(kind: 'audio' | 'video') {
+  if (loaded.has(kind)) return
+  loaded.add(kind)
+  void loaders[kind]().catch(() => { loaded.delete(kind) })
+}
 
 const { t } = useAppPreferences()
 
@@ -27,6 +41,9 @@ watch(() => [props.src, props.mimeType] as const, () => {
 function onMediaError() {
   playbackError.value = true
 }
+
+onMounted(() => loadPlayer(props.kind))
+watch(() => props.kind, kind => loadPlayer(kind))
 </script>
 
 <template>
@@ -74,9 +91,9 @@ function onMediaError() {
   max-width: 100%;
   margin-top: 5px;
   overflow: hidden;
-  border: 1px solid var(--line, #e5eaf2);
+  border: 1px solid var(--line, var(--line));
   border-radius: 10px;
-  background: #111827;
+  background: var(--ink);
 }
 
 .media-attachment-player__root {
@@ -102,9 +119,9 @@ function onMediaError() {
 .media-attachment-player__error {
   margin: 0;
   padding: 6px 10px;
-  color: #fecaca;
-  background: #401d25;
-  font-size: 13px;
+  color: var(--on-ink);
+  background: var(--ink);
+  font-size: 14px;
   line-height: 1.4;
 }
 </style>

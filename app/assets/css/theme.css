@@ -1,0 +1,80 @@
+/* ==========================================================================
+   CatalogAI premium themes — design tokens only (no selectors besides the theme roots).
+   Every surface, border, text and status colour in the app reads these variables,
+   so a theme is a single palette. Theme names are unchanged (aurum / porcelain /
+   sapphire) so saved preferences and the picker keep working.
+   ========================================================================== */
+
+/* Shared, theme-independent tokens ---------------------------------------- */
+html[data-theme] {
+  --font-sans: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', 'IBM Plex Sans Arabic', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-display: var(--font-sans);
+  --radius-xs: 8px; --radius-sm: 10px; --radius-md: 14px; --radius-lg: 18px; --radius-xl: 24px;
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+  --ease-in-out: cubic-bezier(.65, 0, .35, 1);
+  --dur-fast: .16s; --dur-base: .26s; --dur-slow: .5s;
+  --paper: var(--panel);
+  --navy: var(--ink);
+  --blue: var(--accent);
+  /* legacy names used by a few components — aliased to the theme tokens */
+  --border-subtle: var(--line); --surface-muted: var(--panel-2); --text-primary: var(--text); --text-secondary: var(--muted);
+  --workspace-scroll-shift: 0px;
+  /* nuxt-charts / Nuxt UI chart palette follows the active theme */
+  /* Nuxt UI components (input menus, chart chrome) read the active theme too */
+  --ui-bg: var(--panel); --ui-bg-muted: var(--panel-2); --ui-bg-elevated: var(--panel-2); --ui-bg-accented: var(--panel-3); --ui-bg-inverted: var(--text);
+  --ui-text: var(--text); --ui-text-highlighted: var(--text); --ui-text-toned: var(--text); --ui-text-muted: var(--muted); --ui-text-dimmed: var(--muted-2); --ui-text-inverted: var(--panel);
+  --ui-border: var(--line); --ui-border-muted: var(--line); --ui-border-accented: var(--line-strong); --ui-border-inverted: var(--text);
+  --ui-primary: var(--accent);
+  --ui-chart-1: var(--chart-1); --ui-chart-2: var(--chart-2); --ui-chart-3: var(--chart-3); --ui-chart-4: var(--chart-4); --ui-chart-5: var(--chart-5); --ui-chart-6: var(--chart-6);
+}
+
+/* AURUM — obsidian & gold (dark) ------------------------------------------ */
+html[data-theme="aurum"] {
+  color-scheme: dark;
+  --bg: #0a0b0f; --panel: #12141a; --panel-2: #171a21; --panel-3: #1e222b;
+  --line: #242833; --line-strong: #323847; --text: #f3efe6; --muted: #aaa79d; --muted-2: #7b7a74;
+  --accent: #d6b06a; --accent-dark: #b8924d; --accent-soft: #292417; --accent-border: #5b4a29; --accent-text: #e6c88d; --accent-contrast: #17120a;
+  --ink: #06070a; --on-ink: #f3efe6;
+  --sidebar: #0d0e13; --sidebar-text: #ece8dd; --sidebar-muted: #8d8b83; --sidebar-active: #1a1c24; --sidebar-accent: #d6b06a;
+  --input-bg: #0e1015; --topbar-bg: rgba(10, 11, 15, .78);
+  --shadow: 0 1px 0 rgba(255, 255, 255, .035) inset, 0 20px 48px rgba(0, 0, 0, .46);
+  --shadow-sm: 0 1px 0 rgba(255, 255, 255, .03) inset, 0 6px 18px rgba(0, 0, 0, .34);
+  --success: #62c096; --success-soft: #12261d; --warning: #e4b45c; --warning-soft: #2a2213; --danger: #f08086; --danger-soft: #2d1719;
+  --chart-1: #d6b06a; --chart-2: #4fb8a4; --chart-3: #8fa6ee; --chart-4: #c58ad8; --chart-5: #e68c6c; --chart-6: #7cc4e8;
+  --surface-glow: rgba(214, 176, 106, .075); --card-highlight: rgba(255, 255, 255, .04);
+  --scrim: rgba(3, 4, 6, .66);
+}
+
+/* PORCELAIN — ivory & emerald (warm light) -------------------------------- */
+html[data-theme="porcelain"] {
+  color-scheme: light;
+  --bg: #f6f3ec; --panel: #fffdf9; --panel-2: #faf7f0; --panel-3: #f0ebdf;
+  --line: #e8e1d2; --line-strong: #d5cbb6; --text: #1f1b16; --muted: #645d50; --muted-2: #8a826f;
+  --accent: #1f6f5c; --accent-dark: #165346; --accent-soft: #e3f0ea; --accent-border: #b9d6cb; --accent-text: #165346; --accent-contrast: #ffffff;
+  --ink: #1f1b16; --on-ink: #f6f3ec;
+  --sidebar: #fbf8f1; --sidebar-text: #2a251d; --sidebar-muted: #84796a; --sidebar-active: #ece6d8; --sidebar-accent: #1f6f5c;
+  --input-bg: #ffffff; --topbar-bg: rgba(250, 247, 240, .82);
+  --shadow: 0 1px 2px rgba(60, 48, 24, .05), 0 16px 40px rgba(60, 48, 24, .08);
+  --shadow-sm: 0 1px 2px rgba(60, 48, 24, .05), 0 4px 14px rgba(60, 48, 24, .06);
+  --success: #2f7d5b; --success-soft: #e4f1e9; --warning: #a56d1b; --warning-soft: #f6ecd6; --danger: #b4443f; --danger-soft: #f8e6e2;
+  --chart-1: #1f6f5c; --chart-2: #b98a4a; --chart-3: #5b7db1; --chart-4: #8a5a83; --chart-5: #c4684a; --chart-6: #4a9aa8;
+  --surface-glow: rgba(31, 111, 92, .06); --card-highlight: rgba(255, 255, 255, .9);
+  --scrim: rgba(31, 27, 22, .45);
+}
+
+/* SAPPHIRE — pearl & deep sapphire (cool light, navy navigation) ---------- */
+html[data-theme="sapphire"] {
+  color-scheme: light;
+  --bg: #f1f4fa; --panel: #ffffff; --panel-2: #f6f8fd; --panel-3: #e9eef8;
+  --line: #e0e6f1; --line-strong: #c9d3e6; --text: #0e1a33; --muted: #4f5e7b; --muted-2: #7a87a2;
+  --accent: #2549c9; --accent-dark: #1b3799; --accent-soft: #e8eefd; --accent-border: #c2d0f5; --accent-text: #1b3799; --accent-contrast: #ffffff;
+  --ink: #0b1531; --on-ink: #eef3ff;
+  --sidebar: #0b1633; --sidebar-text: #eef3ff; --sidebar-muted: #93a3c8; --sidebar-active: #1a2a56; --sidebar-accent: #8fb0ff;
+  --input-bg: #ffffff; --topbar-bg: rgba(255, 255, 255, .8);
+  --shadow: 0 1px 2px rgba(14, 26, 51, .05), 0 16px 40px rgba(14, 26, 51, .08);
+  --shadow-sm: 0 1px 2px rgba(14, 26, 51, .05), 0 4px 14px rgba(14, 26, 51, .06);
+  --success: #14815f; --success-soft: #e0f3ec; --warning: #a8670f; --warning-soft: #fbefd5; --danger: #c13a4b; --danger-soft: #fbe6e9;
+  --chart-1: #2549c9; --chart-2: #0fa3a3; --chart-3: #e0a030; --chart-4: #7a5af0; --chart-5: #e0567a; --chart-6: #3aa0e8;
+  --surface-glow: rgba(37, 73, 201, .06); --card-highlight: rgba(255, 255, 255, .92);
+  --scrim: rgba(11, 21, 49, .5);
+}

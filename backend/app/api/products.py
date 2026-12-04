@@ -469,6 +469,7 @@ async def add_product_prop(
             currency=payload.currency,
             actor_user_id=str(user.id), note=payload.note,
             movement_type="batch_created",
+            description=payload.description,
         )
         await db.commit()
         await db.refresh(prop)
@@ -494,6 +495,8 @@ async def edit_product_prop(
     changes = payload.model_dump(exclude_unset=True)
     if not changes:
         raise HTTPException(status_code=422, detail="Provide at least one batch field to update.")
+    if "quantity" in changes and user.role not in {"admin", "dev"}:
+        raise HTTPException(status_code=403, detail="Only Admin/Dev may change a batch quantity.")
     await set_audit_actor(db, str(user.id))
     try:
         prop = await update_product_prop_fields(db, product, prop_id, **changes)

@@ -28,7 +28,8 @@ _RECEIVED_MOVEMENT_TYPES = {
 }
 # Both operations represent a sale by the business. `marketplace_sale` is
 # positive in the destination ledger because it records units sold to a buyer.
-_SOLD_MOVEMENT_TYPES = {"sale", "marketplace_sale"}
+# `withdrawal` sends a batch out of inventory to a merchant (see services/withdrawals.py).
+_SOLD_MOVEMENT_TYPES = {"sale", "marketplace_sale", "withdrawal"}
 # These movements do not change ProductProp.quantity. Exclude them when
 # reconstructing the quantity initially entered on a batch.
 _ALLOCATION_ONLY_MOVEMENTS = {"stock_allocation", "marketplace_sale"}
@@ -141,24 +142,18 @@ async def get_dashboard_stock_analytics(
     movement_period = func.date_trunc(
         group_by, func.timezone("Africa/Cairo", StockMovement.created_at)
     ).label("period")
-    movement_stmt = (
+    # Aggregate the ledger on narrow id columns first, then attach names. Every
+    # descriptive column depends only on (product, batch) — the merchant is the
+    # Product source merchant — so the groups are identical to grouping by all of
+    # them, while the sort/aggregate no longer carries wide text columns.
+    movement_totals = (
         select(
             movement_period,
-            Product.id.label("product_id"),
-            Product.name.label("product_name"),
-            Product.sku.label("sku"),
-            ProductProp.id.label("product_prop_id"),
-            ProductProp.color_name.label("color_name"),
-            ProductProp.color_hex.label("color_hex"),
-            ProductProp.created_at.label("batch_created_at"),
-            Merchant.id.label("merchant_id"),
-            Merchant.name.label("merchant_name"),
+            StockMovement.product_id.label("product_id"),
+            StockMovement.product_prop_id.label("product_prop_id"),
             StockMovement.movement_type.label("movement_type"),
             func.sum(StockMovement.quantity_delta).label("quantity_delta"),
         )
-        .join(Product, Product.id == StockMovement.product_id)
-        .join(ProductProp, ProductProp.id == StockMovement.product_prop_id)
-        .outerjoin(Merchant, Merchant.id == Product.merchant_id)
         .where(
             StockMovement.created_at >= start_at,
             StockMovement.created_at < end_exclusive,
@@ -168,22 +163,36 @@ async def get_dashboard_stock_analytics(
         )
         .group_by(
             movement_period,
-            Product.id,
-            Product.name,
-            Product.sku,
-            ProductProp.id,
-            ProductProp.color_name,
-            ProductProp.color_hex,
-            ProductProp.created_at,
-            Merchant.id,
-            Merchant.name,
+            StockMovement.product_id,
+            StockMovement.product_prop_id,
             StockMovement.movement_type,
         )
     )
+    if product_id is not None:
+        movement_totals = movement_totals.where(StockMovement.product_id == product_id)
+    movement_totals = movement_totals.subquery()
+    movement_stmt = (
+        select(
+            movement_totals.c.period,
+            Product.id.label("product_id"),
+            Product.name.label("product_name"),
+            Product.sku.label("sku"),
+            ProductProp.id.label("product_prop_id"),
+            ProductProp.color_name.label("color_name"),
+            ProductProp.color_hex.label("color_hex"),
+            ProductProp.created_at.label("batch_created_at"),
+            Merchant.id.label("merchant_id"),
+            Merchant.name.label("merchant_name"),
+            movement_totals.c.movement_type,
+            movement_totals.c.quantity_delta,
+        )
+        .select_from(movement_totals)
+        .join(Product, Product.id == movement_totals.c.product_id)
+        .join(ProductProp, ProductProp.id == movement_totals.c.product_prop_id)
+        .outerjoin(Merchant, Merchant.id == Product.merchant_id)
+    )
     if merchant_id is not None:
         movement_stmt = movement_stmt.where(Product.merchant_id == merchant_id)
-    if product_id is not None:
-        movement_stmt = movement_stmt.where(StockMovement.product_id == product_id)
     movement_rows = (await db.execute(movement_stmt)).all()
 
     timeline: dict[date, dict[str, int]] = defaultdict(lambda: {"received": 0, "sold": 0})
@@ -191,24 +200,34 @@ async def get_dashboard_stock_analytics(
     products: dict[str, dict] = {}
     product_merchants: dict[tuple[str, str], dict] = {}
 
+    # Rows repeat the same few thousand ids; convert each UUID to text once.
+    id_text: dict[UUID, str] = {}
+
+    def as_text(value: UUID) -> str:
+        text = id_text.get(value)
+        if text is None:
+            text = id_text[value] = str(value)
+        return text
+
     def ensure_merchant(mid: UUID | None, name: str | None) -> tuple[str, dict]:
-        key = str(mid) if mid is not None else "no-merchant"
-        if key not in merchants:
-            merchants[key] = {
-                "merchant_id": str(mid) if mid is not None else None,
+        key = as_text(mid) if mid is not None else "no-merchant"
+        group = merchants.get(key)
+        if group is None:
+            group = merchants[key] = {
+                "merchant_id": key if mid is not None else None,
                 "merchant_name": name or "no-merchant",
                 "received": 0,
                 "sold": 0,
                 "product_ids": set(),
                 "batch_ids": set(),
             }
-        return key, merchants[key]
+        return key, group
 
-    def ensure_product(pid: UUID, name: str, sku: str | None) -> dict:
-        key = str(pid)
-        if key not in products:
-            products[key] = {
-                "product_id": key,
+    def ensure_product(product_key: str, name: str, sku: str | None) -> dict:
+        group = products.get(product_key)
+        if group is None:
+            group = products[product_key] = {
+                "product_id": product_key,
                 "product_name": name,
                 "sku": sku,
                 "received": 0,
@@ -216,51 +235,56 @@ async def get_dashboard_stock_analytics(
                 "merchant_ids": set(),
                 "batch_ids": set(),
             }
-        return products[key]
+        return group
 
     def ensure_product_merchant(
-        pid: UUID,
+        product_key: str,
         product_name: str,
         sku: str | None,
+        merchant_key: str,
         mid: UUID | None,
         merchant_name: str | None,
     ) -> dict:
-        merchant_key, _ = ensure_merchant(mid, merchant_name)
-        key = (str(pid), merchant_key)
-        if key not in product_merchants:
-            product_merchants[key] = {
-                "product_id": str(pid),
+        key = (product_key, merchant_key)
+        group = product_merchants.get(key)
+        if group is None:
+            group = product_merchants[key] = {
+                "product_id": product_key,
                 "product_name": product_name,
                 "sku": sku,
-                "merchant_id": str(mid) if mid is not None else None,
+                "merchant_id": merchant_key if mid is not None else None,
                 "merchant_name": merchant_name or "no-merchant",
                 "received": 0,
                 "sold": 0,
                 "batches": {},
             }
-        return product_merchants[key]
+        return group
 
     def add_event(row, *, event_period: date, event_type: str, quantity: int, merchant_name: str | None, merchant_id_value: UUID | None) -> None:
         if quantity <= 0:
             return
         timeline[event_period][event_type] += quantity
         merchant_key, merchant_group = ensure_merchant(merchant_id_value, merchant_name)
-        product_group = ensure_product(row.product_id, row.product_name, row.sku)
+        product_key = as_text(row.product_id)
+        product_group = ensure_product(product_key, row.product_name, row.sku)
         product_merchant_group = ensure_product_merchant(
-            row.product_id, row.product_name, row.sku, merchant_id_value, merchant_name
+            product_key, row.product_name, row.sku, merchant_key, merchant_id_value, merchant_name
         )
-        batch_key = str(row.product_prop_id)
-        batch = product_merchant_group["batches"].setdefault(batch_key, {
-            "product_prop_id": batch_key,
-            "color_name": row.color_name,
-            "color_hex": row.color_hex,
-            "batch_created_at": row.batch_created_at.isoformat() if row.batch_created_at else None,
-            "received": 0,
-            "sold": 0,
-        })
+        batch_key = as_text(row.product_prop_id)
+        batches = product_merchant_group["batches"]
+        batch = batches.get(batch_key)
+        if batch is None:
+            batch = batches[batch_key] = {
+                "product_prop_id": batch_key,
+                "color_name": row.color_name,
+                "color_hex": row.color_hex,
+                "batch_created_at": row.batch_created_at.isoformat() if row.batch_created_at else None,
+                "received": 0,
+                "sold": 0,
+            }
         batch[event_type] += quantity
         merchant_group[event_type] += quantity
-        merchant_group["product_ids"].add(str(row.product_id))
+        merchant_group["product_ids"].add(product_key)
         merchant_group["batch_ids"].add(batch_key)
         product_group[event_type] += quantity
         product_group["merchant_ids"].add(merchant_key)

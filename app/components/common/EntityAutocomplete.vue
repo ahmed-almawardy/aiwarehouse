@@ -231,14 +231,14 @@ async function handleCreate(value: string) {
 .entity-autocomplete-status {
   display: block;
   margin-top: 5px;
-  color: #8995a7;
-  font-size: 11px;
+  color: var(--muted);
+  font-size: 12.5px;
 }
 
 .entity-autocomplete-error {
   display: block;
   margin-top: 5px;
-  color: #bd5964;
-  font-size: 12px;
+  color: var(--danger);
+  font-size: 13px;
 }
 </style>

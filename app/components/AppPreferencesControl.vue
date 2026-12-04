@@ -7,9 +7,9 @@ import { Check, ChevronDown, Languages, Palette, Sparkles } from '@lucide/vue'
 const { locale, theme, t, setLocale, setTheme } = useAppPreferences()
 const themePicker = ref<HTMLDetailsElement | null>(null)
 const themeOptions: Array<{ value: AppTheme; nameKey: string; descriptionKey: string; signature: string }> = [
-  { value: 'aurum', nameKey: 'themeAurum', descriptionKey: 'themeAurumDesc', signature: '01 · EDITORIAL / BLUE' },
-  { value: 'porcelain', nameKey: 'themePorcelain', descriptionKey: 'themePorcelainDesc', signature: '02 · WARM / NATURAL' },
-  { value: 'sapphire', nameKey: 'themeSapphire', descriptionKey: 'themeSapphireDesc', signature: '03 · ENTERPRISE / TEAL' },
+  { value: 'aurum', nameKey: 'themeAurum', descriptionKey: 'themeAurumDesc', signature: '01 · OBSIDIAN / GOLD' },
+  { value: 'porcelain', nameKey: 'themePorcelain', descriptionKey: 'themePorcelainDesc', signature: '02 · IVORY / EMERALD' },
+  { value: 'sapphire', nameKey: 'themeSapphire', descriptionKey: 'themeSapphireDesc', signature: '03 · PEARL / SAPPHIRE' },
 ]
 const selectedThemeLabel = () => {
   const option = themeOptions.find((item) => item.value === theme.value)

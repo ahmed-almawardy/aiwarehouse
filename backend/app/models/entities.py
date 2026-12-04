@@ -160,6 +160,8 @@ class Product(Base):
     __table_args__ = (
         CheckConstraint("quantity >= 0", name="ck_products_quantity_nonnegative"),
         CheckConstraint("price >= 0", name="ck_products_price_nonnegative"),
+        # Product lists are ordered newest first (created_at DESC, id DESC).
+        Index("ix_products_created_id", "created_at", "id"),
     )
 
     id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -285,6 +287,8 @@ class StockMovement(Base):
         CheckConstraint("quantity_delta <> 0", name="ck_stock_movements_nonzero_delta"),
         Index("ix_stock_movements_product_created", "product_id", "created_at"),
         Index("ix_stock_movements_merchant_created", "merchant_id", "created_at"),
+        # Dashboard analytics filter the whole ledger by date range.
+        Index("ix_stock_movements_created_at", "created_at"),
     )
 
     id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -301,6 +305,41 @@ class StockMovement(Base):
     product: Mapped[Product] = relationship(back_populates="stock_movements")
     product_prop: Mapped[ProductProp] = relationship(back_populates="stock_movements")
     merchant: Mapped[Merchant] = relationship(back_populates="movements")
+
+
+class MerchantStockMovement(Base):
+    """One withdrawal: units of one batch sent out of inventory to a merchant.
+
+    The row keeps a snapshot (product, batch, price, quantities) so the
+    withdrawal history stays readable after the batch or product changes.
+    """
+    __tablename__ = "merchant_stock_movements"
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_merchant_stock_movements_quantity_positive"),
+        Index("ix_merchant_stock_movements_merchant_created", "merchant_id", "created_at"),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    stock_movement_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("stock_movements.id", ondelete="SET NULL"), nullable=True, index=True)
+    product_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("products.id", ondelete="SET NULL"), nullable=True, index=True)
+    product_prop_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("product_props.id", ondelete="SET NULL"), nullable=True, index=True)
+    merchant_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("merchants.id", ondelete="RESTRICT"), nullable=False, index=True)
+    movement_type: Mapped[str] = mapped_column(String(40), nullable=False, default="withdrawal")
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    product_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    product_sku: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    color_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    color_hex: Mapped[str | None] = mapped_column(String(7), nullable=True)
+    batch_quantity_before: Mapped[int] = mapped_column(Integer, nullable=False)
+    batch_quantity_after: Mapped[int] = mapped_column(Integer, nullable=False)
+    product_quantity_before: Mapped[int] = mapped_column(Integer, nullable=False)
+    product_quantity_after: Mapped[int] = mapped_column(Integer, nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    actor_user_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False, index=True)
+    merchant: Mapped[Merchant] = relationship()
 
 
 class ProductBarcode(Base):

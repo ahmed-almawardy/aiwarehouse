@@ -354,29 +354,16 @@ async def dashboard_metrics(
     now = datetime.now(timezone.utc)
     period_start = now - timedelta(days=30)
 
-    total_products = int(
-        await db.scalar(
-            select(func.coalesce(func.sum(Product.quantity), 0))
-        ) or 0
-    )
-    in_stock = int(
-        await db.scalar(
-            select(func.coalesce(func.sum(Product.quantity), 0))
-            .where(Product.quantity > 0)
-        ) or 0
-    )
-    sold_out = int(
-        await db.scalar(
-            select(func.coalesce(func.sum(Product.quantity), 0))
-            .where(Product.quantity == 0)
-        ) or 0
-    )
-
-    new_products = int(
-        await db.scalar(
-            select(func.coalesce(func.sum(Product.quantity), 0))
-            .where(Product.created_at >= period_start)
-    ) or 0)
+    # One pass over products for the four quantity totals (same definitions as before).
+    quantity_sum = func.sum(Product.quantity)
+    total_products, in_stock, sold_out, new_products = (int(value or 0) for value in (await db.execute(
+        select(
+            func.coalesce(quantity_sum, 0),
+            func.coalesce(quantity_sum.filter(Product.quantity > 0), 0),
+            func.coalesce(quantity_sum.filter(Product.quantity == 0), 0),
+            func.coalesce(quantity_sum.filter(Product.created_at >= period_start), 0),
+        )
+    )).one())
 
     # Current on-hand inventory value is price × remaining batch quantity.
     # Keep currencies grouped; never add EGP, USD, SAR, etc. into one amount.
@@ -998,6 +985,26 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                         prop_id = UUID(str(payload.get("product_prop_id", "")))
                         model = ProductPropUpdate.model_validate({key: value for key, value in payload.items() if key not in {"type", "command_id", "product_id", "product_prop_id"}})
                         result = await products_api.edit_product_prop(product_id, prop_id, model, db=db, user=actor)
+                    elif command_type == "products.withdraw_batch":
+                        require_admin_dev()
+                        from app.api.withdrawals import withdraw_product_batch
+                        from app.schemas.auth import BatchWithdrawRequest
+                        model = BatchWithdrawRequest.model_validate({key: payload.get(key) for key in ("merchant_id", "quantity", "note") if payload.get(key) is not None})
+                        result = await withdraw_product_batch(
+                            UUID(str(payload.get("product_id", ""))), UUID(str(payload.get("product_prop_id", ""))),
+                            model, db=db, user=actor,
+                        )
+                    elif command_type == "products.withdrawals":
+                        if actor.role not in {"admin", "dev", "moderator"}:
+                            raise HTTPException(status_code=403, detail="Withdrawals are restricted to Admin, Dev and Moderator accounts")
+                        from app.api.withdrawals import admin_list_withdrawals
+                        merchant_value = str(payload.get("merchant_id") or "")
+                        result = await admin_list_withdrawals(
+                            search=str(payload.get("search") or "")[:160] or None,
+                            merchant_id=UUID(merchant_value) if merchant_value else None,
+                            limit=max(1, min(int(payload.get("limit", 25)), 100)),
+                            offset=max(0, int(payload.get("offset", 0))), db=db, actor=actor,
+                        )
                     elif command_type == "merchants.list":
                         require_admin_dev()
                         result = await list_merchants(

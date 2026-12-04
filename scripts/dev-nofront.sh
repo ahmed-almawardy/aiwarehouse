@@ -58,6 +58,14 @@ if [[ "$MODE" == "logs" ]]; then
   exit 0
 fi
 
+command -v bun >/dev/null 2>&1 || { echo "ERROR: Bun is required (https://bun.sh)." >&2; exit 1; }
+command -v node >/dev/null 2>&1 || { echo "ERROR: Node.js is required for the Nuxt dev server (Node 20+ recommended)." >&2; exit 1; }
+
+if [[ ! -x "node_modules/.bin/nuxt" ]]; then
+  echo "Installing frontend dependencies with Bun..."
+  bun install
+fi
+
 if [[ "$MODE" == "rebuild" ]]; then
   echo "Rebuilding the CatalogAI API image..."
   "${COMPOSE[@]}" build api
@@ -117,4 +125,4 @@ Press Ctrl+C to stop Nuxt. Backend containers remain running.
 Use ./scripts/dev.sh --stop to stop PostgreSQL, Qdrant and API.
 INFO
 
-#exec npm run dev
+#exec bun run dev

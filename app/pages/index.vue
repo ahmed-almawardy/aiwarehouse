@@ -1315,8 +1315,6 @@ onMounted(async () => {
           </div>
         </form>
         <p v-if="voiceStatus" :class="['voice-command-status', { error: !voiceListening && !voiceBusy && ![t('voiceWorking'), t('voiceTranscribing'), t('voiceRequestingMic')].includes(voiceStatus) }]" role="status">{{ voiceStatus }}</p>
-        <p v-if="userRole === 'dev'" class="voice-command-policy">{{ t('voiceHint') }} {{ t('voiceBrowserNote') }}</p>
-        <p class="disclaimer">{{ t('chatsSaved') }}</p>
       </div>
     </section>
 

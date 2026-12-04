@@ -156,6 +156,7 @@ class ProductPropCreate(BaseModel):
     color_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
     currency: str = Field(default="EGP", min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
     note: str | None = Field(default=None, max_length=1000)
+    description: str | None = Field(default=None, max_length=5000)
 
 
 class ProductPropUpdate(BaseModel):
@@ -163,6 +164,17 @@ class ProductPropUpdate(BaseModel):
     color_name: str | None = Field(default=None, min_length=1, max_length=80)
     color_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
     currency: str | None = Field(default=None, min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
+    # Editing the batch quantity changes the product total by the same difference.
+    quantity: int | None = Field(default=None, ge=0, le=2_147_483_647)
+    description: str | None = Field(default=None, max_length=5000)
+
+
+class BatchWithdrawRequest(BaseModel):
+    """Send a batch (or part of it) out of inventory to a merchant."""
+    merchant_id: UUID
+    # Omitted: every unit of the batch that is available (not held by a merchant balance).
+    quantity: int | None = Field(default=None, gt=0, le=2_147_483_647)
+    note: str | None = Field(default=None, max_length=1000)
 
 
 class ProductStockReceive(BaseModel):

@@ -658,9 +658,9 @@ onBeforeUnmount(() => {
   align-items: center;
   width: 100%;
   min-height: 39px;
-  border: 1px solid #e3e8f0;
+  border: 1px solid var(--line);
   border-radius: 9px;
-  background: #fbfcfe;
+  background: var(--panel);
   transition:
     border-color 0.18s ease,
     background 0.18s ease,
@@ -668,27 +668,27 @@ onBeforeUnmount(() => {
 }
 
 .entity-autocomplete-control:focus-within {
-  border-color: #aebeff;
-  background: #ffffff;
-  box-shadow: 0 0 0 3px #5d7bea14;
+  border-color: var(--accent-border);
+  background: var(--panel);
+  box-shadow: 0 0 0 3px color-mix(in srgb, color-mix(in srgb, var(--accent) 100%, transparent) 8%, transparent);
 }
 
 .entity-autocomplete-control.control-open {
-  border-color: #aebeff;
-  background: #ffffff;
+  border-color: var(--accent-border);
+  background: var(--panel);
 }
 
 .entity-autocomplete-control.control-error {
-  border-color: #d98b93;
+  border-color: var(--danger);
 }
 
 .entity-autocomplete-control.control-error:focus-within {
-  border-color: #c96f79;
-  box-shadow: 0 0 0 3px #c96f7914;
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, color-mix(in srgb, var(--danger) 100%, transparent) 8%, transparent);
 }
 
 .entity-autocomplete-control.control-disabled {
-  background: #f1f3f6;
+  background: var(--panel-3);
   cursor: not-allowed;
   opacity: 0.65;
 }
@@ -696,7 +696,7 @@ onBeforeUnmount(() => {
 .entity-autocomplete-search-icon {
   flex-shrink: 0;
   margin-left: 11px;
-  color: #9aa6b7;
+  color: var(--muted-2);
 }
 
 /* Input */
@@ -709,14 +709,14 @@ onBeforeUnmount(() => {
   border: 0;
   outline: 0;
   background: transparent;
-  color: #344158;
+  color: var(--text);
   font-family: inherit;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 }
 
 .entity-autocomplete-input::placeholder {
-  color: #a5afbd;
+  color: var(--muted-2);
   font-weight: 600;
 }
 
@@ -740,20 +740,20 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: #9aa5b5;
+  color: var(--muted-2);
   cursor: pointer;
 }
 
 .entity-autocomplete-clear:hover {
-  background: #f1f3f8;
-  color: #66758a;
+  background: var(--panel-2);
+  color: var(--muted);
 }
 
 /* Chevron */
 .entity-autocomplete-chevron {
   flex-shrink: 0;
   margin: 0 10px 0 5px;
-  color: #9aa6b7;
+  color: var(--muted-2);
   pointer-events: none;
   transition: transform 0.18s ease;
 }
@@ -772,9 +772,9 @@ onBeforeUnmount(() => {
   max-height: min(270px, 45vh);
   overflow-y: auto;
   padding: 5px;
-  border: 1px solid #e4e9f1;
+  border: 1px solid var(--line);
   border-radius: 10px;
-  background: #ffffff;
+  background: var(--panel);
   box-shadow: 0 12px 30px #172b4b18;
   animation: entity-dropdown-enter 0.14s ease-out;
 }
@@ -802,7 +802,7 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: #435169;
+  color: var(--muted);
   text-align: left;
   cursor: pointer;
   transition:
@@ -812,8 +812,8 @@ onBeforeUnmount(() => {
 
 .entity-autocomplete-option:hover,
 .entity-autocomplete-option.option-active {
-  background: #f1f4ff;
-  color: #506be0;
+  background: var(--panel-2);
+  color: var(--accent-text);
 }
 
 .entity-autocomplete-option-icon {
@@ -823,13 +823,13 @@ onBeforeUnmount(() => {
   width: 27px;
   height: 27px;
   border-radius: 7px;
-  background: #f4f6fa;
-  color: #8795aa;
+  background: var(--panel-2);
+  color: var(--muted);
 }
 
 .option-active .entity-autocomplete-option-icon {
-  background: #e5ebff;
-  color: #526ee5;
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
 .entity-autocomplete-option-content {
@@ -842,7 +842,7 @@ onBeforeUnmount(() => {
 .entity-autocomplete-option-content strong {
   overflow: hidden;
   color: inherit;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 750;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -850,8 +850,8 @@ onBeforeUnmount(() => {
 
 .entity-autocomplete-option-content small {
   overflow: hidden;
-  color: #929eb0;
-  font-size: 11px;
+  color: var(--muted-2);
+  font-size: 12.5px;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -859,7 +859,7 @@ onBeforeUnmount(() => {
 
 .entity-autocomplete-option-check {
   flex-shrink: 0;
-  color: #5874e8;
+  color: var(--accent-text);
 }
 
 /* Create option */
@@ -872,10 +872,10 @@ onBeforeUnmount(() => {
   margin-top: 5px;
   padding: 8px 9px;
   border: 0;
-  border-top: 1px solid #edf0f5;
+  border-top: 1px solid var(--line);
   border-radius: 0 0 7px 7px;
-  background: #ffffff;
-  color: #526fe3;
+  background: var(--panel);
+  color: var(--accent-text);
   text-align: left;
   cursor: pointer;
   transition: background 0.12s ease;
@@ -883,7 +883,7 @@ onBeforeUnmount(() => {
 
 .entity-autocomplete-create:hover,
 .entity-autocomplete-create.option-active {
-  background: #f3f5ff;
+  background: var(--panel-2);
 }
 
 .entity-autocomplete-create-icon {
@@ -892,32 +892,32 @@ onBeforeUnmount(() => {
   place-items: center;
   width: 27px;
   height: 27px;
-  border: 1px solid #dce4ff;
+  border: 1px solid var(--accent-border);
   border-radius: 7px;
-  background: #eef2ff;
-  color: #526fe3;
+  background: var(--accent-soft);
+  color: var(--accent-text);
   font-size: 21px;
   font-weight: 600;
   line-height: 1;
 }
 
 .entity-autocomplete-create .entity-autocomplete-option-content strong {
-  color: #526fe3;
+  color: var(--accent-text);
 }
 
 /* Empty and loading messages */
 .entity-autocomplete-message {
   padding: 14px 10px;
-  color: #929eb0;
-  font-size: 12px;
+  color: var(--muted-2);
+  font-size: 13px;
   text-align: center;
 }
 
 .entity-autocomplete-footer {
   padding: 8px 9px 5px;
-  border-top: 1px solid #f0f2f6;
-  color: #9aa5b4;
-  font-size: 11px;
+  border-top: 1px solid var(--line);
+  color: var(--muted-2);
+  font-size: 12.5px;
   text-align: center;
 }
 
@@ -927,21 +927,21 @@ onBeforeUnmount(() => {
 .entity-autocomplete-error {
   display: block;
   margin-top: 5px;
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 600;
   line-height: 1.5;
 }
 
 .entity-autocomplete-hint {
-  color: #9aa5b4;
+  color: var(--muted-2);
 }
 
 .entity-autocomplete-status {
-  color: #7184bd;
+  color: var(--accent-text);
 }
 
 .entity-autocomplete-error {
-  color: #bd5964;
+  color: var(--danger);
 }
 
 /* Loading spinner */
@@ -950,8 +950,8 @@ onBeforeUnmount(() => {
   width: 12px;
   height: 12px;
   margin-right: 5px;
-  border: 2px solid #e2e8f4;
-  border-top-color: #647ee8;
+  border: 2px solid var(--accent-border);
+  border-top-color: var(--accent);
   border-radius: 50%;
   vertical-align: -3px;
   animation: entity-spin 0.7s linear infinite;

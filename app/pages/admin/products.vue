@@ -10,7 +10,7 @@ import {
   Plus, RefreshCw, Search, ShieldCheck, Trash2, X
 } from '@lucide/vue'
 import AdminShell from '../../components/AdminShell.vue'
-import EntityAutocomplete from '../../components/common/EntityAutocomplete.vue'
+import { prefetchOnIdle } from '../../utils/prefetchOnIdle'
 
 import {
   useAdminApi,
@@ -18,7 +18,8 @@ import {
   type AdminMerchant,
   type AdminProduct,
   type AdminProductsResponse,
-  type ProductMerchantInventory
+  type ProductMerchantInventory,
+  type ProductPropBatch
 } from '../../composables/useAdminApi'
 
 import { useAppPreferences } from '../../composables/useAppPreferences'
@@ -147,6 +148,12 @@ const productForm = ref<ProductForm>(createEmptyProductForm())
 
 interface ProductBatchDraft {
   key: number
+  /** Set for a batch that already exists (product editor in edit mode); absent for a new batch. */
+  id?: string
+  /** Existing batches: units held by merchant balances (the quantity floor), current photo and the loaded values. */
+  allocated?: number
+  photoUrl?: string | null
+  original?: { quantity: number; colorName: string; colorHex: string; price: string; description: string }
   // Vue's v-model on type="number" can produce numbers at runtime.
   quantity: string | number
   colorName: string
@@ -288,6 +295,115 @@ function createBatchDraft(): ProductBatchDraft {
   }
 }
 
+/** Editable copy of an existing batch; `original` lets the save send only the fields that changed. */
+function batchDraftFromProp(prop: ProductPropBatch): ProductBatchDraft {
+  const original = {
+    quantity: Number(prop.quantity) || 0,
+    colorName: prop.color_name || '',
+    colorHex: (prop.color_hex || '#808080').toUpperCase(),
+    price: normalizeBatchDraftValue(prop.price),
+    description: prop.description || ''
+  }
+  return {
+    key: ++nextBatchDraftKey,
+    id: prop.id,
+    allocated: Math.max(0, Number(prop.allocated_quantity) || 0),
+    photoUrl: prop.photo_url || null,
+    original,
+    quantity: String(original.quantity),
+    colorName: original.colorName,
+    colorHex: original.colorHex,
+    price: original.price,
+    priceManuallySet: true,
+    description: original.description,
+    photo: null
+  }
+}
+
+/** Validate one batch draft and return its API payload; throws a user-facing message. */
+function readBatchDraft(batch: ProductBatchDraft, index: number) {
+  const quantityText = normalizeBatchDraftValue(batch.quantity)
+  const quantity = Number(quantityText)
+  const batchColor = batch.colorName.trim()
+  const batchPrice = normalizeBatchDraftValue(batch.price)
+
+  if (
+    quantityText === '' ||
+    !Number.isSafeInteger(quantity) ||
+    quantity < 0
+  ) {
+    throw new Error(
+      `${t('batchNumber')} ${index + 1}: ${t('batchQuantityRequired')}`
+    )
+  }
+
+  if (!batchColor) {
+    throw new Error(
+      `${t('batchNumber')} ${index + 1}: ${t('colorRequired')}`
+    )
+  }
+
+  if (
+    batchPrice &&
+    (!Number.isFinite(Number(batchPrice)) || Number(batchPrice) < 0)
+  ) {
+    throw new Error(
+      `${t('batchNumber')} ${index + 1}: ${t('invalidBatchPrice')}`
+    )
+  }
+
+  return {
+    quantity,
+    color_name: batchColor,
+    color_hex: batch.colorHex.toUpperCase(),
+    ...(batchPrice ? { price: batchPrice } : {}),
+    description: batch.description.trim() || null
+  }
+}
+
+/** Edit mode: validate every batch first, so an invalid row stops the save before anything is written. */
+function planBatchEdits() {
+  return batchDrafts.value.map((batch, index) => {
+    const data = readBatchDraft(batch, index)
+    if (batch.id && data.quantity < (batch.allocated || 0)) {
+      throw new Error(
+        `${t('batchNumber')} ${index + 1}: ${batch.allocated} ${t('heldByMerchants')}`
+      )
+    }
+    return { batch, data }
+  })
+}
+
+/** Edit mode: update changed batches and create new ones; returns the batch id for every draft (photo uploads). */
+async function applyBatchEdits(productId: string, plan: ReturnType<typeof planBatchEdits>) {
+  const ids: string[] = []
+  for (const { batch, data } of plan) {
+    if (batch.id && batch.original) {
+      const changes: { quantity?: number; price?: string; color_name?: string; color_hex?: string; description?: string } = {}
+      if (data.quantity !== batch.original.quantity) changes.quantity = data.quantity
+      if (data.color_name !== batch.original.colorName) changes.color_name = data.color_name
+      if (data.color_hex !== batch.original.colorHex) changes.color_hex = data.color_hex
+      if (data.price && Number(data.price) !== Number(batch.original.price)) changes.price = data.price
+      if ((data.description || '') !== batch.original.description) changes.description = data.description || ''
+      if (Object.keys(changes).length) {
+        await api.updateProductProp(productId, batch.id, changes)
+      }
+      ids.push(batch.id)
+    } else {
+      const created = await api.createProductProp(productId, {
+        price: data.price || normalizeBatchDraftValue(productForm.value.price) || '0',
+        quantity: data.quantity,
+        color_name: data.color_name,
+        color_hex: data.color_hex,
+        currency: productForm.value.currency.toUpperCase(),
+        description: data.description
+      })
+      ids.push(created.product_prop?.id || '')
+    }
+  }
+  return ids
+}
+
 function addProductBatch() {
   if (!canStock.value) return
 
@@ -298,7 +414,11 @@ function addProductBatch() {
 }
 
 function removeProductBatch(index: number) {
-  if (!canStock.value || batchDrafts.value.length <= 1) return
+  const batch = batchDrafts.value[index]
+
+  // Existing batches cannot be deleted here; a new product keeps at least one batch.
+  if (!canStock.value || !batch || batch.id) return
+  if (editorMode.value === 'create' && batchDrafts.value.length <= 1) return
 
   batchDrafts.value.splice(index, 1)
 }
@@ -728,6 +848,8 @@ function handleMerchantsChanged() {
 }
 
 onMounted(async () => {
+  // The source-merchant picker (and its UI library) is only needed in the editor modal.
+  prefetchOnIdle(() => import('../../components/common/EntityAutocomplete.vue'))
   window.addEventListener(
     'catalogai:products-changed',
     handleProductsChanged
@@ -844,6 +966,13 @@ function openEditProduct(product: AdminProduct) {
   }
 
   selectedPhoto.value = null
+  // Admin/Dev edit the existing batches and may add new ones in the same modal.
+  batchDrafts.value = canStock.value
+    ? [...(product.product_props || [])]
+        .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))
+        .map(batchDraftFromProp)
+    : []
+  productBatchEditorExpanded.value = true
   editorError.value = ''
   editorNotice.value = ''
   editorOpen.value = true
@@ -969,45 +1098,7 @@ async function saveProduct() {
         throw new Error(t('atLeastOneBatchRequired'))
       }
 
-      const batches = batchDrafts.value.map((batch, index) => {
-        const quantityText = normalizeBatchDraftValue(batch.quantity)
-        const quantity = Number(quantityText)
-        const batchColor = batch.colorName.trim()
-        const batchPrice = normalizeBatchDraftValue(batch.price)
-
-        if (
-          quantityText === '' ||
-          !Number.isSafeInteger(quantity) ||
-          quantity < 0
-        ) {
-          throw new Error(
-            `${t('batchNumber')} ${index + 1}: ${t('batchQuantityRequired')}`
-          )
-        }
-
-        if (!batchColor) {
-          throw new Error(
-            `${t('batchNumber')} ${index + 1}: ${t('colorRequired')}`
-          )
-        }
-
-        if (
-          batchPrice &&
-          (!Number.isFinite(Number(batchPrice)) || Number(batchPrice) < 0)
-        ) {
-          throw new Error(
-            `${t('batchNumber')} ${index + 1}: ${t('invalidBatchPrice')}`
-          )
-        }
-
-        return {
-          quantity,
-          color_name: batchColor,
-          color_hex: batch.colorHex.toUpperCase(),
-          ...(batchPrice ? { price: batchPrice } : {}),
-          description: batch.description.trim() || null
-        }
-      })
+      const batches = batchDrafts.value.map(readBatchDraft)
 
       const totalQuantity = batches.reduce(
         (sum, batch) => sum + batch.quantity,
@@ -1045,10 +1136,16 @@ async function saveProduct() {
     /* ---------------------------------------------------------------------- */
 
     } else if (productId) {
+      const batchPlan = canStock.value ? planBatchEdits() : []
+
       await api.updateProduct(productId, {
         ...payload,
         ...colorPayload
       })
+
+      if (batchPlan.length) {
+        createdBatchIds = await applyBatchEdits(productId, batchPlan)
+      }
     } else {
       throw new Error('The product to edit could not be identified.')
     }
@@ -1073,7 +1170,7 @@ async function saveProduct() {
       }
     }
 
-    if (editorMode.value === 'create' && productId) {
+    if (productId && (editorMode.value === 'create' || createdBatchIds.length)) {
       for (
         let index = 0;
         index < batchDrafts.value.length;
@@ -2246,7 +2343,7 @@ async function removeProduct(product: AdminProduct) {
               <!-- Reusable autocomplete for source merchants -->
               <label class="product-form-field product-form-wide">
                 <span>Source merchant / supplier</span>
-                  <EntityAutocomplete
+                  <LazyCommonEntityAutocomplete
                     v-model="productForm.merchant"
                     v-model:selected-id="selectedSourceMerchantId"
                     :items="sourceMerchantOptions"
@@ -2320,7 +2417,7 @@ async function removeProduct(product: AdminProduct) {
 
               <!-- Product Batches editor: collapsible -->
               <section
-                v-if="editorMode === 'create'"
+                v-if="editorMode === 'create' || canStock"
                 class="product-batch-editor product-form-wide"
               >
                 <header class="product-batch-editor-header">
@@ -2335,7 +2432,7 @@ async function removeProduct(product: AdminProduct) {
                   >
                     <span>
                       <strong>{{ t('productBatches') }}</strong>
-                      <small>{{ t('createProductBatchesHint') }}</small>
+                      <small>{{ editorMode === 'create' ? t('createProductBatchesHint') : t('batchEditInEditorHint') }}</small>
                     </span>
 
                     <ChevronDown
@@ -2368,10 +2465,14 @@ async function removeProduct(product: AdminProduct) {
                     <header>
                       <strong>
                         {{ t('batchNumber') }} {{ index + 1 }}
+                        <span
+                          v-if="editorMode === 'edit'"
+                          :class="['batch-state-badge', { 'is-new': !batch.id }]"
+                        >{{ batch.id ? t('existingBatch') : t('newBatch') }}</span>
                       </strong>
 
                       <button
-                        v-if="batchDrafts.length > 1"
+                        v-if="!batch.id && (editorMode === 'edit' || batchDrafts.length > 1)"
                         type="button"
                         :aria-label="`${t('removeBatch')} ${index + 1}`"
                         @click="removeProductBatch(index)"
@@ -2382,15 +2483,18 @@ async function removeProduct(product: AdminProduct) {
 
                     <div class="product-form-grid">
                       <label class="product-form-field">
-                        <span>{{ t('initialQuantity') }} *</span>
+                        <span>{{ batch.id ? t('batchQuantity') : t('initialQuantity') }} *</span>
                         <input
                           v-model="batch.quantity"
                           type="number"
-                          min="0"
+                          :min="batch.allocated || 0"
                           step="1"
                           required
                           placeholder="0"
                         />
+                        <small v-if="batch.allocated">
+                          {{ batch.allocated }} {{ t('heldByMerchants') }}
+                        </small>
                       </label>
 
                       <label class="product-form-field">
@@ -2416,13 +2520,13 @@ async function removeProduct(product: AdminProduct) {
                       </label>
 
                       <label class="product-form-field">
-                        <span>{{ t('batchPriceOptional') }}</span>
+                        <span>{{ batch.id ? t('batchPrice') : t('batchPriceOptional') }}</span>
                         <input
                           v-model="batch.price"
                           type="number"
                           min="0"
                           step="0.01"
-                          :placeholder="t('batchPriceAutoFromMain')"
+                          :placeholder="batch.id ? '0.00' : t('batchPriceAutoFromMain')"
                           @input="markBatchPriceManual(index)"
                         />
                       </label>
@@ -2439,6 +2543,10 @@ async function removeProduct(product: AdminProduct) {
 
                       <label class="product-form-field product-form-wide">
                         <span>{{ t('batchPhotoOptional') }}</span>
+                        <span v-if="batch.photoUrl && !batch.photo" class="batch-current-photo">
+                          <img :src="api.apiUrl(batch.photoUrl)" :alt="t('currentPhoto')" />
+                          <small>{{ t('currentPhoto') }}</small>
+                        </span>
                         <input
                           type="file"
                           accept="image/jpeg,image/png,image/webp"
@@ -2461,7 +2569,7 @@ async function removeProduct(product: AdminProduct) {
               </p>
 
               <p
-                v-if="editorMode === 'edit'"
+                v-if="editorMode === 'edit' && !canStock"
                 class="product-form-wide form-hint"
               >
                 {{ t('stockSeparateWorkflow') }}
@@ -2528,8 +2636,8 @@ async function removeProduct(product: AdminProduct) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: linear-gradient(105deg, #eef2ff, #f8f9ff 55%, #f2f8ff);
-  border: 1px solid #e2e8fb;
+  background: linear-gradient(105deg, var(--accent-soft), var(--panel) 55%, var(--panel-2));
+  border: 1px solid var(--accent-border);
   border-radius: 14px;
   padding: 14px 17px;
   margin-bottom: 17px;
@@ -2545,8 +2653,8 @@ async function removeProduct(product: AdminProduct) {
   height: 36px;
   width: 36px;
   border-radius: 11px;
-  background: white;
-  color: #5b75e7;
+  background: var(--panel);
+  color: var(--accent-text);
   display: grid;
   place-items: center;
 }
@@ -2558,26 +2666,26 @@ async function removeProduct(product: AdminProduct) {
 
 .overview-main strong {
   font-size: 19px;
-  color: #293a63;
+  color: var(--text);
 }
 
 .overview-main small {
-  font-size: 12px;
-  color: #8894ad;
+  font-size: 13px;
+  color: var(--muted-2);
 }
 
 .overview-hint {
   display: flex;
   align-items: center;
   gap: 7px;
-  color: #7e8bac;
-  font-size: 12px;
+  color: var(--accent-text);
+  font-size: 13px;
 }
 
 .product-list-card {
-  border: 1px solid #e7ecf3;
+  border: 1px solid var(--line);
   border-radius: 15px;
-  background: white;
+  background: var(--panel);
   box-shadow: 0 6px 22px #172b4b06;
   overflow: hidden;
 }
@@ -2587,13 +2695,13 @@ async function removeProduct(product: AdminProduct) {
   display: flex;
   align-items: center;
   gap: 10px;
-  border-bottom: 1px solid #edf0f5;
+  border-bottom: 1px solid var(--line);
 }
 
 .product-search {
   height: 38px;
-  border: 1px solid #e8edf4;
-  background: #fafbfd;
+  border: 1px solid var(--line);
+  background: var(--panel);
   border-radius: 9px;
   padding: 0 10px;
   display: flex;
@@ -2601,13 +2709,13 @@ async function removeProduct(product: AdminProduct) {
   gap: 8px;
   flex: 1;
   max-width: 480px;
-  color: #9aa6b7;
+  color: var(--muted-2);
 }
 
 .product-search:focus-within {
-  border-color: #b8c6ff;
-  background: white;
-  box-shadow: 0 0 0 3px #5d7bea12;
+  border-color: var(--accent-border);
+  background: var(--panel);
+  box-shadow: 0 0 0 3px color-mix(in srgb, color-mix(in srgb, var(--accent) 100%, transparent) 7%, transparent);
 }
 
 .product-search input {
@@ -2616,19 +2724,19 @@ async function removeProduct(product: AdminProduct) {
   border: 0;
   outline: 0;
   background: transparent;
-  color: #34435a;
+  color: var(--text);
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .product-search input::placeholder {
-  color: #a5afbd;
+  color: var(--muted-2);
 }
 
 .product-search button {
   border: 0;
   background: transparent;
-  color: #9aa5b5;
+  color: var(--muted-2);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -2639,15 +2747,15 @@ async function removeProduct(product: AdminProduct) {
   display: flex;
   align-items: center;
   gap: 7px;
-  border: 1px solid #e8edf4;
+  border: 1px solid var(--line);
   border-radius: 9px;
   padding: 0 10px;
   position: relative;
-  color: #8995a7;
+  color: var(--muted);
 }
 
 .stock-filter span {
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .stock-filter select {
@@ -2655,8 +2763,8 @@ async function removeProduct(product: AdminProduct) {
   border: 0;
   outline: 0;
   background: transparent;
-  color: #435169;
-  font-size: 12px;
+  color: var(--muted);
+  font-size: 13px;
   font-weight: 700;
   padding-right: 14px;
   cursor: pointer;
@@ -2671,19 +2779,19 @@ async function removeProduct(product: AdminProduct) {
 .products-refresh {
   height: 38px;
   width: 38px;
-  border: 1px solid #e8edf4;
+  border: 1px solid var(--line);
   border-radius: 9px;
-  background: white;
-  color: #74829a;
+  background: var(--panel);
+  color: var(--muted);
   display: grid;
   place-items: center;
   cursor: pointer;
 }
 
 .products-refresh:hover {
-  background: #f6f8ff;
-  color: #5771e5;
-  border-color: #dce4ff;
+  background: var(--panel-2);
+  color: var(--accent-text);
+  border-color: var(--accent-border);
 }
 
 .products-refresh:disabled {
@@ -2705,16 +2813,16 @@ async function removeProduct(product: AdminProduct) {
   align-items: center;
   gap: 10px;
   padding: 18px;
-  color: #a24f5b;
-  font-size: 14px;
+  color: var(--danger);
+  font-size: 15px;
 }
 
 .products-error button {
   margin-left: auto;
   border: 0;
   background: transparent;
-  color: #5470e5;
-  font-size: 13px;
+  color: var(--accent-text);
+  font-size: 14px;
   font-weight: 750;
   cursor: pointer;
 }
@@ -2725,8 +2833,8 @@ async function removeProduct(product: AdminProduct) {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  color: #8996a9;
-  font-size: 14px;
+  color: var(--muted-2);
+  font-size: 15px;
 }
 
 .products-empty {
@@ -2735,43 +2843,43 @@ async function removeProduct(product: AdminProduct) {
   align-items: center;
   justify-content: center;
   flex-direction: column;
-  color: #8b97a9;
+  color: var(--muted-2);
 }
 
 .products-empty > span {
   height: 48px;
   width: 48px;
   border-radius: 14px;
-  background: #f1f4fa;
+  background: var(--panel-2);
   display: grid;
   place-items: center;
-  color: #8391aa;
+  color: var(--muted);
 }
 
 .products-empty strong {
-  font-size: 15px;
-  color: #3a4860;
+  font-size: 15.5px;
+  color: var(--text);
   margin-top: 12px;
 }
 
 .products-empty p {
-  font-size: 13px;
+  font-size: 14px;
   margin: 5px 0 14px;
 }
 
 .products-empty button {
   border: 0;
-  background: #eef2ff;
-  color: #5570e5;
+  background: var(--accent-soft);
+  color: var(--accent-text);
   padding: 8px 12px;
   border-radius: 8px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 750;
   cursor: pointer;
 }
 
 .product-entry + .product-entry {
-  border-top: 1px solid #edf0f5;
+  border-top: 1px solid var(--line);
 }
 
 .product-row {
@@ -2801,13 +2909,13 @@ async function removeProduct(product: AdminProduct) {
   height: 52px;
   width: 52px;
   flex-shrink: 0;
-  border: 1px solid #edf0f5;
+  border: 1px solid var(--line);
   border-radius: 10px;
-  background: #f7f8fa;
+  background: var(--panel-2);
   overflow: hidden;
   display: grid;
   place-items: center;
-  color: #9ba7b7;
+  color: var(--muted-2);
   cursor: pointer;
   padding: 0;
 }
@@ -2825,10 +2933,10 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .product-name-button {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 750;
   text-align: left;
-  color: #304057;
+  color: var(--text);
   background: none;
   border: 0;
   padding: 0;
@@ -2840,32 +2948,32 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .product-name-button:hover {
-  color: #5570e6;
+  color: var(--accent-text);
 }
 
 .product-sku {
-  font-size: 12px;
-  color: #8290a4;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 .product-color-label {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: #697a91;
-  font-size: 11px;
+  color: var(--muted);
+  font-size: 12.5px;
 }
 
 .product-color-label i {
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  border: 1px solid #0002;
+  border: 1px solid color-mix(in srgb, var(--muted-2) 13%, transparent);
 }
 
 .product-id {
-  font-size: 11px;
-  color: #b0b8c5;
+  font-size: 12.5px;
+  color: var(--muted-2);
 }
 
 .product-price-cell,
@@ -2879,32 +2987,32 @@ async function removeProduct(product: AdminProduct) {
 .product-price-cell strong,
 .product-quantity-cell strong,
 .product-value-cell strong {
-  font-size: 13px;
-  color: #344158;
+  font-size: 14px;
+  color: var(--text);
 }
 
 .product-price-cell small,
 .product-quantity-cell small,
 .product-images-cell small,
 .product-value-cell small {
-  font-size: 11px;
-  color: #9ca7b6;
+  font-size: 12.5px;
+  color: var(--muted-2);
 }
 
 .product-value-cell strong {
-  color: #276b50;
+  color: var(--success);
   overflow-wrap: anywhere;
 }
 
 .product-total-inline {
   display: block;
   margin-top: 5px;
-  color: #65758d !important;
+  color: var(--muted) !important;
 }
 
 .product-total-inline strong {
-  color: #246c50;
-  font-size: 13px;
+  color: var(--success);
+  font-size: 14px;
 }
 
 .product-batch-total {
@@ -2915,18 +3023,18 @@ async function removeProduct(product: AdminProduct) {
   margin: 7px 0 9px;
   padding: 7px 9px;
   border-radius: 7px;
-  background: #edf8f2;
+  background: var(--panel-3);
 }
 
 .product-batch-total span {
-  font-size: 11px;
-  color: #557763;
+  font-size: 12.5px;
+  color: var(--muted);
   font-weight: 700;
 }
 
 .product-batch-total strong {
-  font-size: 13px;
-  color: #1f724c;
+  font-size: 14px;
+  color: var(--success);
 }
 
 .product-status-cell {
@@ -2941,26 +3049,26 @@ async function removeProduct(product: AdminProduct) {
   gap: 5px;
   border-radius: 999px;
   padding: 5px 8px;
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 750;
   white-space: nowrap;
 }
 
 .stock-pill.in_stock,
 .detail-stock.in_stock {
-  background: #eaf8f1;
-  color: #3b9e76;
+  background: var(--panel-3);
+  color: var(--success);
 }
 
 .stock-pill.sold_out,
 .detail-stock.sold_out {
-  background: #fff0ee;
-  color: #d27568;
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .catalog-status {
-  font-size: 11px;
-  color: #a5aebe;
+  font-size: 12.5px;
+  color: var(--muted-2);
   text-transform: capitalize;
   padding-left: 3px;
 }
@@ -2969,18 +3077,18 @@ async function removeProduct(product: AdminProduct) {
   display: flex;
   align-items: center;
   gap: 5px;
-  color: #66758e;
-  font-size: 13px;
+  color: var(--muted);
+  font-size: 14px;
   font-weight: 750;
 }
 
 .expand-product {
   height: 31px;
   width: 31px;
-  border: 1px solid #edf0f5;
+  border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fff;
-  color: #8b97a7;
+  background: var(--panel);
+  color: var(--muted-2);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -2991,9 +3099,9 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .expand-product.expanded {
-  background: #f0f3ff;
-  color: #5874e8;
-  border-color: #e2e8ff;
+  background: var(--panel-2);
+  color: var(--accent-text);
+  border-color: var(--accent-border);
 }
 
 .expand-product.expanded svg {
@@ -3001,8 +3109,8 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .product-detail-panel {
-  border-top: 1px solid #f0f2f6;
-  background: #fbfcfe;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
   padding: 20px 22px 23px;
 }
 
@@ -3015,22 +3123,22 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .detail-eyebrow {
-  font-size: 11px;
+  font-size: 12.5px;
   letter-spacing: 1.3px;
-  color: #93a0b3;
+  color: var(--muted-2);
   font-weight: 800;
   margin: 0 0 4px;
 }
 
 .detail-heading h3 {
   font-size: 17px;
-  color: #304057;
+  color: var(--text);
   letter-spacing: -.2px;
   margin: 0;
 }
 
 .detail-stock {
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 750;
   padding: 6px 9px;
   border-radius: 999px;
@@ -3040,9 +3148,9 @@ async function removeProduct(product: AdminProduct) {
 .detail-meta-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  border: 1px solid #e9edf4;
+  border: 1px solid var(--line);
   border-radius: 10px;
-  background: white;
+  background: var(--panel);
   margin-bottom: 16px;
   overflow: hidden;
 }
@@ -3055,17 +3163,17 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .detail-meta-grid > div + div {
-  border-left: 1px solid #edf0f5;
+  border-left: 1px solid var(--line);
 }
 
 .detail-meta-grid span {
-  font-size: 11px;
-  color: #96a1b1;
+  font-size: 12.5px;
+  color: var(--muted-2);
 }
 
 .detail-meta-grid strong {
-  font-size: 12px;
-  color: #435169;
+  font-size: 13px;
+  color: var(--muted);
   display: flex;
   align-items: center;
   gap: 5px;
@@ -3073,14 +3181,14 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .detail-meta-grid strong svg {
-  color: #8c9bb2;
+  color: var(--muted-2);
   flex-shrink: 0;
 }
 
 .detail-description {
   padding: 14px;
-  background: white;
-  border: 1px solid #e9edf4;
+  background: var(--panel);
+  border: 1px solid var(--line);
   border-radius: 10px;
   margin-bottom: 16px;
 }
@@ -3089,18 +3197,18 @@ async function removeProduct(product: AdminProduct) {
   display: flex;
   align-items: center;
   gap: 7px;
-  color: #42516a;
-  font-size: 12px;
+  color: var(--muted);
+  font-size: 13px;
   font-weight: 800;
 }
 
 .detail-block-title svg {
-  color: #7387b1;
+  color: var(--accent-text);
 }
 
 .detail-description p {
-  font-size: 13px;
-  color: #44536b;
+  font-size: 14px;
+  color: var(--muted);
   line-height: 1.8;
   margin: 8px 0 0;
   white-space: pre-wrap;
@@ -3108,23 +3216,23 @@ async function removeProduct(product: AdminProduct) {
 
 .bilingual-description {
   padding: 11px 12px;
-  border: 1px solid #e5eaf2;
+  border: 1px solid var(--line);
   border-radius: 9px;
-  background: #f8faff;
+  background: var(--panel);
   margin-top: 10px;
 }
 
 .bilingual-description strong {
-  font-size: 12px;
-  color: #35445e;
+  font-size: 13px;
+  color: var(--text);
 }
 
 .bilingual-description p {
-  color: #465670;
+  color: var(--muted);
 }
 
 .bilingual-description-en {
-  background: #fbfcfe;
+  background: var(--panel);
 }
 
 .detail-media-grid {
@@ -3136,8 +3244,8 @@ async function removeProduct(product: AdminProduct) {
 .media-section {
   min-width: 0;
   padding: 14px;
-  background: white;
-  border: 1px solid #e9edf4;
+  background: var(--panel);
+  border: 1px solid var(--line);
   border-radius: 10px;
 }
 
@@ -3153,9 +3261,9 @@ async function removeProduct(product: AdminProduct) {
   width: 100%;
   height: 180px;
   object-fit: contain;
-  background: #f7f8fa;
+  background: var(--panel-2);
   border-radius: 8px;
-  border: 1px solid #f0f2f5;
+  border: 1px solid var(--line);
 }
 
 .original-image-card a,
@@ -3165,11 +3273,11 @@ async function removeProduct(product: AdminProduct) {
   justify-content: center;
   gap: 6px;
   text-decoration: none;
-  color: #526fe4;
-  background: #f0f3ff;
+  color: var(--accent-text);
+  background: var(--panel-2);
   padding: 8px 11px;
   border-radius: 8px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 750;
 }
 
@@ -3182,17 +3290,17 @@ async function removeProduct(product: AdminProduct) {
 
 .generated-image-card {
   min-width: 0;
-  border: 1px solid #edf0f5;
+  border: 1px solid var(--line);
   border-radius: 9px;
   overflow: hidden;
-  background: #fbfcfe;
+  background: var(--panel);
 }
 
 .generated-image-card img {
   width: 100%;
   height: 130px;
   object-fit: contain;
-  background: #f7f8fa;
+  background: var(--panel-2);
   display: block;
 }
 
@@ -3205,8 +3313,8 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .generated-image-card span {
-  font-size: 11px;
-  color: #8794a8;
+  font-size: 12.5px;
+  color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3219,35 +3327,35 @@ async function removeProduct(product: AdminProduct) {
   place-items: center;
   flex-shrink: 0;
   border-radius: 7px;
-  background: #f0f3ff;
-  color: #526fe4;
+  background: var(--panel-2);
+  color: var(--accent-text);
 }
 
 .media-count {
   margin-left: auto;
   border-radius: 99px;
-  background: #f0f3fa;
+  background: var(--panel-2);
   padding: 3px 6px;
-  font-size: 11px;
-  color: #8593a8;
+  font-size: 12.5px;
+  color: var(--muted);
 }
 
 .no-media {
   padding: 22px 10px;
   margin-top: 10px;
-  background: #f8f9fb;
-  border: 1px dashed #e3e8f0;
+  background: var(--panel-2);
+  border: 1px dashed var(--line);
   border-radius: 8px;
-  color: #a0aabc;
+  color: var(--muted-2);
   text-align: center;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .barcode-section {
   margin-top: 15px;
   padding: 14px;
-  background: white;
-  border: 1px solid #e9edf4;
+  background: var(--panel);
+  border: 1px solid var(--line);
   border-radius: 10px;
 }
 
@@ -3263,9 +3371,9 @@ async function removeProduct(product: AdminProduct) {
   width: 175px;
   height: 70px;
   padding: 7px 10px;
-  border: 1px solid #edf0f4;
+  border: 1px solid var(--line);
   border-radius: 8px;
-  background: white;
+  background: var(--panel);
   display: grid;
   place-items: center;
 }
@@ -3282,15 +3390,15 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .barcode-copy strong {
-  font-size: 14px;
-  color: #3e4b60;
+  font-size: 15px;
+  color: var(--text);
   font-family: ui-monospace, monospace;
   letter-spacing: .3px;
 }
 
 .barcode-copy small {
-  font-size: 11px;
-  color: #9aa5b4;
+  font-size: 12.5px;
+  color: var(--muted-2);
 }
 
 .barcode-card > a {
@@ -3299,18 +3407,18 @@ async function removeProduct(product: AdminProduct) {
 
 .products-pagination {
   min-height: 59px;
-  border-top: 1px solid #edf0f5;
+  border-top: 1px solid var(--line);
   padding: 10px 17px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  color: #9aa5b4;
-  font-size: 12px;
+  color: var(--muted-2);
+  font-size: 13px;
 }
 
 .products-pagination strong {
-  color: #54627a;
+  color: var(--muted);
 }
 
 .products-pagination > div {
@@ -3324,10 +3432,10 @@ async function removeProduct(product: AdminProduct) {
   width: 29px;
   display: grid;
   place-items: center;
-  border: 1px solid #e8edf4;
-  background: white;
+  border: 1px solid var(--line);
+  background: var(--panel);
   border-radius: 8px;
-  color: #73829a;
+  color: var(--muted);
   cursor: pointer;
 }
 
@@ -3337,7 +3445,7 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .products-pagination > div span {
-  color: #7e8ca1;
+  color: var(--muted);
 }
 
 .overview-actions {
@@ -3354,29 +3462,29 @@ async function removeProduct(product: AdminProduct) {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  border: 1px solid #dce4ff;
-  background: #f2f5ff;
-  color: #526fe3;
+  border: 1px solid var(--accent-border);
+  background: var(--panel-2);
+  color: var(--accent-text);
   padding: 0 11px;
   border-radius: 8px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 800;
   cursor: pointer;
 }
 
 .add-product-button:hover,
 .product-edit-button:hover {
-  background: #e9eeff;
+  background: var(--accent-soft);
 }
 
 .product-delete-button {
-  border-color: #f1d9dc;
-  background: #fff7f7;
-  color: #c4636d;
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--panel));
+  background: var(--panel-2);
+  color: var(--danger);
 }
 
 .product-delete-button:hover {
-  background: #ffeded;
+  background: var(--danger-soft);
 }
 
 .detail-heading-actions {
@@ -3390,7 +3498,7 @@ async function removeProduct(product: AdminProduct) {
   position: fixed;
   inset: 0;
   z-index: 100;
-  background: #0e1728a8;
+  background: color-mix(in srgb, var(--ink) 66%, transparent);
   backdrop-filter: blur(4px);
   display: grid;
   place-items: center;
@@ -3401,31 +3509,31 @@ async function removeProduct(product: AdminProduct) {
   width: min(650px, 100%);
   max-height: min(92vh, 850px);
   overflow: auto;
-  background: #fff;
+  background: var(--panel);
   border-radius: 17px;
   box-shadow: 0 25px 90px #08132655;
 }
 
 .product-editor-modal > header {
   padding: 20px 22px 16px;
-  border-bottom: 1px solid #edf0f5;
+  border-bottom: 1px solid var(--line);
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
 }
 
 .product-editor-modal > header p {
-  font-size: 11px;
+  font-size: 12.5px;
   letter-spacing: 1.3px;
   font-weight: 850;
-  color: #8a98ae;
+  color: var(--muted-2);
   margin: 0 0 6px;
 }
 
 .product-editor-modal > header h2 {
   font-size: 22px;
   letter-spacing: -.4px;
-  color: #25344b;
+  color: var(--text);
   margin: 0;
 }
 
@@ -3434,8 +3542,8 @@ async function removeProduct(product: AdminProduct) {
   width: 30px;
   border: 0;
   border-radius: 8px;
-  background: #f3f5f8;
-  color: #8793a4;
+  background: var(--panel-2);
+  color: var(--muted);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -3458,8 +3566,8 @@ async function removeProduct(product: AdminProduct) {
 .product-form-field {
   display: grid;
   gap: 7px;
-  color: #56647b;
-  font-size: 12px;
+  color: var(--muted);
+  font-size: 13px;
   font-weight: 750;
 }
 
@@ -3467,38 +3575,38 @@ async function removeProduct(product: AdminProduct) {
 .product-form-field textarea {
   width: 100%;
   min-width: 0;
-  border: 1px solid #e3e8f0;
+  border: 1px solid var(--line);
   border-radius: 9px;
-  background: #fbfcfe;
-  color: #344158;
+  background: var(--panel);
+  color: var(--text);
   padding: 10px 11px;
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   outline: 0;
 }
 
 .product-form-field input:focus,
 .product-form-field textarea:focus {
-  border-color: #aebeff;
-  background: white;
-  box-shadow: 0 0 0 3px #5d7bea14;
+  border-color: var(--accent-border);
+  background: var(--panel);
+  box-shadow: 0 0 0 3px color-mix(in srgb, color-mix(in srgb, var(--accent) 100%, transparent) 8%, transparent);
 }
 
 .product-form-field input[type='file'] {
   padding: 8px;
-  background: white;
+  background: var(--panel);
 }
 
 .product-form-field small {
-  font-size: 11px;
-  color: #9aa5b4;
+  font-size: 12.5px;
+  color: var(--muted-2);
   font-weight: 600;
 }
 
 .product-editor-modal form > footer {
   margin-top: 19px;
   padding-top: 15px;
-  border-top: 1px solid #edf0f5;
+  border-top: 1px solid var(--line);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3507,9 +3615,9 @@ async function removeProduct(product: AdminProduct) {
 
 .product-editor-modal form > footer > span {
   max-width: 260px;
-  font-size: 11px;
+  font-size: 12.5px;
   line-height: 1.5;
-  color: #9aa5b4;
+  color: var(--muted-2);
 }
 
 .product-editor-modal form > footer > div {
@@ -3522,21 +3630,21 @@ async function removeProduct(product: AdminProduct) {
   height: 36px;
   padding: 0 13px;
   border-radius: 8px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 800;
   cursor: pointer;
 }
 
 .editor-cancel {
-  border: 1px solid #e4e9f0;
-  background: white;
-  color: #718096;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
 }
 
 .editor-save {
-  border: 1px solid #526ee5;
-  background: #526ee5;
-  color: white;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 55%, var(--panel));
+  color: var(--accent-contrast);
 }
 
 .editor-save:disabled {
@@ -3549,23 +3657,23 @@ async function removeProduct(product: AdminProduct) {
   margin: 14px 0 0;
   padding: 10px 12px;
   border-radius: 8px;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .product-form-error {
-  color: #ad505a;
-  background: #fff4f4;
+  color: var(--danger);
+  background: var(--panel-2);
 }
 
 .product-form-notice {
-  color: #8d6b34;
-  background: #fff9ec;
+  color: var(--warning);
+  background: var(--warning-soft);
 }
 
 .product-batches-panel {
   padding: 14px;
-  background: #fff;
-  border: 1px solid #e4eaf2;
+  background: var(--panel);
+  border: 1px solid var(--line);
   border-radius: 11px;
   margin: 0 0 15px;
 }
@@ -3578,13 +3686,13 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .product-batches-panel > header strong {
-  font-size: 13px;
-  color: #33445d;
+  font-size: 14px;
+  color: var(--text);
 }
 
 .product-batches-panel > header small {
-  font-size: 11px;
-  color: #8693a7;
+  font-size: 12.5px;
+  color: var(--muted);
 }
 
 .product-batch-list {
@@ -3594,8 +3702,8 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .product-batch-card {
-  border: 1px solid #e7edf5;
-  background: #fbfcfe;
+  border: 1px solid var(--line);
+  background: var(--panel);
   border-radius: 9px;
   padding: 11px;
 }
@@ -3607,24 +3715,24 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .product-batch-top strong {
-  font-size: 14px;
-  color: #263852;
+  font-size: 15px;
+  color: var(--text);
 }
 
 .batch-quantity {
   margin-left: auto;
-  color: #42536c;
-  font-size: 12px;
+  color: var(--muted);
+  font-size: 13px;
   font-weight: 800;
 }
 
 .batch-edit-button {
-  border: 1px solid #dce4ff;
-  background: #f2f5ff;
-  color: #526fe3;
+  border: 1px solid var(--accent-border);
+  background: var(--panel-2);
+  color: var(--accent-text);
   border-radius: 7px;
   padding: 5px 8px;
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 800;
   cursor: pointer;
 }
@@ -3634,8 +3742,8 @@ async function removeProduct(product: AdminProduct) {
   justify-content: space-between;
   gap: 9px;
   margin: 7px 0;
-  color: #78869b;
-  font-size: 11px;
+  color: var(--muted);
+  font-size: 12.5px;
 }
 
 .product-batch-merchants {
@@ -3646,17 +3754,17 @@ async function removeProduct(product: AdminProduct) {
 
 .product-batch-merchants span {
   padding: 4px 7px;
-  border: 1px solid #e5eaf2;
+  border: 1px solid var(--line);
   border-radius: 6px;
-  color: #5a6b83;
-  background: white;
-  font-size: 11px;
+  color: var(--muted);
+  background: var(--panel);
+  font-size: 12.5px;
 }
 
 .product-batch-editor {
-  border: 1px solid #e1e7f0;
+  border: 1px solid var(--line);
   border-radius: 12px;
-  background: #f9fbff;
+  background: var(--panel);
   padding: 13px;
 }
 
@@ -3669,14 +3777,14 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .product-batch-editor-header strong {
-  font-size: 14px;
-  color: #33445d;
+  font-size: 15px;
+  color: var(--text);
 }
 
 .product-batch-editor-header small {
-  font-size: 11px;
+  font-size: 12.5px;
   line-height: 1.5;
-  color: #8693a7;
+  color: var(--muted);
 }
 
 .add-batch-row-button {
@@ -3686,25 +3794,25 @@ async function removeProduct(product: AdminProduct) {
   justify-content: center;
   gap: 6px;
   padding: 0 10px;
-  border: 1px solid #d8e1ff;
+  border: 1px solid var(--accent-border);
   border-radius: 8px;
-  background: #eef2ff;
-  color: #506be0;
-  font-size: 12px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 13px;
   font-weight: 800;
   white-space: nowrap;
   cursor: pointer;
 }
 
 .add-batch-row-button:hover {
-  background: #e3eaff;
+  background: var(--accent-soft);
 }
 
 .product-batch-draft {
   padding: 12px;
-  border: 1px solid #e3e9f2;
+  border: 1px solid var(--line);
   border-radius: 10px;
-  background: white;
+  background: var(--panel);
 }
 
 .product-batch-draft + .product-batch-draft {
@@ -3719,8 +3827,8 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .product-batch-draft > header strong {
-  font-size: 12px;
-  color: #3b4c66;
+  font-size: 13px;
+  color: var(--text);
 }
 
 .product-batch-draft > header button {
@@ -3728,10 +3836,10 @@ async function removeProduct(product: AdminProduct) {
   width: 27px;
   display: grid;
   place-items: center;
-  border: 1px solid #f0dfe2;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--panel));
   border-radius: 7px;
-  background: #fff7f7;
-  color: #c36b74;
+  background: var(--panel-2);
+  color: var(--danger);
   cursor: pointer;
 }
 
@@ -3739,13 +3847,44 @@ async function removeProduct(product: AdminProduct) {
   gap: 11px;
 }
 
+.batch-state-badge {
+  margin-inline-start: 8px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.batch-state-badge.is-new {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.batch-current-photo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.batch-current-photo img {
+  width: 54px;
+  height: 54px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+
 .product-batch-description {
   margin: 8px 0;
   padding: 8px 10px;
   border-radius: 7px;
-  background: #f7f9fc;
-  color: #64738a;
-  font-size: 12px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 13px;
   line-height: 1.55;
   white-space: pre-wrap;
 }
@@ -3755,16 +3894,16 @@ async function removeProduct(product: AdminProduct) {
   max-width: 180px;
   max-height: 150px;
   object-fit: contain;
-  border: 1px solid #e7edf5;
+  border: 1px solid var(--line);
   border-radius: 8px;
-  background: white;
+  background: var(--panel);
   margin: 9px 0;
 }
 
 .merchant-inventory-panel {
   padding: 14px;
-  background: #fff;
-  border: 1px solid #e4eaf2;
+  background: var(--panel);
+  border: 1px solid var(--line);
   border-radius: 11px;
   margin: 0 0 15px;
 }
@@ -3782,13 +3921,13 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .merchant-inventory-panel > header strong {
-  font-size: 13px;
-  color: #33445d;
+  font-size: 14px;
+  color: var(--text);
 }
 
 .merchant-inventory-panel > header small {
-  font-size: 11px;
-  color: #8693a7;
+  font-size: 12.5px;
+  color: var(--muted);
 }
 
 .merchant-inventory-list {
@@ -3802,25 +3941,25 @@ async function removeProduct(product: AdminProduct) {
   display: flex;
   align-items: center;
   gap: 7px;
-  border: 1px solid #e8edf4;
+  border: 1px solid var(--line);
   border-radius: 8px;
   padding: 8px 10px;
-  font-size: 12px;
-  color: #56657c;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 .merchant-balance-row strong {
-  color: #263852;
+  color: var(--text);
 }
 
 .merchant-balance-row small {
-  color: #95a1b2;
+  color: var(--muted-2);
 }
 
 .inventory-empty,
 .inventory-loading {
-  font-size: 12px;
-  color: #8794a8;
+  font-size: 13px;
+  color: var(--muted);
   margin: 12px 0 0;
 }
 
@@ -3829,12 +3968,12 @@ async function removeProduct(product: AdminProduct) {
   align-items: center;
   gap: 8px;
   padding: 10px 12px;
-  background: #fff;
-  border: 1px solid #e9edf4;
+  background: var(--panel);
+  border: 1px solid var(--line);
   border-radius: 10px;
   margin-bottom: 14px;
-  color: #485970;
-  font-size: 12px;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .color-dot {
@@ -3842,13 +3981,13 @@ async function removeProduct(product: AdminProduct) {
   height: 18px;
   display: inline-block;
   border-radius: 50%;
-  border: 1px solid #0002;
+  border: 1px solid color-mix(in srgb, var(--muted-2) 13%, transparent);
   flex-shrink: 0;
 }
 
 .product-color-line code {
-  color: #8b98aa;
-  font-size: 11px;
+  color: var(--muted-2);
+  font-size: 12.5px;
 }
 
 .color-picker-wrap {
@@ -3860,32 +3999,32 @@ async function removeProduct(product: AdminProduct) {
 .color-picker-wrap input[type='color'] {
   width: 48px;
   height: 38px;
-  border: 1px solid #e3e8f0;
-  background: white;
+  border: 1px solid var(--line);
+  background: var(--panel);
   border-radius: 8px;
   padding: 3px;
 }
 
 .color-picker-wrap code {
-  color: #66758a;
+  color: var(--muted);
 }
 
 .product-form-field select {
   width: 100%;
-  border: 1px solid #e3e8f0;
+  border: 1px solid var(--line);
   border-radius: 9px;
-  background: #fbfcfe;
-  color: #344158;
+  background: var(--panel);
+  color: var(--text);
   padding: 10px 11px;
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .form-hint {
-  font-size: 12px;
-  color: #78869b;
+  font-size: 13px;
+  color: var(--muted);
   padding: 10px;
-  background: #f6f8fc;
+  background: var(--panel-2);
   border-radius: 8px;
 }
 
@@ -3895,9 +4034,9 @@ async function removeProduct(product: AdminProduct) {
   gap: 10px;
   margin: 15px 22px;
   padding: 12px;
-  border: 1px solid #e8edf4;
+  border: 1px solid var(--line);
   border-radius: 10px;
-  background: #f9fbfe;
+  background: var(--panel);
 }
 
 .stock-product-summary > div {
@@ -3906,13 +4045,13 @@ async function removeProduct(product: AdminProduct) {
 }
 
 .stock-product-summary strong {
-  font-size: 14px;
-  color: #33445d;
+  font-size: 15px;
+  color: var(--text);
 }
 
 .stock-product-summary small {
-  font-size: 12px;
-  color: #8190a5;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 /* Collapsible section headers */
@@ -3941,7 +4080,7 @@ async function removeProduct(product: AdminProduct) {
 .product-batches-collapse > svg,
 .batch-editor-collapse > svg {
   flex-shrink: 0;
-  color: #8190a5;
+  color: var(--muted);
   transition: transform .2s ease;
 }
 
@@ -4018,11 +4157,11 @@ async function removeProduct(product: AdminProduct) {
 
   .detail-meta-grid > div:nth-child(3) {
     border-left: 0;
-    border-top: 1px solid #edf0f5;
+    border-top: 1px solid var(--line);
   }
 
   .detail-meta-grid > div:nth-child(4) {
-    border-top: 1px solid #edf0f5;
+    border-top: 1px solid var(--line);
   }
 
   .detail-media-grid {
@@ -4117,7 +4256,7 @@ async function removeProduct(product: AdminProduct) {
   }
 
   .stock-pill {
-    font-size: 10px;
+    font-size: 11.5px;
     padding: 5px 6px;
   }
 

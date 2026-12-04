@@ -1,0 +1,135 @@
+/* ==========================================================================
+   CatalogAI premium finish — typography, depth, motion and chart chrome.
+   Presentation only. Loaded after main.css and theme.css.
+   ========================================================================== */
+
+/* 1 · Typography ----------------------------------------------------------- */
+html[data-theme] {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  accent-color: var(--accent);
+  scrollbar-color: color-mix(in srgb, var(--text) 24%, transparent) transparent;
+  scrollbar-width: thin;
+}
+html[data-theme] body { font-family: var(--font-sans); font-size: 14.5px; line-height: 1.58; letter-spacing: -.006em; font-optical-sizing: auto; }
+html[data-theme] :is(h1, h2, h3, h4, .page-title, .brand-lockup strong, .admin-brand-copy strong, .admin-page-heading h1) { font-family: var(--font-display); font-weight: 700; letter-spacing: -.028em; line-height: 1.2; text-wrap: balance; }
+html[data-theme] :is(h1, .page-title, .admin-page-heading h1) { font-weight: 750; letter-spacing: -.035em; }
+html[data-theme] :is(button, input, select, textarea) { font-family: inherit; }
+html[data-theme] :is(.metric-card strong, .analytics-kpi strong, .inventory-value-item strong, table td, table th, .analytics-rank-row b, .section-count, time) { font-variant-numeric: tabular-nums lining-nums; }
+html[data-theme] ::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); color: inherit; }
+
+/* Arabic: IBM Plex Sans Arabic glyphs are used automatically (font stack fallback).
+   Arabic joins letters, so tracking must be zero and leading more generous. */
+html[dir="rtl"][data-theme] body { line-height: 1.8; letter-spacing: 0; font-size: 15px; }
+html[dir="rtl"][data-theme] *, html[dir="rtl"][data-theme] *::before, html[dir="rtl"][data-theme] *::after { letter-spacing: 0 !important; }
+html[dir="rtl"][data-theme] :is(h1, h2, h3, h4, .page-title, .admin-page-heading h1) { font-weight: 700; line-height: 1.45; }
+html[dir="rtl"][data-theme] :is(.analytics-rank-row b, .metric-card strong, .analytics-kpi strong) { font-variant-numeric: normal; }
+
+/* 2 · Scrollbars ----------------------------------------------------------- */
+html[data-theme] *::-webkit-scrollbar { width: 10px; height: 10px; }
+html[data-theme] *::-webkit-scrollbar-track { background: transparent; }
+html[data-theme] *::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text) 20%, transparent); border-radius: 99px; border: 3px solid transparent; background-clip: content-box; }
+html[data-theme] *::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text) 38%, transparent); background-clip: content-box; border: 3px solid transparent; }
+
+/* 3 · Surfaces: depth, radius, hover lift ---------------------------------- */
+html[data-theme] :is(.metric-card, .inventory-value-overview, .analytics-card, .analytics-filter-panel, .analytics-kpi, .users-overview, .users-total-panel, .users-breakdown, .product-list-card, .product-detail-panel, .admin-state-card, .activity-report-card, .product-card) {
+  border-radius: var(--radius-lg) !important;
+  background-image: linear-gradient(180deg, var(--card-highlight), transparent 38%);
+  box-shadow: var(--shadow-sm) !important;
+}
+html[data-theme] :is(.metric-card, .analytics-kpi, .product-card, .inventory-value-item) { transition: transform var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out); }
+html[data-theme] :is(.metric-card, .analytics-kpi, .product-card):hover { transform: translateY(-3px); box-shadow: var(--shadow) !important; border-color: var(--accent-border) !important; }
+html[data-theme] :is(.theme-picker-menu, .admin-notification-panel, .memory-modal, .product-editor-modal, .modal-card) { border-radius: var(--radius-xl) !important; box-shadow: var(--shadow) !important; }
+
+/* 4 · Controls ------------------------------------------------------------- */
+html[data-theme] :is(button, a, [role="button"], summary, select, input, textarea, label) {
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
+}
+html[data-theme] :is(button, [role="button"]):not(:disabled):active { transform: translateY(0) scale(.985); }
+html[data-theme] :is(.primary-button, .admin-primary-button, .new-chat-button, .new-chat-compact, .analytics-apply, .login-submit, button[type="submit"].primary) {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 92%, #fff), var(--accent)) !important;
+  color: var(--accent-contrast) !important; border: 1px solid color-mix(in srgb, var(--accent-dark) 70%, transparent) !important;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .22) inset, 0 8px 20px color-mix(in srgb, var(--accent) 28%, transparent) !important;
+  font-weight: 650; border-radius: var(--radius-sm) !important;
+}
+html[data-theme] :is(.primary-button, .admin-primary-button, .new-chat-button, .new-chat-compact, .analytics-apply):not(:disabled):hover { transform: translateY(-1px); filter: brightness(1.06); }
+html[data-theme] :is(input, textarea, select):focus { border-color: var(--accent) !important; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent) !important; outline: none !important; }
+html[data-theme] :is(button, a, [role="button"], summary):focus-visible { outline: 2px solid var(--accent) !important; outline-offset: 3px !important; border-radius: 10px; }
+
+/* 5 · Navigation ----------------------------------------------------------- */
+html[data-theme] :is(.admin-nav-link, .nav-item) { border-radius: var(--radius-sm); position: relative; }
+html[data-theme] :is(.admin-nav-link, .nav-item):hover { background: color-mix(in srgb, var(--sidebar-text) 7%, transparent) !important; }
+html[data-theme] :is(.admin-nav-link.active, .nav-item.active) { box-shadow: 0 1px 0 color-mix(in srgb, var(--sidebar-text) 8%, transparent) inset; }
+html[data-theme] :is(.admin-nav-link.active, .nav-item.active)::before { content: ''; position: absolute; inset-block: 22%; inset-inline-start: -2px; width: 3px; border-radius: 3px; background: var(--sidebar-accent); }
+
+html[data-theme] :is(.sidebar, .admin-sidebar) { border-inline-end-color: color-mix(in srgb, var(--sidebar-text) 10%, transparent) !important; color: var(--sidebar-text); }
+html[data-theme] :is(.admin-nav-link, .nav-item):hover { color: var(--sidebar-text) !important; }
+html[data-theme] :is(.admin-nav-link.active, .nav-item.active) { color: var(--sidebar-text) !important; background: var(--sidebar-active) !important; }
+html[data-theme] :is(.admin-nav-link.active, .nav-item.active) svg { color: var(--sidebar-accent) !important; }
+html[data-theme] .admin-secure-note { color: var(--sidebar-muted) !important; }
+html[data-theme] .back-to-chat { color: var(--sidebar-text) !important; background: color-mix(in srgb, var(--sidebar-text) 8%, transparent) !important; border: 1px solid color-mix(in srgb, var(--sidebar-text) 12%, transparent) !important; }
+html[data-theme] .back-to-chat:hover { background: color-mix(in srgb, var(--sidebar-text) 14%, transparent) !important; }
+html[data-theme] :is(.admin-brand, .brand-lockup) { color: var(--sidebar-text) !important; }
+
+/* 6 · Tables --------------------------------------------------------------- */
+html[data-theme] table { border-collapse: separate; border-spacing: 0; }
+html[data-theme] thead th { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+html[dir="rtl"][data-theme] thead th { text-transform: none; font-size: 13px; }
+html[data-theme] tbody tr { transition: background-color var(--dur-fast) var(--ease-out); }
+html[data-theme] tbody tr:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+
+/* 7 · Motion --------------------------------------------------------------- */
+@keyframes premium-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes premium-pop { from { opacity: 0; transform: translateY(6px) scale(.98); } to { opacity: 1; transform: none; } }
+html[data-theme] :is(.dashboard-grid > *, .analytics-kpis > *, .analytics-chart-grid > *, .inventory-value-overview, .analytics-detail-card, .users-overview) { animation: premium-rise var(--dur-slow) var(--ease-out) both; }
+html[data-theme] :is(.dashboard-grid, .analytics-kpis, .analytics-chart-grid) > *:nth-child(2) { animation-delay: 70ms; }
+html[data-theme] :is(.dashboard-grid, .analytics-kpis, .analytics-chart-grid) > *:nth-child(3) { animation-delay: 140ms; }
+html[data-theme] :is(.dashboard-grid, .analytics-kpis, .analytics-chart-grid) > *:nth-child(4) { animation-delay: 210ms; }
+html[data-theme] :is(.theme-picker-menu, .admin-notification-panel, [role="menu"], .memory-modal) { animation: premium-pop var(--dur-base) var(--ease-out) both; }
+.route-fade-enter-active, .route-fade-leave-active { transition: opacity var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out), filter var(--dur-base) var(--ease-out) !important; }
+.route-fade-enter-from { opacity: 0; transform: translateY(12px); filter: blur(3px); }
+.route-fade-leave-to { opacity: 0; transform: translateY(-6px); filter: blur(2px); }
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme] *, html[data-theme] *::before, html[data-theme] *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; }
+  .route-fade-enter-from, .route-fade-leave-to { transform: none; filter: none; }
+}
+
+/* 8 · Chart chrome (nuxt-charts) ------------------------------------------- */
+html[data-theme] .analytics-svg-wrap { overflow: visible; min-height: 300px; }
+html[data-theme] .analytics-rank-chart { margin-top: 4px; }
+html[data-theme] .analytics-chart-active { margin: 8px 0 0; font-size: 12px; font-weight: 650; color: var(--accent-text); background: var(--accent-soft); border: 1px solid var(--accent-border); border-radius: 99px; padding: 4px 12px; width: fit-content; }
+html[data-theme] .analytics-svg-wrap text, html[data-theme] .analytics-rank-chart text { fill: var(--muted); font-family: var(--font-sans); font-size: 11.5px; }
+html[data-theme] .analytics-svg-wrap :is(line, .recharts-cartesian-grid line), html[data-theme] .analytics-rank-chart line { stroke: var(--line); }
+html[data-theme] .hbc :is(.recharts-bar-rectangle, .vc-bar, rect) { transition: opacity var(--dur-base) var(--ease-out), filter var(--dur-base) var(--ease-out); }
+html[data-theme] .hbc.is-clickable:hover { cursor: pointer; }
+/* Role donut next to its legend list */
+html[data-theme] .users-breakdown { display: grid; grid-template-columns: minmax(180px, 230px) minmax(0, 1fr); column-gap: 28px; align-items: center; }
+html[data-theme] .users-breakdown > .users-breakdown-title { grid-column: 1 / -1; }
+html[data-theme] .role-donut { position: relative; min-width: 0; }
+html[data-theme] .role-donut-center { text-align: center; display: grid; gap: 2px; pointer-events: none; }
+html[data-theme] .role-donut-center strong { font-size: 26px; font-weight: 750; letter-spacing: -.03em; }
+html[data-theme] .role-donut-center small { color: var(--muted); font-size: 11.5px; }
+@media (max-width: 680px) { html[data-theme] .users-breakdown { grid-template-columns: 1fr; } }
+/* Money values stay on one line in product rows */
+html[data-theme] :is(.product-value-cell, .product-price-cell) strong { white-space: nowrap; font-size: 13.5px; }
+
+/* 9 · Sidebar text on the sidebar surface (contrast fixes found by the contrast scan) */
+html[data-theme] :is(.admin-brand-copy, .brand-lockup) strong span, html[data-theme] .sidebar strong > span { color: var(--sidebar-accent) !important; }
+html[data-theme] .memory-card-copy strong { color: var(--sidebar-text) !important; }
+html[data-theme] .memory-card-copy small { color: var(--sidebar-muted) !important; }
+html[data-theme] .role-management-button { color: var(--sidebar-text) !important; border-color: color-mix(in srgb, var(--sidebar-text) 14%, transparent) !important; background: color-mix(in srgb, var(--sidebar-text) 5%, transparent) !important; }
+html[data-theme] .role-management-button:hover { color: var(--sidebar-accent) !important; border-color: var(--sidebar-accent) !important; }
+
+/* 10 · Floating menus ------------------------------------------------------ */
+/* Nuxt UI / Reka menus are portaled to <body>; keep them above page modals and the sticky top bar. */
+[data-reka-popper-content-wrapper] { z-index: 1000 !important; }
+/* Without Tailwind preflight the input-menu trailing button would show the browser's grey button face. */
+html[data-theme] .entity-autocomplete button { background: transparent; border: 0; color: var(--muted); box-shadow: none; }
+html[data-theme] [data-reka-popper-content-wrapper] [role="listbox"] { font-family: var(--font-sans); }
+
+/* 11 · File inputs follow the theme instead of the browser's light default button. */
+html[data-theme] input[type="file"] { color: var(--muted); font: inherit; font-size: 13px; }
+html[data-theme] input[type="file"]::file-selector-button { margin-inline-end: 12px; padding: 7px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+html[data-theme] input[type="file"]::file-selector-button:hover { border-color: var(--accent); color: var(--accent-text); }
