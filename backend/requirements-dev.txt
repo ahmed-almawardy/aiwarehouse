@@ -1,3 +1,6 @@
 -r requirements.txt
 pytest>=8,<10
 pytest-asyncio>=0.24,<2
+# Build the optional Cython kernels locally: python setup_speedups.py build_ext --inplace
+Cython>=3.0,<4
+setuptools>=70

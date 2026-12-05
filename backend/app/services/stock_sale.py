@@ -132,16 +132,16 @@ async def sell_product_stock(db: AsyncSession, product_id: str, *, command: dict
     names = ", ".join(m.name for m in (ambiguous or merchants)) or "-"
     if ambiguous:
         return result("needs_clarification", f"Several merchants match: {names}. Which one?",
-                      f"عدة تجار يطابقون الاسم: {names}. أيهم تقصد؟")
+                      f"فيه كذا تاجر بنفس الاسم: {names}. تقصد أنهي واحد؟")
     if merchant is None:
         return result("needs_clarification", f"Which merchant should I sell to? Active merchants: {names}. Nothing was sold.",
-                      f"لأي تاجر تريد البيع؟ التجار المتاحون: {names}. لم يتم بيع أي شيء.")
+                      f"عايز تبيع لأنهي تاجر؟ التجار المتاحين: {names}. مفيش حاجة اتباعت.")
 
     price = validate_price(command["sale_unit_price"]) if command.get("sale_unit_price") is not None else None
     currency = validate_currency(command.get("currency") or settings.product_currency)
 
     product = await db.scalar(select(Product).where(Product.id == UUID(str(product_id))).with_for_update())
-    if product is None: return result("rejected", "Product not found.", "لم يتم العثور على المنتج.")
+    if product is None: return result("rejected", "Product not found.", "ملقيناش المنتج.")
     await set_audit_actor(db, actor_user_id)
     props: list[ProductProp] = await get_props(db, product)
     held_all: dict[UUID, int] = {}
@@ -166,12 +166,12 @@ async def sell_product_stock(db: AsyncSession, product_id: str, *, command: dict
         pool = [p for p in props if color_matches(p, color_phrase, color_hex)]
         if not pool:
             return result("rejected", f"This product has no '{color_label}' color. Available colors: {_color_list(in_stock or props)}. Nothing was sold.",
-                          f"لا يوجد لون «{color_label}» لهذا المنتج. الألوان المتاحة: {_color_list(in_stock or props)}. لم يتم بيع أي شيء.")
+                          f"مفيش لون «{color_label}» للمنتج ده. الألوان المتاحة: {_color_list(in_stock or props)}. مفيش حاجة اتباعت.")
 
     live = [p for p in pool if sellable(p) > 0]
     if not live:
         return result("rejected", f"No units are available to sell{f' in {color_label}' if color_label else ''}. Colors in stock: {_color_list(in_stock)}. Nothing was sold.",
-                      f"لا توجد وحدات متاحة للبيع{f' باللون {color_label}' if color_label else ''}. الألوان المتوفرة: {_color_list(in_stock)}. لم يتم بيع أي شيء.")
+                      f"مفيش وحدات متاحة للبيع{f' باللون {color_label}' if color_label else ''}. الألوان الموجودة: {_color_list(in_stock)}. مفيش حاجة اتباعت.")
 
     quantity = command.get("sale_quantity")
     if quantity is None:  # whole batches: every batch of the color, otherwise only the first batch
@@ -186,7 +186,7 @@ async def sell_product_stock(db: AsyncSession, product_id: str, *, command: dict
                 break
         if need:
             return result("rejected", f"Only {quantity - need} unit(s) are available to sell{f' in {color_label}' if color_label else ''}; {quantity} were requested. Nothing was sold.",
-                          f"المتاح للبيع {quantity - need} وحدة فقط{f' باللون {color_label}' if color_label else ''} والمطلوب {quantity}. لم يتم بيع أي شيء.")
+                          f"المتاح للبيع {quantity - need} وحدة بس{f' باللون {color_label}' if color_label else ''} والمطلوب {quantity}. مفيش حاجة اتباعت.")
 
     movements = []
     for prop, take in plan:
@@ -218,16 +218,16 @@ async def sell_product_stock(db: AsyncSession, product_id: str, *, command: dict
 
     total = sum(take for _, take in plan)
     lines_en = "; ".join(f"{-m['quantity_delta']} from the {m['color_name']} batch ({m['price']} {m['currency']}, {m['batch_quantity']} left)" for m in movements)
-    lines_ar = "؛ ".join(f"{-m['quantity_delta']} من دفعة {m['color_name']} ({m['price']} {m['currency']}، المتبقي {m['batch_quantity']})" for m in movements)
+    lines_ar = "؛ ".join(f"{-m['quantity_delta']} من دفعة {m['color_name']} ({m['price']} {m['currency']}، الباقي {m['batch_quantity']})" for m in movements)
     sale_total = sum(Decimal(m["sale_total"]) for m in movements)
     price_en = f" Sale price: {price} {currency} per unit, total {sale_total:.2f} {currency}." if price is not None else ""
-    price_ar = f" سعر البيع: {price} {currency} للوحدة، الإجمالي {sale_total:.2f} {currency}." if price is not None else ""
+    price_ar = f" سعر البيع: {price} {currency} للوحدة، والإجمالي {sale_total:.2f} {currency}." if price is not None else ""
 
 
     return result(
         "sold",
         f"Sold {total} unit(s) of {product.name} to {merchant.name}: {lines_en}.{price_en} Total stock left: {product.quantity}.",
-        f"تم بيع {total} وحدة من {product.name} إلى {merchant.name}: {lines_ar}.{price_ar} إجمالي المخزون المتبقي: {product.quantity}.",
+        f"اتباع {total} وحدة من {product.name} لـ {merchant.name}: {lines_ar}.{price_ar} إجمالي المخزون الباقي: {product.quantity}.",
         stock_movements=movements, quantity_sold=total, quantity_after=int(product.quantity or 0),
         sale_unit_price=str(price) if price is not None else None, sale_currency=currency if price is not None else None,
         sale_total=f"{sale_total:.2f}" if price is not None else None,
@@ -240,7 +240,7 @@ async def run_sale(product_id: str, command: dict, *, role: str, actor_user_id: 
     if not can_manage_stock(role):
         return {"status": "permission_denied", "message": _say(
             lang, "Only Admin and Dev accounts can sell or unstock inventory. Nothing was changed.",
-            "بيع المخزون أو سحبه متاح لحسابات Admin وDev فقط. لم يتم تغيير أي مخزون.")}
+            "بيع المخزون أو سحبه متاح لحسابات Admin وDev بس. مفيش أي مخزون اتغيّر.")}
     try:
         async with AsyncSessionLocal() as db:
             outcome = await sell_product_stock(db, product_id, command=command, actor_user_id=actor_user_id)
@@ -249,4 +249,4 @@ async def run_sale(product_id: str, command: dict, *, role: str, actor_user_id: 
                 outcome["product"] = serialize_product(await get_product(db, str(product_id)))
             return outcome
     except ValueError as exc:  # raised before/while mutating: the session is rolled back on exit
-        return {"status": "rejected", "message": _say(lang, f"Nothing was sold: {exc}", f"لم يتم البيع: {exc}")}
+        return {"status": "rejected", "message": _say(lang, f"Nothing was sold: {exc}", f"البيع متمّش: {exc}")}

@@ -43,15 +43,15 @@ function analysisText(value: unknown): string {
 }
 
 const labels = computed(() => isArabic.value ? {
-  title: 'مراجعة طلب إنشاء منتج', pending: 'بانتظار الموافقة', moderator: 'المشرف مقدم الطلب',
-  original: 'الصورة الأصلية', generated: 'الصور المولدة', details: 'بيانات المنتج',
+  title: 'مراجعة طلب إضافة منتج', pending: 'مستني الموافقة', moderator: 'المشرف اللي قدّم الطلب',
+  original: 'الصورة الأصلية', generated: 'الصور المتولدة', details: 'بيانات المنتج',
   description: 'الوصف الكامل', price: 'السعر', quantity: 'الكمية', color: 'اللون',
-  confirm: 'تأكيد وإضافة المنتج', decline: 'رفض الطلب', reason: 'سبب الرفض (اختياري)',
-  reasonPlaceholder: 'اكتب سبب الرفض أو اتركه فارغاً لاستخدام [Not Applicable]',
-  confirmDecline: 'تأكيد الرفض', cancel: 'إلغاء', close: 'إغلاق', loading: 'جارٍ تحميل الطلب…',
-  approved: 'تمت الموافقة على الطلب وإضافة المنتج إلى قاعدة البيانات.',
-  rejected: 'تم رفض الطلب وإرسال الإشعار إلى المشرف.',
-  alreadyDecided: 'تم اتخاذ قرار بشأن هذا الطلب مسبقاً.', created: 'تاريخ الإرسال',
+  confirm: 'أكّد وضيف المنتج', decline: 'ارفض الطلب', reason: 'سبب الرفض (اختياري)',
+  reasonPlaceholder: 'اكتب سبب الرفض أو سيبه فاضي وهيتكتب [Not Applicable]',
+  confirmDecline: 'أكّد الرفض', cancel: 'إلغاء', close: 'اقفل', loading: 'بنحمّل الطلب…',
+  approved: 'الطلب اتوافق عليه والمنتج اتضاف لقاعدة البيانات.',
+  rejected: 'الطلب اترفض والإشعار اتبعت للمشرف.',
+  alreadyDecided: 'الطلب ده اتاخد فيه قرار قبل كده.', created: 'تاريخ الإرسال',
   currency: 'العملة'
 } : {
   title: 'Review product creation request', pending: 'Awaiting approval', moderator: 'Submitted by moderator',
@@ -170,7 +170,7 @@ function imageUrl(path: string) {
         </section>
 
         <section v-if="analysisFields.length" class="approval-section">
-          <h3>{{ isArabic ? 'كامل البيانات التي أنشأها الذكاء الاصطناعي' : 'Complete AI-generated data' }}</h3>
+          <h3>{{ isArabic ? 'كل البيانات اللي عملها الذكاء الاصطناعي' : 'Complete AI-generated data' }}</h3>
           <div class="approval-analysis-list">
             <article v-for="([key, value]) in analysisFields" :key="key">
               <strong>{{ analysisLabel(key) }}</strong>

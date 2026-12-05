@@ -169,6 +169,17 @@ class ProductPropUpdate(BaseModel):
     description: str | None = Field(default=None, max_length=5000)
 
 
+class BatchCopyItem(BaseModel):
+    source_product_prop_id: UUID
+    quantity: int = Field(gt=0, le=2_147_483_647)
+    price: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+
+
+class BatchCopyRequest(BaseModel):
+    """Restock: new batches copied from existing ones with a new quantity and price."""
+    items: list[BatchCopyItem] = Field(min_length=1, max_length=50)
+
+
 class BatchWithdrawRequest(BaseModel):
     """Send a batch (or part of it) out of inventory to a merchant."""
     merchant_id: UUID

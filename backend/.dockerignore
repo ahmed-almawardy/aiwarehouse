@@ -4,3 +4,10 @@ __pycache__
 *.pyc
 data/**
 !data/.gitkeep
+
+# Cython output is built inside the image (setup_speedups.py), never copied from the host
+build
+app/speedups/*.so
+app/speedups/*.pyd
+app/speedups/*.c
+app/speedups/*.html

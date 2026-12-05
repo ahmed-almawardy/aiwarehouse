@@ -69,8 +69,6 @@ html[data-theme] :is(.admin-nav-link, .nav-item):hover { color: var(--sidebar-te
 html[data-theme] :is(.admin-nav-link.active, .nav-item.active) { color: var(--sidebar-text) !important; background: var(--sidebar-active) !important; }
 html[data-theme] :is(.admin-nav-link.active, .nav-item.active) svg { color: var(--sidebar-accent) !important; }
 html[data-theme] .admin-secure-note { color: var(--sidebar-muted) !important; }
-html[data-theme] .back-to-chat { color: var(--sidebar-text) !important; background: color-mix(in srgb, var(--sidebar-text) 8%, transparent) !important; border: 1px solid color-mix(in srgb, var(--sidebar-text) 12%, transparent) !important; }
-html[data-theme] .back-to-chat:hover { background: color-mix(in srgb, var(--sidebar-text) 14%, transparent) !important; }
 html[data-theme] :is(.admin-brand, .brand-lockup) { color: var(--sidebar-text) !important; }
 
 /* 6 · Tables --------------------------------------------------------------- */
@@ -88,11 +86,32 @@ html[data-theme] :is(.dashboard-grid, .analytics-kpis, .analytics-chart-grid) > 
 html[data-theme] :is(.dashboard-grid, .analytics-kpis, .analytics-chart-grid) > *:nth-child(3) { animation-delay: 140ms; }
 html[data-theme] :is(.dashboard-grid, .analytics-kpis, .analytics-chart-grid) > *:nth-child(4) { animation-delay: 210ms; }
 html[data-theme] :is(.theme-picker-menu, .admin-notification-panel, [role="menu"], .memory-modal) { animation: premium-pop var(--dur-base) var(--ease-out) both; }
+/* Dashboard motion: headings rise, KPI accents draw in, live dots breathe, list items stagger. */
+@keyframes premium-draw { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes premium-breathe { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 45%, transparent); } 70%, 100% { box-shadow: 0 0 0 7px transparent; } }
+html[data-theme] :is(.dashboard-toolbar, .dashboard-section-heading, .stock-analytics-heading) { animation: premium-rise var(--dur-slow) var(--ease-out) both; }
+html[data-theme] .metric-accent { transform-origin: left; animation: premium-draw .9s var(--ease-out) .25s both; }
+html[dir="rtl"][data-theme] .metric-accent { transform-origin: right; }
+html[data-theme] .metric-icon { transition: transform var(--dur-base) var(--ease-out); }
+html[data-theme] .metric-card:hover .metric-icon { transform: translateY(-2px) scale(1.07); }
+html[data-theme] :is(.dashboard-live-status.connected i, .admin-live-indicator span) { animation: premium-breathe 2.4s var(--ease-out) infinite; }
+html[data-theme] :is(.inventory-value-item, .role-item) { animation: premium-pop var(--dur-slow) var(--ease-out) both; }
+html[data-theme] :is(.inventory-value-item, .role-item):nth-child(2) { animation-delay: 80ms; }
+html[data-theme] :is(.inventory-value-item, .role-item):nth-child(3) { animation-delay: 160ms; }
+html[data-theme] :is(.inventory-value-item, .role-item):nth-child(4) { animation-delay: 240ms; }
+html[data-theme] .admin-assistant-button svg { transition: transform var(--dur-base) var(--ease-out); }
+html[data-theme] .admin-assistant-button:hover svg { transform: rotate(-12deg) scale(1.12); }
+/* v-reveal (utils/reveal.ts): below-the-fold blocks wait, then rise in when scrolled into view. */
+html[data-theme] .reveal { opacity: 0; animation: none !important; }
+html[data-theme] .reveal.is-revealed { opacity: 1; animation: premium-rise var(--dur-slow) var(--ease-out) both !important; }
+@media print { html[data-theme] .reveal { opacity: 1; } }
+/* Direction-aware icons (arrows, chevrons) point the reading way in Arabic. */
+html[dir="rtl"] .rtl-flip { transform: scaleX(-1); }
 .route-fade-enter-active, .route-fade-leave-active { transition: opacity var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out), filter var(--dur-base) var(--ease-out) !important; }
 .route-fade-enter-from { opacity: 0; transform: translateY(12px); filter: blur(3px); }
 .route-fade-leave-to { opacity: 0; transform: translateY(-6px); filter: blur(2px); }
 @media (prefers-reduced-motion: reduce) {
-  html[data-theme] *, html[data-theme] *::before, html[data-theme] *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; }
+  html[data-theme] *, html[data-theme] *::before, html[data-theme] *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   .route-fade-enter-from, .route-fade-leave-to { transform: none; filter: none; }
 }
 

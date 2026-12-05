@@ -23,7 +23,7 @@ export default defineNuxtConfig({
   // The catalog assistant is a highly interactive workspace. Keep its root
   // route client-rendered while the SSR memory issue is isolated.
   routeRules: {
-    '/': { ssr: false },
+    '/assistant': { ssr: false },
     // Dev only: Vite DevTools loads its dock scripts from "/@id/..." but Nuxt
     // serves Vite under "/_nuxt/", so those requests fell through to Vue Router
     // (VUE_ROUTER_R0004) and the Vue inspector never loaded.
@@ -57,7 +57,7 @@ export default defineNuxtConfig({
     pageTransition: { name: 'route-fade', mode: 'out-in' },
     layoutTransition: { name: 'route-fade', mode: 'out-in' },
     head: {
-      title: 'AI Warehouse — Product Assistant',
+      title: 'CatalogAI',
       meta: [
         { name: 'description', content: 'Search your product catalog using photos and barcodes.' },
         { name: 'theme-color', content: '#0b0d12' }

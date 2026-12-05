@@ -110,6 +110,6 @@ def test_main_chat_and_memory_commands_are_websocket_rpc_not_rest_polling():
     assert "memory.settings.update" in client
     # Binary image/audio/file sends remain multipart HTTP; ordinary text turns use WS.
     assert "conversation.send_text" in client
-    page = (ROOT / "app/pages/index.vue").read_text(encoding="utf-8")
+    page = (ROOT / "app/pages/assistant.vue").read_text(encoding="utf-8")  # the assistant moved to /assistant
     assert "setInterval" not in page
     assert "conversationSyncInterval" not in page

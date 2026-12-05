@@ -96,7 +96,7 @@ async function mockChatApi(page: Page, role: 'admin' | 'dev' | 'moderator' | 'no
     })
   })
 
-  await page.goto('/')
+  await page.goto('/assistant')
   await page.getByRole('button', { name: /Catalog question/ }).click()
   await expect(page.getByText('Original response')).toBeVisible()
 

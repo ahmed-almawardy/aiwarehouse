@@ -394,6 +394,11 @@ export function useAdminApi() {
     return realtimeRequest<{ product_prop: ProductPropBatch; product: AdminProduct }>('products.update_batch', { product_id: productId, product_prop_id: propId, ...payload })
   }
 
+  /** Restock: new batches copied from existing ones with a new quantity and price (one transaction). */
+  function copyBatches(productId: string, items: Array<{ source_product_prop_id: string; quantity: number; price: string }>) {
+    return realtimeRequest<{ created_batch_ids: string[]; product: AdminProduct }>('products.copy_batches', { product_id: productId, items })
+  }
+
   function withdrawBatch(productId: string, propId: string, payload: { merchant_id: string; quantity?: number; note?: string }) {
     return realtimeRequest<{ withdrawal: BatchWithdrawal; product: AdminProduct }>('products.withdraw_batch', { product_id: productId, product_prop_id: propId, ...payload })
   }
@@ -449,5 +454,5 @@ export function useAdminApi() {
     }
   }
 
-  return { apiUrl, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getProducts, createProduct, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, withdrawBatch, getWithdrawals, uploadProductImage, uploadProductBatchImage, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
+  return { apiUrl, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getProducts, createProduct, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, copyBatches, withdrawBatch, getWithdrawals, uploadProductImage, uploadProductBatchImage, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
 }

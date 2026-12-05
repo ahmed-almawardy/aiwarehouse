@@ -125,3 +125,10 @@ temp/
 !backend/.env.example
 !backend/.env.production.example
 
+
+# Cython build output (compiled from app/speedups/*.py by backend/setup_speedups.py)
+backend/build/
+backend/app/speedups/*.c
+backend/app/speedups/*.so
+backend/app/speedups/*.pyd
+backend/app/speedups/*.html

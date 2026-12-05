@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from app.api.dependencies import get_current_user, require_admin_or_dev, require_roles, require_superadmin
 from app.core.config import settings
+from app.core.fast_json import dumps_text, json_response
 from app.db.session import AsyncSessionLocal, get_db
 from app.models.entities import AdminNotification, GeneratedReport, Product, ProductProp, ProductBarcode, ProductImage, User, Merchant, ProductMerchantStock, AccountSession, ProductCreationRequest, ChatMessage, Conversation
 from app.schemas.auth import UserRoleUpdate, UserSuperadminUpdate, UserAccessUpdate, ProductApprovalDecline, UserView, MerchantCreate, MerchantUpdate
@@ -409,7 +410,7 @@ async def dashboard_stock_analytics(
 ):
     """Aggregated received/sold quantities by period, product, merchant, and batch."""
     try:
-        return await get_dashboard_stock_analytics(
+        analytics = await get_dashboard_stock_analytics(
             db,
             start_date=start_date,
             end_date=end_date,
@@ -419,6 +420,8 @@ async def dashboard_stock_analytics(
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # The payload is plain JSON types (up to several MB): encode it with orjson directly.
+    return json_response(analytics)
 
 
 @router.get("/products")
@@ -985,6 +988,14 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                         prop_id = UUID(str(payload.get("product_prop_id", "")))
                         model = ProductPropUpdate.model_validate({key: value for key, value in payload.items() if key not in {"type", "command_id", "product_id", "product_prop_id"}})
                         result = await products_api.edit_product_prop(product_id, prop_id, model, db=db, user=actor)
+                    elif command_type == "products.copy_batches":
+                        require_admin_dev()
+                        from app.api.batch_copies import copy_product_batches
+                        from app.schemas.auth import BatchCopyRequest
+                        result = await copy_product_batches(
+                            UUID(str(payload.get("product_id", ""))),
+                            BatchCopyRequest.model_validate({"items": payload.get("items")}), db=db, user=actor,
+                        )
                     elif command_type == "products.withdraw_batch":
                         require_admin_dev()
                         from app.api.withdrawals import withdraw_product_batch
@@ -1140,10 +1151,11 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                 else:
                     raise HTTPException(status_code=422, detail="Unsupported realtime command")
 
-            await websocket.send_json({
+            # Same JSON as send_json, encoded by orjson (this frame carries every admin command result).
+            await websocket.send_text(dumps_text({
                 "type": "command_result", "command_id": command_id,
                 "result": jsonable_encoder(result),
-            })
+            }))
         except WebSocketDisconnect:
             raise
         except HTTPException as exc:

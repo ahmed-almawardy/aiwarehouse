@@ -24,6 +24,14 @@ COPY app ./app
 COPY alembic ./alembic
 COPY alembic.ini ./alembic.ini
 COPY scripts ./scripts
+COPY setup_speedups.py ./setup_speedups.py
+
+# Compile the hot-path kernels (app/speedups) with Cython and fail the build if any is missing.
+# Generated C files and build folders are removed; the .py sources stay as the fallback.
+RUN pip install "Cython>=3.0,<4" setuptools \
+    && python setup_speedups.py build_ext --inplace \
+    && python -c "from app.speedups import compiled_status as s; r = s(); assert all(r.values()), r; print('speedups', r)" \
+    && rm -rf build app/speedups/*.c
 
 RUN mkdir -p /app/data/media /app/data/private_uploads /app/data/barcodes /app/data/model_cache /app/data/features/disk /models/huggingface /models/torch
 

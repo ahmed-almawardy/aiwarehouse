@@ -12,11 +12,10 @@ import re
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-_DIGIT_TRANSLATION = str.maketrans(
-    "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹",
-    "01234567890123456789",
-)
-_DIACRITICS_RE = re.compile(r"[\u064b-\u065f\u0670\u0640]")
+# Digits, separators, diacritics and letter variants are normalised in one pass by the
+# (Cython-compiled when built) kernel; re-exported here so existing imports keep working.
+from app.speedups.text import normalize_command_text  # noqa: E402,F401
+
 _NUMBER = r"(?P<number>\d[\d,٬]*(?:\.\d+)?)"
 
 _CREATE_RE = re.compile(
@@ -65,12 +64,6 @@ _STOCK_ACTION_RE = re.compile(
 )
 
 
-def normalize_command_text(value: str) -> str:
-    value = (value or "").translate(_DIGIT_TRANSLATION)
-    value = value.replace("٬", ",").replace("٫", ".").replace("ـ", "")
-    value = _DIACRITICS_RE.sub("", value)
-    # Normalize common Arabic letter variants without translating the message.
-    return value.translate(str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ى": "ي"}))
 
 
 def extract_color_and_merchant(message: str) -> dict[str, str | None]:

@@ -3,6 +3,7 @@
 // tooltip, and a `pick` event for the row under the pointer. It owns no business logic.
 import { computed } from 'vue'
 import { Orientation } from 'nuxt-charts/enums'
+import { useAppPreferences } from '../composables/useAppPreferences'
 
 type Series = { key: string, label: string, color: string }
 const props = withDefaults(defineProps<{
@@ -19,6 +20,10 @@ const props = withDefaults(defineProps<{
   categoryAxisWidth?: number | 'auto'
 }>(), { horizontal: false, height: 280, formatValue: (v: number) => String(v), categoryAxisWidth: 'auto' })
 const emit = defineEmits<{ pick: [row: T] }>()
+const { direction } = useAppPreferences()
+// Ranking (horizontal) charts read from the start edge, so in Arabic they are mirrored:
+// labels on the right, bars growing to the left. Time axes stay left-to-right.
+const mirrored = computed(() => props.horizontal && direction.value === 'rtl')
 
 const categories = computed(() => Object.fromEntries(props.series.map(s => [s.key, { name: s.label, color: s.color }])))
 const yKeys = computed(() => props.series.map(s => s.key))
@@ -34,7 +39,7 @@ const fire = () => { if (hovered) emit('pick', hovered) }
 </script>
 
 <template>
-  <div class="hbc" :class="{ 'is-horizontal': horizontal, 'is-clickable': !!$attrs.onPick }" @click="fire" @mouseleave="hovered = undefined">
+  <div class="hbc" :class="{ 'is-horizontal': horizontal, 'is-mirrored': mirrored, 'is-clickable': !!$attrs.onPick }" @click="fire" @mouseleave="hovered = undefined">
     <BarChart
       :data="rows"
       :categories="categories"
@@ -47,7 +52,7 @@ const fire = () => { if (hovered) emit('pick', hovered) }
       :padding="horizontal ? { top: 4, right: 22, bottom: 4, left: 4 } : { top: 8, right: 8, bottom: 4, left: 4 }"
       :bar-gap="3"
       :bar-category-gap="horizontal ? '28%' : '22%'"
-      :x-formatter="horizontal ? undefined : labelAt"
+      :x-formatter="horizontal ? (v: any) => formatValue(Number(v)) : labelAt"
       :y-formatter="horizontal ? labelAt : (v: any) => formatValue(Number(v))"
       :x-grid-line="false"
       :y-grid-line="!horizontal"
@@ -75,6 +80,9 @@ const fire = () => { if (hovered) emit('pick', hovered) }
 .hbc { position: relative; width: 100%; color: var(--muted); font-size: 12px; }
 /* Chart geometry is computed left-to-right; keep SVG text anchoring LTR inside RTL pages. */
 .hbc :deep(svg) { direction: ltr; }
+/* RTL ranking charts: flip the drawing, then flip every label back so text still reads normally. */
+.hbc.is-mirrored :deep(svg) { transform: scaleX(-1); }
+.hbc.is-mirrored :deep(svg text) { transform: scaleX(-1); transform-box: fill-box; transform-origin: center; }
 .hbc.is-clickable { cursor: pointer; }
 .hbc-tip { min-width: 170px; padding: 11px 13px; display: grid; gap: 7px; background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius-md); box-shadow: var(--shadow); font-size: 12.5px; }
 .hbc-tip strong { font-size: 13px; font-weight: 700; padding-bottom: 7px; border-bottom: 1px solid var(--line); }

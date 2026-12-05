@@ -6,7 +6,6 @@ and is intentionally not used as the analytics merchant dimension.
 """
 from __future__ import annotations
 
-from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 from uuid import UUID
@@ -15,6 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import Merchant, Product, ProductProp, StockMovement
+from app.speedups.stock_aggregation import accumulate_stock_events
 
 REPORTING_TZ = ZoneInfo("Africa/Cairo")
 
@@ -57,11 +57,6 @@ def _next_bucket(value: date, group_by: str) -> date:
             return date(value.year + 1, 1, 1)
         return date(value.year, value.month + 1, 1)
     return value + timedelta(days=1)
-
-
-def _bucket_date(value: datetime | date) -> date:
-    # The SQL period expression is already converted to Africa/Cairo local time.
-    return value.date() if isinstance(value, datetime) else value
 
 
 async def get_dashboard_stock_analytics(
@@ -110,6 +105,7 @@ async def get_dashboard_stock_analytics(
         group_by, func.timezone("Africa/Cairo", ProductProp.created_at)
     ).label("period")
 
+    # Column order matters: app/speedups/stock_aggregation.py reads these rows by position.
     initial_stmt = (
         select(
             initial_period,
@@ -171,6 +167,7 @@ async def get_dashboard_stock_analytics(
     if product_id is not None:
         movement_totals = movement_totals.where(StockMovement.product_id == product_id)
     movement_totals = movement_totals.subquery()
+    # Column order matters: app/speedups/stock_aggregation.py reads these rows by position.
     movement_stmt = (
         select(
             movement_totals.c.period,
@@ -195,136 +192,11 @@ async def get_dashboard_stock_analytics(
         movement_stmt = movement_stmt.where(Product.merchant_id == merchant_id)
     movement_rows = (await db.execute(movement_stmt)).all()
 
-    timeline: dict[date, dict[str, int]] = defaultdict(lambda: {"received": 0, "sold": 0})
-    merchants: dict[str, dict] = {}
-    products: dict[str, dict] = {}
-    product_merchants: dict[tuple[str, str], dict] = {}
-
-    # Rows repeat the same few thousand ids; convert each UUID to text once.
-    id_text: dict[UUID, str] = {}
-
-    def as_text(value: UUID) -> str:
-        text = id_text.get(value)
-        if text is None:
-            text = id_text[value] = str(value)
-        return text
-
-    def ensure_merchant(mid: UUID | None, name: str | None) -> tuple[str, dict]:
-        key = as_text(mid) if mid is not None else "no-merchant"
-        group = merchants.get(key)
-        if group is None:
-            group = merchants[key] = {
-                "merchant_id": key if mid is not None else None,
-                "merchant_name": name or "no-merchant",
-                "received": 0,
-                "sold": 0,
-                "product_ids": set(),
-                "batch_ids": set(),
-            }
-        return key, group
-
-    def ensure_product(product_key: str, name: str, sku: str | None) -> dict:
-        group = products.get(product_key)
-        if group is None:
-            group = products[product_key] = {
-                "product_id": product_key,
-                "product_name": name,
-                "sku": sku,
-                "received": 0,
-                "sold": 0,
-                "merchant_ids": set(),
-                "batch_ids": set(),
-            }
-        return group
-
-    def ensure_product_merchant(
-        product_key: str,
-        product_name: str,
-        sku: str | None,
-        merchant_key: str,
-        mid: UUID | None,
-        merchant_name: str | None,
-    ) -> dict:
-        key = (product_key, merchant_key)
-        group = product_merchants.get(key)
-        if group is None:
-            group = product_merchants[key] = {
-                "product_id": product_key,
-                "product_name": product_name,
-                "sku": sku,
-                "merchant_id": merchant_key if mid is not None else None,
-                "merchant_name": merchant_name or "no-merchant",
-                "received": 0,
-                "sold": 0,
-                "batches": {},
-            }
-        return group
-
-    def add_event(row, *, event_period: date, event_type: str, quantity: int, merchant_name: str | None, merchant_id_value: UUID | None) -> None:
-        if quantity <= 0:
-            return
-        timeline[event_period][event_type] += quantity
-        merchant_key, merchant_group = ensure_merchant(merchant_id_value, merchant_name)
-        product_key = as_text(row.product_id)
-        product_group = ensure_product(product_key, row.product_name, row.sku)
-        product_merchant_group = ensure_product_merchant(
-            product_key, row.product_name, row.sku, merchant_key, merchant_id_value, merchant_name
-        )
-        batch_key = as_text(row.product_prop_id)
-        batches = product_merchant_group["batches"]
-        batch = batches.get(batch_key)
-        if batch is None:
-            batch = batches[batch_key] = {
-                "product_prop_id": batch_key,
-                "color_name": row.color_name,
-                "color_hex": row.color_hex,
-                "batch_created_at": row.batch_created_at.isoformat() if row.batch_created_at else None,
-                "received": 0,
-                "sold": 0,
-            }
-        batch[event_type] += quantity
-        merchant_group[event_type] += quantity
-        merchant_group["product_ids"].add(product_key)
-        merchant_group["batch_ids"].add(batch_key)
-        product_group[event_type] += quantity
-        product_group["merchant_ids"].add(merchant_key)
-        product_group["batch_ids"].add(batch_key)
-        product_merchant_group[event_type] += quantity
-
-    # Attribute initial batches, receipts and sales to the Product source
-    # merchant. A missing source merchant is explicitly `no-merchant`.
-    for row in initial_rows:
-        quantity = int(row.initial_quantity or 0)
-        if quantity <= 0:
-            continue
-        add_event(
-            row,
-            event_period=_bucket_date(row.period),
-            event_type="received",
-            quantity=quantity,
-            merchant_name=row.merchant_name or "no-merchant",
-            merchant_id_value=row.merchant_id,
-        )
-
-    for row in movement_rows:
-        movement_type = str(row.movement_type)
-        delta = int(row.quantity_delta or 0)
-        if movement_type in _RECEIVED_MOVEMENT_TYPES:
-            event_type = "received"
-            quantity = max(delta, 0)
-        elif movement_type in _SOLD_MOVEMENT_TYPES:
-            event_type = "sold"
-            quantity = abs(delta)
-        else:
-            continue
-        add_event(
-            row,
-            event_period=_bucket_date(row.period),
-            event_type=event_type,
-            quantity=quantity,
-            merchant_name=row.merchant_name,
-            merchant_id_value=row.merchant_id,
-        )
+    # Group the rows by period, merchant, product and batch. This loop is the hot part of the
+    # endpoint, so it runs in the Cython-compiled kernel when built (see app/speedups).
+    timeline, merchants, products, product_merchants = accumulate_stock_events(
+        initial_rows, movement_rows, _RECEIVED_MOVEMENT_TYPES, _SOLD_MOVEMENT_TYPES
+    )
 
     # Fill empty periods so the chart's x-axis stays continuous.
     cursor = _bucket_start(start_date, group_by)

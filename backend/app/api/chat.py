@@ -381,7 +381,7 @@ async def send_message(
             ),
         )
         result = result_state.get("result", {"type": "not_found"})
-        assistant_text = result_state.get("assistant_text", "تمت معالجة طلبك.")
+        assistant_text = result_state.get("assistant_text", "طلبك اتنفذ.")
 
         # Moderator-created products are never inserted directly. Persist the
         # AI-generated data as an approval request and notify every superadmin.
@@ -459,12 +459,12 @@ async def send_message(
         failed_assistant = ChatMessage(
             conversation_id=UUID(conversation_id_value),
             role="assistant",
-            content="تعذر إكمال طلبك. حاول مرة أخرى أو تواصل مع مسؤول النظام.",
+            content="معرفناش نكمّل طلبك. جرّب تاني أو كلّم مسؤول النظام.",
             error=True,
         )
         db.add(failed_assistant)
         await db.commit()
-        raise HTTPException(status_code=502, detail="تعذر تنفيذ طلب المساعد. تحقق من إعدادات النماذج والخدمات ثم حاول مرة أخرى.") from exc
+        raise HTTPException(status_code=502, detail="معرفناش ننفذ طلب المساعد. اتأكد من إعدادات النماذج والخدمات وجرّب تاني.") from exc
 
 
 @router.get("/attachments/{message_id}")

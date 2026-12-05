@@ -1,0 +1,130 @@
+# CatalogAI — Product Identity & UI Rules
+
+This is the contract for every UI change. Read it before touching a page, component or stylesheet,
+and keep new work consistent with it. If something here is wrong or missing, update this file in the
+same change rather than working around it.
+
+## 1. Identity
+
+| | |
+|---|---|
+| Product name | **CatalogAI** (written `Catalog<span>AI</span>`, the "AI" in the accent colour). Never "AI Warehouse" or "WarehouseAI". |
+| Brand mark | `Sparkles` icon on an accent tile (assistant sidebar, admin sidebar, login). |
+| Areas | **Dashboard** (landing page) · **Products** · **Stock out** · **Withdrawals** · **Merchants** · **Users** · **Internal chat** · **Product assistant** (`/assistant`). |
+| Page titles | `<Page> — CatalogAI` (for example `Dashboard — CatalogAI`). |
+| Personality | Calm, precise, premium. Quiet surfaces; colour is reserved for actions, status and data. |
+| Voice (EN) | Short, plain and active: "Save changes", "Could not load the chat." No exclamation marks in system messages. |
+| Voice (AR) | Professional **Egyptian Arabic** (عامية مصرية), like Egyptian banking and telecom apps. See the glossary in §8. |
+
+## 2. Design tokens (never hard-code)
+
+All colours come from `app/assets/css/theme.css`. A component must use the variables, never hex values,
+so every theme (Aurum, Porcelain, Sapphire) works automatically.
+
+- **Surfaces:** `--bg`, `--panel`, `--panel-2`, `--panel-3`. **Lines:** `--line`, `--line-strong`.
+- **Text:** `--text`, `--muted`, `--muted-2`.
+- **Accent:** `--accent`, `--accent-dark`, `--accent-soft`, `--accent-border`, `--accent-text`, `--accent-contrast`.
+- **Status:** `--success|warning|danger` with their `-soft` backgrounds.
+- **Sidebar:** `--sidebar`, `--sidebar-text`, `--sidebar-muted`, `--sidebar-active`, `--sidebar-accent`.
+- **Charts:** `--chart-1` … `--chart-6`, in order. Received is `--chart-1` and sold is `--chart-2`.
+- **Radius:** `--radius-xs 8` · `--radius-sm 10` (controls) · `--radius-md 14` · `--radius-lg 18` (cards) · `--radius-xl 24` (modals).
+- **Shadow:** `--shadow-sm` (resting cards) · `--shadow` (hover, menus, modals). **Scrim:** `--scrim`.
+- **Motion:** `--dur-fast .16s` (colour, hover) · `--dur-base .26s` (lift, pop) · `--dur-slow .5s` (entrances); `--ease-out` by default.
+- **Font:** `--font-sans`, which is Plus Jakarta Sans for Latin text with IBM Plex Sans Arabic as the fallback for Arabic glyphs.
+
+Stylesheet roles: `theme.css` holds tokens only · `main.css` holds base layout · `premium.css` holds the shared finish (type, depth, motion, utilities).
+Page-specific styles go in the component's `<style scoped>`.
+
+## 3. Typography & spacing
+
+- Page title (provided by `AdminShell`): 32px / 750. Section heading: 16–17px / 800. Card title: 14px / 700.
+  Body: 14.5px. Meta and hints: 12–12.5px in `--muted`.
+- Arabic text uses letter-spacing 0 and line-height 1.8. Both are already global, so don't override them.
+- Numbers in KPIs and tables use `font-variant-numeric: tabular-nums`.
+- Spacing steps: 4 · 8 · 12 · 16 · 20 · 24 · 28 · 36px. Gaps between cards are 16px, and cards have 17–22px of padding.
+
+## 4. Components & patterns
+
+- **Admin pages** always render inside `AdminShell` with `title` and `subtitle` props. Don't build another shell.
+- **Buttons:**
+  - Primary: accent fill, 36–40px tall, `--radius-sm`.
+  - Secondary: `--panel` background with a `--line` border.
+  - Destructive: `--danger`.
+  - Every icon-only button needs `aria-label` and `title`.
+- **Cards:** `--panel` background, a 1px `--line` border, `--radius-lg` and `--shadow-sm`. Interactive cards lift by 3px on hover.
+- **Pills and badges:** 99px radius, 12.5px / 800 text, a soft status background with the status text colour.
+- **States:** every async view has a loading state, an empty state with a hint, and an error state (`role="alert"` with a retry button).
+- **Forms:** label above the field, inputs 40px tall, focus ring `0 0 0 4px` accent at 18%. Errors appear under the field in `--danger`.
+- **Icons:** `@lucide/vue` only, at 14–18px. Use `class="rtl-flip"` on icons that point a direction (see §5).
+- **Shared building blocks:** `EntityAutocomplete`, `HoverBarChart` (bar charts), `LazyDonutChart`, `AnimatedNumber` (KPI values),
+  `v-reveal` (`utils/reveal.ts`). Reuse them before writing new ones.
+
+## 5. RTL (Arabic) rules
+
+1. Use **logical properties only** in new CSS: `margin-inline-start`, `padding-inline`, `inset-inline-end`,
+   `border-inline-end`, `text-align: start|end`. Don't write `left`/`right` for layout.
+2. `html[dir="rtl"]` overrides are a last resort. Never combine `direction: rtl` with a manual swap
+   (`row-reverse`, swapped grid columns), because the two cancel out and the layout flips back to LTR.
+3. Sidebars sit on the **start** side: the left in English and the right in Arabic.
+4. Directional icons (arrows, chevrons, "open" arrows) get `class="rtl-flip"`. Symmetric icons don't.
+5. Charts:
+   - Ranking (horizontal) bar charts are mirrored automatically by `HoverBarChart`.
+   - Time axes stay left-to-right.
+   - Every number shown in a chart goes through the page's formatter so its digits match the rest of the page.
+6. Format numbers, dates and money with `Intl` and `intlLocale` from `useAppPreferences()`. Never call a bare `toLocaleString()`.
+7. Show user content (names, descriptions, messages) with `dir="auto"` or `<bdi>`.
+
+## 6. Motion
+
+- Entrances: `premium-rise` (sections and cards) and `premium-pop` (menus and small items). Stagger them in 70–80ms steps.
+- KPI values count up with `<AnimatedNumber :value :format>`. Blocks below the fold use `v-reveal`.
+- Hover effects: 2–3px lift, accent border, a small scale on icons. Avoid bounce, spin (except loaders) or anything over 1s.
+- `prefers-reduced-motion` must turn every animation off. The global rule in `premium.css` does this, so don't
+  bypass it with JavaScript timers that animate visible layout.
+
+## 7. Permissions in the UI
+
+- Role rules for navigation live in **`app/utils/access.ts`** (`canUseAssistant`, `canViewDashboard`, `landingPathFor`).
+  Use them; don't repeat role lists in components.
+- Hide what a role can't use (links, buttons, nav items) instead of showing it disabled. The API still enforces every rule.
+- Landing page: `/` redirects to `/admin/dashboard`, or to `/admin/products` for read-only roles. The product assistant is at `/assistant`.
+
+## 8. Text & translation
+
+- Every visible string goes through `t('key')` with **both** `ar` and `en` entries in `app/i18n/messages.ts`.
+  Keep placeholders such as `{count}` identical in both languages.
+- Egyptian Arabic glossary (stay consistent):
+
+| English | Arabic |
+|---|---|
+| Search | دوّر |
+| Select / choose | اختار |
+| Add | ضيف |
+| Delete | امسح |
+| Edit | عدّل |
+| Save | احفظ |
+| Close | اقفل |
+| Download | نزّل |
+| Retry | جرّب تاني |
+| There is no… | مفيش… |
+| Could not… | معرفناش… |
+| …was created | اتعمل / اتضاف… |
+| Loading… | بنحمّل… |
+| Dashboard | لوحة التحكم |
+| Role | الصلاحية |
+| Brand | الماركة |
+| Phone | الموبايل |
+| Email | الإيميل |
+| Only | بس |
+| Room | أوضة |
+| Password | كلمة السر |
+
+- Don't translate backend parsing keyword lists (colour, merchant and command aliases). They aren't UI text.
+
+## 9. Definition of done for UI work
+
+- [ ] Analyse the existing code first. Change presentation only, unless the task asks for a change in behaviour.
+- [ ] `bun run build` passes (it type-checks, and 0 errors are expected).
+- [ ] Checked in **Arabic (RTL) and English (LTR)**, at **1440px and 390px** wide, and in at least one dark and one light theme.
+- [ ] No hard-coded colours, no physical left/right in new CSS, and no untranslated strings.
+- [ ] Motion respects reduced motion. Focus is visible on everything you can click.

@@ -191,6 +191,32 @@ const rangeEnd = computed(() =>
 /* Formatting                                                                 */
 /* -------------------------------------------------------------------------- */
 
+/** Average batch price: sum of batch prices / number of batches (per currency when batches differ). */
+function averageBatchPrice(product: AdminProduct) {
+  const groups = new Map<string, { sum: number; count: number }>()
+  for (const batch of product.product_props || []) {
+    const group = groups.get(batch.currency) ?? { sum: 0, count: 0 }
+    group.sum += Number(batch.price) || 0
+    group.count += 1
+    groups.set(batch.currency, group)
+  }
+  if (!groups.size) return '—'
+  return [...groups].map(([currency, group]) => formatMoney(String(group.sum / group.count), currency)).join(' · ')
+}
+
+/* Restock: copy existing batches with a new quantity and price. */
+const restockTarget = ref<AdminProduct | null>(null)
+const restockNotice = ref('')
+let restockNoticeTimer: ReturnType<typeof setTimeout> | undefined
+function onRestocked(updated: AdminProduct, count: number) {
+  const index = products.value.findIndex(item => item.id === updated.id)
+  if (index >= 0) products.value.splice(index, 1, updated)
+  restockTarget.value = null
+  restockNotice.value = t('restockDone').replace('{count}', count.toLocaleString(intlLocale.value))
+  clearTimeout(restockNoticeTimer)
+  restockNoticeTimer = setTimeout(() => { restockNotice.value = '' }, 6000)
+}
+
 function formatMoney(value: string, currency = 'EGP') {
   const numeric = Number(value)
 
@@ -1432,6 +1458,9 @@ async function removeProduct(product: AdminProduct) {
                   {{ product.quantity.toLocaleString(intlLocale) }}
                 </strong>
                 <small>{{ t('inQuantity') }}</small>
+                <span class="product-avg-price" :title="t('avgPriceHint')">
+                  {{ t('avgPrice') }} <b>{{ averageBatchPrice(product) }}</b>
+                </span>
               </div>
 
               <div class="product-value-cell">
@@ -1502,6 +1531,15 @@ async function removeProduct(product: AdminProduct) {
                   </span>
 
                   <button
+                    v-if="canStock && product.product_props.length"
+                    class="product-restock-button"
+                    :title="t('restockHint')"
+                    @click="restockTarget = product"
+                  >
+                    {{ t('restockAction') }}
+                  </button>
+
+                  <button
                     v-if="canWrite"
                     class="product-edit-button"
                     @click="openEditProduct(product)"
@@ -1518,6 +1556,8 @@ async function removeProduct(product: AdminProduct) {
                   </button>
                 </div>
               </div>
+
+              <p v-if="restockNotice" class="restock-notice" role="status">{{ restockNotice }}</p>
 
               <div class="detail-meta-grid">
                 <!--
@@ -1972,6 +2012,13 @@ async function removeProduct(product: AdminProduct) {
           </div>
         </footer>
       </section>
+
+      <LazyRestockBatchesModal
+        v-if="restockTarget"
+        :product="restockTarget"
+        @close="restockTarget = null"
+        @restocked="onRestocked"
+      />
 
       <!-- Stock / batch modal -->
       <div
@@ -2632,6 +2679,35 @@ async function removeProduct(product: AdminProduct) {
 </template>
 
 <style scoped>
+.product-avg-price {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.product-avg-price b {
+  color: var(--text);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.product-restock-button {
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.restock-notice {
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--success-soft);
+  color: var(--success);
+  font-size: 13px;
+}
+
 .product-overview-strip {
   display: flex;
   align-items: center;
@@ -3456,6 +3532,7 @@ async function removeProduct(product: AdminProduct) {
 
 .add-product-button,
 .product-edit-button,
+.product-restock-button,
 .product-delete-button {
   height: 34px;
   display: inline-flex;

@@ -9,7 +9,7 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.store.postgres.aio import AsyncPostgresStore
 
 from app.agents.product_graph import build_product_graph
-from app.api import admin, auth, chat, memory, products, dev_assistant, internal_chat, withdrawals
+from app.api import admin, auth, chat, memory, products, dev_assistant, internal_chat, withdrawals, batch_copies
 from app.admin_panel import install_admin_panel
 from app.core.config import settings
 from app.db.session import engine
@@ -18,6 +18,7 @@ from app.services.vector_search import ensure_collection
 from app.services.internal_chat_events import shutdown_internal_chat_event_hub
 from app.services.dashboard_realtime import shutdown_dashboard_event_hub
 from app.core.security import validate_session_encryption_key
+from app.speedups import compiled_status as speedups_status
 
 
 def _is_placeholder_secret(value: str) -> bool:
@@ -116,6 +117,7 @@ app.include_router(chat.router)
 app.include_router(memory.router)
 app.include_router(products.router)
 app.include_router(withdrawals.router)
+app.include_router(batch_copies.router)
 app.include_router(dev_assistant.router)
 app.include_router(internal_chat.router)
 
@@ -143,4 +145,6 @@ async def health():
             "image_generation_fallback": settings.image_generation_fallback_provider,
             "image_search": settings.image_search_backend,
         },
+        # True = the Cython-compiled kernel is loaded; False = the pure-Python fallback runs.
+        "speedups": speedups_status(),
     }
