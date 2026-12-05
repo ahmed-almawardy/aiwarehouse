@@ -1663,14 +1663,14 @@ async function removeProduct(product: AdminProduct) {
                           {{ t('units') }}
                         </span>
 
-                        <button
-                          v-if="canStock"
-                          type="button"
-                          class="batch-edit-button"
-                          @click="openEditProductBatch(product, batch)"
-                        >
-                          {{ t('editBatch') }}
-                        </button>
+<!--                        <button-->
+<!--                          v-if="canStock"-->
+<!--                          type="button"-->
+<!--                          class="batch-edit-button"-->
+<!--                          @click="openEditProductBatch(product, batch)"-->
+<!--                        >-->
+<!--                          {{ t('editBatch') }}-->
+<!--                        </button>-->
                       </div>
 
                       <div class="product-batch-meta">
@@ -2150,23 +2150,23 @@ async function removeProduct(product: AdminProduct) {
                 />
               </label>
 
-              <label
-                v-if="
-                  stockForm.mode === 'new' ||
-                  stockForm.mode === 'edit' ||
-                  stockForm.mode === 'batch-create'
-                "
-                class="product-form-field"
-              >
-                <span>{{ t('batchCurrency') }} *</span>
-                <input
-                  v-model="stockForm.currency"
-                  minlength="3"
-                  maxlength="3"
-                  required
-                  placeholder="EGP"
-                />
-              </label>
+<!--              <label-->
+<!--                v-if="-->
+<!--                  stockForm.mode === 'new' ||-->
+<!--                  stockForm.mode === 'edit' ||-->
+<!--                  stockForm.mode === 'batch-create'-->
+<!--                "-->
+<!--                class="product-form-field"-->
+<!--              >-->
+<!--                <span>{{ t('batchCurrency') }} *</span>-->
+<!--                <input-->
+<!--                  v-model="stockForm.currency"-->
+<!--                  minlength="3"-->
+<!--                  maxlength="3"-->
+<!--                  required-->
+<!--                  placeholder="EGP"-->
+<!--                />-->
+<!--              </label>-->
 
               <label
                 v-if="
@@ -2469,7 +2469,34 @@ async function removeProduct(product: AdminProduct) {
                 </div>
               </label>
 
-              <!-- Product Batches editor: collapsible -->
+
+              <p
+                v-if="editorMode === 'edit' && !canStock"
+                class="product-form-wide form-hint"
+              >
+                {{ t('stockSeparateWorkflow') }}
+              </p>
+
+              <label class="product-form-field product-form-wide">
+                <span>{{ t('descriptionOptional') }}</span>
+                <textarea
+                  v-model="productForm.description"
+                  rows="4"
+                  :placeholder="t('descriptionOptional')"
+                />
+              </label>
+
+              <label class="product-form-field product-form-wide">
+                <span>{{ t('originalPhotoOptionalLabel') }}</span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  @change="onPhotoSelected"
+                />
+                <small>{{ t('acceptedImageFormats') }}</small>
+              </label>
+
+                            <!-- Product Batches editor: collapsible -->
               <section
                 v-if="editorMode === 'create' || canStock"
                 class="product-batch-editor product-form-wide"
@@ -2615,38 +2642,13 @@ async function removeProduct(product: AdminProduct) {
                 </div>
               </section>
 
-              <p
-                v-if="editorMode === 'create'"
-                class="product-form-wide form-hint"
-              >
-                {{ t('merchantSelectedWhenStocking') }}
-              </p>
+<!--              <p-->
+<!--                v-if="editorMode === 'create'"-->
+<!--                class="product-form-wide form-hint"-->
+<!--              >-->
+<!--                {{ t('merchantSelectedWhenStocking') }}-->
+<!--              </p>-->
 
-              <p
-                v-if="editorMode === 'edit' && !canStock"
-                class="product-form-wide form-hint"
-              >
-                {{ t('stockSeparateWorkflow') }}
-              </p>
-
-              <label class="product-form-field product-form-wide">
-                <span>{{ t('descriptionOptional') }}</span>
-                <textarea
-                  v-model="productForm.description"
-                  rows="4"
-                  :placeholder="t('descriptionOptional')"
-                />
-              </label>
-
-              <label class="product-form-field product-form-wide">
-                <span>{{ t('originalPhotoOptionalLabel') }}</span>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  @change="onPhotoSelected"
-                />
-                <small>{{ t('acceptedImageFormats') }}</small>
-              </label>
             </div>
 
             <p v-if="editorError" class="product-form-error" role="alert">

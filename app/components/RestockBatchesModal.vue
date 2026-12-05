@@ -94,7 +94,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <p class="rs-hint">{{ t('restockHint') }}</p>
         <label class="rs-field">
           <span>{{ t('restockPickBatches') }}</span>
-          <EntityAutocomplete v-model="search" v-model:selected-id="selectedId" :items="options" :allow-create="false" :placeholder="options.length ? t('restockSearchPlaceholder') : t('restockAllPicked')" :maxlength="120" />
+          <EntityAutocomplete
+              v-model="search"
+              v-model:selected-id="selectedId"
+              :items="options"
+              :allow-create="false"
+              :placeholder="options.length ? t('restockSearchPlaceholder') : t('restockAllPicked')"
+              :maxlength="120"
+          />
         </label>
 
         <p v-if="!rows.length" class="rs-empty">{{ t('restockNoRows') }}</p>

@@ -31,7 +31,7 @@ const emit = defineEmits<{
   create: [item: EntityAutocompleteItem]
 }>()
 
-// Display text: merchant name.
+// Display text.
 const model = defineModel<string>({ default: '' })
 
 // Separate selected database ID.
