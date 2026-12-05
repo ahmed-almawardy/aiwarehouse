@@ -1453,14 +1453,21 @@ async function removeProduct(product: AdminProduct) {
                 </div>
               </div>
 
+
+              <div class="product-avg-price-cell">
+                <strong >
+                  <b>{{ averageBatchPrice(product) }}</b>
+                </strong>
+                <span  class="product-avg-price" :title="t('avgPriceHint')">
+                  {{ t('avgPrice') }}
+                </span>
+              </div>
+
               <div class="product-quantity-cell">
                 <strong>
                   {{ product.quantity.toLocaleString(intlLocale) }}
                 </strong>
                 <small>{{ t('inQuantity') }}</small>
-                <span class="product-avg-price" :title="t('avgPriceHint')">
-                  {{ t('avgPrice') }} <b>{{ averageBatchPrice(product) }}</b>
-                </span>
               </div>
 
               <div class="product-value-cell">
@@ -3062,6 +3069,7 @@ async function removeProduct(product: AdminProduct) {
 
 .product-price-cell strong,
 .product-quantity-cell strong,
+.product-avg-price-cell strong
 .product-value-cell strong {
   font-size: 14px;
   color: var(--text);

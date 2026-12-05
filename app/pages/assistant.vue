@@ -1438,16 +1438,6 @@ onMounted(async () => {
       </section>
     </div>
 
-    <NuxtLink
-      v-if="currentUser"
-      :to="workspacePath"
-      class="floating-workspace-button"
-      :style="{ '--workspace-scroll-shift': `${workspaceScrollShift}px` }"
-      :aria-label="workspaceLabel"
-      :title="workspaceLabel"
-    >
-      <LayoutDashboard :size="17" /><span>{{ workspaceLabel }}</span>
-    </NuxtLink>
   </main>
 
   <main v-else class="app-shell">
