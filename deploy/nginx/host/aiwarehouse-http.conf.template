@@ -1,0 +1,25 @@
+# managed by AI Warehouse scripts/certbot-issue.sh — HTTP stage (before the certificate exists).
+# Serves the Let's Encrypt challenge and the app over plain HTTP; replaced by the HTTPS stage once issued.
+map $http_upgrade $aiwarehouse_connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+upstream aiwarehouse_frontend {
+    server 127.0.0.1:__FRONTEND_PORT__;    # Nuxt on the instance
+    keepalive 32;
+}
+
+upstream aiwarehouse_api {
+    server 127.0.0.1:__API_PORT__;         # FastAPI container (published on loopback by docker-compose.dev.yml)
+    keepalive 32;
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name __DOMAINS__;
+
+    client_max_body_size 110m;
+    include __SNIPPETS_DIR__/aiwarehouse-routes.conf;   # includes the /.well-known/acme-challenge/ location
+}

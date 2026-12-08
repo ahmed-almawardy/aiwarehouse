@@ -7,13 +7,14 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, ImageOff, LoaderCircle, PackageOpen, RefreshCw, Search } from '@lucide/vue'
 import AdminShell from '../../components/AdminShell.vue'
-import { useAdminApi, type AdminMerchant, type MerchantReceiptsResponse } from '../../composables/useAdminApi'
+import LedgerDetailModal, { type LedgerFact } from '../../components/LedgerDetailModal.vue'
+import { useAdminApi, type AdminMerchant, type MerchantReceipt, type MerchantReceiptsResponse } from '../../composables/useAdminApi'
 import { useAppPreferences } from '../../composables/useAppPreferences'
 import { useAutosave } from '../../composables/useAutosave'
 import { useCurrentUser } from '../../composables/useCurrentUser'
 import { canViewDashboard } from '../../utils/access'
 
-useSeoMeta({ title: 'Received from merchants — CatalogAI', description: 'Every stock-in received from merchants.' })
+useSeoMeta({ title: 'Received from merchants — AI Warehouse', description: 'Every stock-in received from merchants.' })
 
 const api = useAdminApi()
 const currentUser = useCurrentUser()
@@ -28,6 +29,7 @@ const page = ref(0)
 const loading = ref(true)
 const error = ref('')
 let searchTimer: ReturnType<typeof setTimeout> | undefined
+const detail = ref<MerchantReceipt | null>(null) // the row whose info window is open
 
 const canView = computed(() => canViewDashboard(currentUser.role.value))
 const items = computed(() => data.value?.items || [])
@@ -45,6 +47,25 @@ function formatDate(value?: string | null) {
   if (!value) return '—'
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(intlLocale.value, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
+}
+
+/** Info window facts for one stock-in. */
+function receiptFacts(item: MerchantReceipt): LedgerFact[] {
+  return [
+    { label: t('recordType'), value: t(typeLabel[item.receipt_type]) },
+    { label: t('receivedAt'), value: formatDate(item.received_at) },
+    { label: t('product'), value: [item.product_name, item.brand].filter(Boolean).join(' · ') },
+    { label: t('color'), value: item.color_name || '—', color: item.color_hex },
+    { label: t('merchant'), value: item.merchant_name || '—' },
+    { label: t('sku'), value: item.sku || '—', ltr: true },
+    { label: t('quantity'), value: signed(item.quantity) },
+    { label: t('stockInPrice'), value: formatMoney(item.unit_price, item.currency) },
+    { label: t('totalValue'), value: formatMoney(item.total, item.currency) },
+    { label: t('variantNow'), value: `${formatNumber(item.variant_quantity_before)} → ${formatNumber(item.variant_quantity_after)}` },
+    { label: t('receivedBy'), value: item.received_by || '—', ltr: true },
+    { label: t('description'), value: item.description || '—' },
+    { label: t('noteLabel'), value: item.note || '—', wide: true },
+  ]
 }
 
 async function load(quiet = false) {
@@ -83,8 +104,8 @@ function goToPage(next: number) {
 const reloadQuietly = () => { void load(true) }
 
 onMounted(async () => {
-  window.addEventListener('catalogai:products-changed', reloadQuietly)
-  window.addEventListener('catalogai:merchants-changed', reloadQuietly)
+  window.addEventListener('aiwarehouse:products-changed', reloadQuietly)
+  window.addEventListener('aiwarehouse:merchants-changed', reloadQuietly)
   try { await currentUser.load() } catch { /* AdminShell shows the sign-in state */ }
   if (!canView.value) { error.value = t('accessRestricted'); loading.value = false; return }
   void api.getMerchants(true).then(result => { merchants.value = result.items }).catch(() => { merchants.value = [] })
@@ -94,8 +115,8 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => {
   clearTimeout(searchTimer)
-  window.removeEventListener('catalogai:products-changed', reloadQuietly)
-  window.removeEventListener('catalogai:merchants-changed', reloadQuietly)
+  window.removeEventListener('aiwarehouse:products-changed', reloadQuietly)
+  window.removeEventListener('aiwarehouse:merchants-changed', reloadQuietly)
 })
 </script>
 
@@ -138,14 +159,25 @@ onBeforeUnmount(() => {
       <div v-if="loading" class="wd-state"><LoaderCircle class="spin" :size="20" />{{ t('loading') }}</div>
       <div v-else-if="!items.length" class="wd-state"><PackageOpen :size="26" /><strong>{{ t('noReceipts') }}</strong></div>
       <template v-else>
-        <article v-for="item in items" :key="item.id" class="wd-row wd-grid">
+        <article
+          v-for="item in items"
+          :key="item.id"
+          class="wd-row wd-grid wd-clickable"
+          role="button"
+          tabindex="0"
+          :aria-label="`${t('receiptDetails')}: ${item.product_name}`"
+          :title="t('rowDetailsHint')"
+          @click="detail = item"
+          @keydown.enter.self.prevent="detail = item"
+          @keydown.space.self.prevent="detail = item"
+        >
           <span class="wd-cell wd-date" :data-label="t('receivedAt')">
             <time :datetime="item.received_at || undefined">{{ formatDate(item.received_at) }}</time>
             <small :title="item.received_by || ''">{{ t('receivedBy') }}: {{ item.received_by || '—' }}</small>
           </span>
           <span class="wd-product">
             <span class="wd-thumb">
-              <img v-if="item.photo_url" :src="api.apiUrl(item.photo_url)" :alt="item.product_name" loading="lazy">
+              <img v-if="item.photo_url" v-lightbox :title="t('lightboxHint')" :src="api.apiUrl(item.photo_url)" :alt="item.product_name" loading="lazy">
               <ImageOff v-else :size="15" />
             </span>
             <span class="wd-title"><strong dir="auto">{{ item.product_name }}</strong><small v-if="item.brand" dir="auto">{{ item.brand }}</small></span>
@@ -179,6 +211,15 @@ onBeforeUnmount(() => {
         </div>
       </footer>
     </section>
+    <LedgerDetailModal
+      v-if="detail"
+      :title="t('receiptDetails')"
+      :subtitle="detail.product_name"
+      :photo="detail.photo_url ? api.apiUrl(detail.photo_url) : null"
+      :alt="detail.product_name"
+      :facts="receiptFacts(detail)"
+      @close="detail = null"
+    />
   </AdminShell>
 </template>
 

@@ -20,3 +20,14 @@ services:
       - ./backend/alembic:/app/alembic
       - ./backend/scripts:/app/scripts
       - model_cache:/models
+
+  # Restarts the worker whenever backend code changes (watchfiles comes with uvicorn[standard]).
+  worker:
+    build:
+      context: backend
+      dockerfile: Dockerfile_dev
+    command: ["watchfiles", "--filter", "python", "celery -A app.jobs.celery_app:celery_app worker -B --loglevel=INFO --concurrency=1 --schedule=/tmp/celerybeat-schedule", "/app/app"]
+    volumes:
+      - ./backend/data:/app/data
+      - ./backend/app:/app/app
+      - model_cache:/models

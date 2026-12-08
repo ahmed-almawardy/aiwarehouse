@@ -14,10 +14,12 @@ import {
   Search, ShieldCheck, Tag, X
 } from '@lucide/vue'
 import {
-  useAdminApi, type AdminProduct, type AdminProductsResponse, type ProductMerchantInventory, type ProductPropBatch
+  useAdminApi, type AdminProduct, type AdminProductsResponse, type ProductPropBatch
 } from '~/composables/useAdminApi'
+import MiniPager from './common/MiniPager.vue'
 import { useAppPreferences } from '~/composables/useAppPreferences'
 import { useAutosave } from '~/composables/useAutosave'
+import { useStockRows } from '~/composables/useStockRows'
 
 const props = withDefaults(defineProps<{
   /** Draft key for the search/filter inputs (each page keeps its own). */
@@ -43,8 +45,6 @@ const stockFilter = ref('')
 const page = ref(0)
 const expandedId = ref<string | null>(null)
 const batchesExpanded = ref(true)
-const inventoryByProduct = ref<Record<string, ProductMerchantInventory[]>>({})
-const inventoryLoading = ref<string | null>(null)
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 let filtersRestored = false
 
@@ -126,22 +126,8 @@ async function loadProducts(isRefresh = false) {
   }
 }
 
-async function refreshInventory(productId: string) {
-  try {
-    const result = await api.getProductInventory(productId)
-    inventoryByProduct.value[productId] = result.items
-  } catch {
-    inventoryByProduct.value[productId] = []
-  }
-}
-
-async function toggleDetails(id: string) {
+function toggleDetails(id: string) {
   expandedId.value = expandedId.value === id ? null : id
-  if (expandedId.value === id && !inventoryByProduct.value[id]) {
-    inventoryLoading.value = id
-    await refreshInventory(id)
-    inventoryLoading.value = null
-  }
 }
 
 function changePage(next: number) {
@@ -160,17 +146,14 @@ function replaceProduct(updated: AdminProduct) {
   if (index >= 0) products.value.splice(index, 1, updated)
 }
 
-/** Reload the list, keep the open product open and refresh its merchant balances. */
+/** Reload the list and keep the open product open. */
 async function reload(focusId?: string) {
   await loadProducts(true)
   const id = focusId ?? expandedId.value
-  if (id && products.value.some(item => item.id === id)) {
-    expandedId.value = id
-    await refreshInventory(id)
-  }
+  if (id && products.value.some(item => item.id === id)) expandedId.value = id
 }
 
-defineExpose({ reload, replaceProduct, refreshInventory })
+defineExpose({ reload, replaceProduct })
 
 watch(search, () => {
   if (!filtersRestored) return
@@ -200,7 +183,7 @@ const filtersDraft = useAutosave(props.draftKey, () => ({ search: search.value, 
 const onProductsChanged = () => void reload()
 
 onMounted(async () => {
-  window.addEventListener('catalogai:products-changed', onProductsChanged)
+  window.addEventListener('aiwarehouse:products-changed', onProductsChanged)
   await filtersDraft.ready // the first request already uses the saved search/filter
   filtersRestored = true
   await loadProducts()
@@ -210,8 +193,10 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   clearTimeout(searchTimer)
-  window.removeEventListener('catalogai:products-changed', onProductsChanged)
+  window.removeEventListener('aiwarehouse:products-changed', onProductsChanged)
 })
+/** A product's variants are shown a page at a time. */
+const variantPager = useStockRows()
 </script>
 
 <template>
@@ -294,7 +279,7 @@ onBeforeUnmount(() => {
               :aria-label="`${t('viewProductDetails')}: ${product.name}`"
               @click="toggleDetails(product.id)"
             >
-              <img v-if="productOriginal(product)" :src="api.apiUrl(productOriginal(product)!.url)" :alt="product.name" loading="lazy">
+              <img v-if="productOriginal(product)" v-lightbox="`product-${product.id}`" :src="api.apiUrl(productOriginal(product)!.url)" :alt="product.name" loading="lazy" :title="t('lightboxHint')">
               <span v-else><ImageIcon :size="20" /></span>
             </button>
 
@@ -328,7 +313,7 @@ onBeforeUnmount(() => {
               <PackageX v-else :size="12" />
               {{ product.stock_status === 'in_stock' ? t('inStock') : t('soldOut') }}
             </span>
-            <small class="catalog-status">{{ product.status }}</small>
+            <small class="catalog-status" :class="product.status">{{ t({ draft: 'statusDraft', in_stock: 'statusInStock', out_of_stock: 'statusOutOfStock' }[product.status] || product.status) }}</small>
           </div>
 
           <div class="product-images-cell">
@@ -405,8 +390,9 @@ onBeforeUnmount(() => {
             </header>
 
             <div v-show="batchesExpanded" :id="`product-batches-${product.id}`">
+              <MiniPager class="product-variant-pager" :page="variantPager.variantPage[product.id] ?? 0" :pages="variantPager.variantPages(product)" :label="t('variants')" @update:page="variantPager.variantPage[product.id] = $event" />
               <div v-if="product.product_props?.length" class="product-batch-list">
-                <article v-for="batch in product.product_props" :key="batch.id" class="product-batch-card">
+                <article v-for="batch in variantPager.visibleVariants(product)" :key="batch.id" class="product-batch-card">
                   <div class="product-batch-top">
                     <span class="color-dot" :style="{ backgroundColor: batch.color_hex || 'var(--muted-2)' }" />
                     <strong>{{ formatMoney(batch.price, batch.currency) }}</strong>
@@ -430,6 +416,7 @@ onBeforeUnmount(() => {
 
                   <img
                     v-if="batch.photo_url"
+                    v-lightbox="`product-${product.id}`"
                     class="product-batch-photo"
                     :src="api.apiUrl(batch.photo_url)"
                     :alt="`${product.name} · ${batch.color_name}`"
@@ -458,37 +445,6 @@ onBeforeUnmount(() => {
             </div>
           </section>
 
-          <section class="merchant-inventory-panel">
-            <header>
-              <div>
-                <strong>{{ t('merchantInventory') }}</strong>
-                <small>{{ t('merchantInventoryHint') }}</small>
-              </div>
-              <slot name="inventory-actions" :product="product" />
-            </header>
-
-            <div v-if="inventoryLoading === product.id" class="inventory-loading" role="status">{{ t('loadingInventory') }}</div>
-            <div v-else-if="(inventoryByProduct[product.id] || []).length" class="merchant-inventory-list">
-              <div
-                v-for="balance in inventoryByProduct[product.id]"
-                :key="`${balance.product_prop_id}:${balance.merchant_id}`"
-                class="merchant-balance-row"
-              >
-                <i class="color-dot" :style="{ backgroundColor: balance.color_hex || 'var(--muted-2)' }" />
-                <span class="merchant-balance-name">
-                  <bdi>{{ balance.merchant_name }}</bdi> · <bdi>{{ balance.color_name }}</bdi> ·
-                  {{ formatMoney(balance.sale_price, balance.currency) }}
-                </span>
-                <strong>{{ formatNumber(balance.quantity) }}</strong>
-                <small>{{ t('units') }}</small>
-                <span>
-                  {{ t('batchTotalValue') }}:
-                  {{ formatMoney(Number(balance.quantity ?? 0) * Number(balance.sale_price ?? 0), balance.currency) }}
-                </span>
-              </div>
-            </div>
-            <p v-else class="inventory-empty">{{ t('noMerchantStock') }}</p>
-          </section>
 
           <div class="product-color-line">
             <span class="color-dot" :style="{ backgroundColor: product.color_hex || 'var(--muted-2)' }" />
@@ -515,7 +471,7 @@ onBeforeUnmount(() => {
             <section class="media-section">
               <div class="detail-block-title"><ImageIcon :size="15" />{{ t('originalPhoto') }}</div>
               <div v-if="productOriginal(product)" class="original-image-card">
-                <img :src="api.apiUrl(productOriginal(product)!.url)" :alt="product.name" loading="lazy">
+                <img v-lightbox="`product-${product.id}`" :src="api.apiUrl(productOriginal(product)!.url)" :alt="product.name" loading="lazy">
                 <a :href="api.imageDownloadUrl(product.id, productOriginal(product)!.id)" :download="`${product.id}-original`">
                   <Download :size="14" />{{ t('downloadOriginal') }}
                 </a>
@@ -530,7 +486,7 @@ onBeforeUnmount(() => {
               </div>
               <div v-if="generatedImages(product).length" class="generated-gallery">
                 <article v-for="image in generatedImages(product)" :key="image.id" class="generated-image-card">
-                  <img :src="api.apiUrl(image.url)" :alt="`${product.name} ${image.variant}`" loading="lazy">
+                  <img v-lightbox="`product-${product.id}`" :src="api.apiUrl(image.url)" :alt="`${product.name} ${image.variant}`" loading="lazy">
                   <div>
                     <span>{{ image.variant || t('generatedVariant') }}</span>
                     <a
@@ -1439,6 +1395,7 @@ onBeforeUnmount(() => {
   color: var(--muted);
 }
 
+.product-variant-pager { display: flex; justify-content: flex-end; margin: 0 0 8px; }
 .product-batch-list {
   display: grid;
   gap: 9px;
@@ -1516,68 +1473,16 @@ onBeforeUnmount(() => {
   margin: 9px 0;
 }
 
-.merchant-inventory-panel {
-  padding: 14px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  margin: 0 0 15px;
-}
 
-.merchant-inventory-panel > header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
 
-.merchant-inventory-panel > header > div {
-  display: grid;
-  gap: 4px;
-}
 
-.merchant-inventory-panel > header strong {
-  font-size: 14px;
-  color: var(--text);
-}
 
-.merchant-inventory-panel > header small {
-  font-size: 12.5px;
-  color: var(--muted);
-}
 
-.merchant-inventory-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
-}
 
-.merchant-balance-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 8px 10px;
-  font-size: 13px;
-  color: var(--muted);
-}
 
-.merchant-balance-row strong {
-  color: var(--text);
-}
 
-.merchant-balance-row small {
-  color: var(--muted-2);
-}
 
 .inventory-empty,
-.inventory-loading {
-  font-size: 13px;
-  color: var(--muted);
-  margin: 12px 0 0;
-}
 
 .product-color-line {
   display: flex;
@@ -1765,9 +1670,6 @@ onBeforeUnmount(() => {
   font-size: 12px;
 }
 
-.merchant-balance-name {
-  color: var(--accent-text);
-}
 
 .product-batch-skus {
   display: flex;

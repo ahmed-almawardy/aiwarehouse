@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import { LockKeyhole, Mail, Phone, ShieldCheck, Sparkles } from '@lucide/vue'
 
-useSeoMeta({ title: 'Create account — CatalogAI', description: 'Register for a CatalogAI workspace account.' })
+useSeoMeta({ title: 'Create account — AI Warehouse', description: 'Register for a AI Warehouse workspace account.' })
 const config = useRuntimeConfig()
 const apiBase = String(config.public.apiBase ?? '').replace(/\/$/, '')
 const phone = ref('')
@@ -41,7 +41,7 @@ async function submit() {
   <main class="register-page">
     <section class="register-panel">
       <div class="brand-mark"><Sparkles :size="24" /></div>
-      <p class="eyebrow">CATALOGAI WORKSPACE</p>
+      <p class="eyebrow">AIWAREHOUSE WORKSPACE</p>
       <h1>Create your account</h1>
       <p class="intro">Register to access your product intelligence workspace.</p>
       <section v-if="submitted" class="pending-approval" role="status">

@@ -7,7 +7,8 @@ A withdrawal permanently removes units from our stock and hands them to a mercha
 * one ``MerchantStockMovement`` keeps a readable snapshot of what was sent, to whom and at what price.
 
 Only *unassigned* units can be withdrawn (units already allocated to a merchant balance are not
-touched), so the existing allocation arithmetic stays correct. The caller owns the transaction.
+touched), so the existing allocation arithmetic stays correct. With ``receipt_id`` the units come out of that
+stock row (Stock Out page); without it, out of the variant's oldest stock rows. The caller owns the transaction.
 """
 from __future__ import annotations
 
@@ -19,7 +20,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import (
-    Merchant, MerchantStockMovement, Product, ProductMerchantStock, ProductProp, ProductPropsMerchantsSku, StockMovement, User,
+    Merchant, MerchantStockMovement, Product, ProductMerchantStock, ProductProp, ProductPropsMerchantsSku, StockMovement,
+    StockReceipt, User,
 )
 from app.services.inventory import resolve_active_merchant
 from app.services.product_aggregates import product_total_quantity
@@ -42,6 +44,7 @@ async def withdraw_batch(
     *,
     merchant_id,
     quantity: int | None = None,
+    receipt_id=None,
     note: str | None = None,
     actor_user_id=None,
 ) -> dict:
@@ -67,6 +70,9 @@ async def withdraw_batch(
     available = max(batch_before - allocated, 0)
     if quantity is None:
         quantity = available
+        if receipt_id:  # the whole row (as far as the available units go)
+            row_left = await db.scalar(select(StockReceipt.remaining_quantity).where(StockReceipt.id == _uuid(receipt_id, "stock row")))
+            quantity = min(available, int(row_left or 0)) or None
     if isinstance(quantity, bool) or not isinstance(quantity, int) or not 0 < quantity <= _MAX_INT:
         if available == 0:
             raise ValueError("This batch has no units available to withdraw.")
@@ -76,6 +82,10 @@ async def withdraw_batch(
     if quantity > product_before:
         raise ValueError(f"The product total is {product_before}; {quantity} unit(s) cannot be withdrawn.")
 
+    from app.services.receipts import take_from_row, take_oldest
+    stock_row = await take_from_row(db, prop, receipt_id, quantity) if receipt_id else None
+    if stock_row is None:
+        await take_oldest(db, prop.id, quantity)
     prop.quantity = batch_before - quantity
     product_after = product_before - quantity
     # The merchant's own SKU for this variant (fallback: any SKU of the variant) for the readable snapshot.
@@ -98,7 +108,8 @@ async def withdraw_batch(
     db.add(ledger)
     await db.flush()
     record = MerchantStockMovement(
-        stock_movement_id=ledger.id, product_id=product.id, product_prop_id=prop.id, merchant_id=merchant.id,
+        stock_movement_id=ledger.id, stock_receipt_id=stock_row.id if stock_row else None,
+        product_id=product.id, product_prop_id=prop.id, merchant_id=merchant.id,
         movement_type=WITHDRAWAL, quantity=quantity, unit_price=price, currency=prop.currency,
         product_name=product.name, product_sku=sku, color_name=prop.color_name, color_hex=prop.color_hex,
         batch_quantity_before=batch_before, batch_quantity_after=prop.quantity,
@@ -121,6 +132,7 @@ def withdrawal_dict(row: MerchantStockMovement, *, merchant_name: str | None, ph
     return {
         "id": str(row.id),
         "stock_movement_id": str(row.stock_movement_id) if row.stock_movement_id else None,
+        "stock_receipt_id": str(row.stock_receipt_id) if row.stock_receipt_id else None,
         "product_id": str(row.product_id) if row.product_id else None,
         "product_prop_id": str(row.product_prop_id) if row.product_prop_id else None,
         "product_name": row.product_name, "product_sku": row.product_sku,

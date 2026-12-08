@@ -1,5 +1,5 @@
-# CatalogAI: what Git must never track (secrets, dependencies, builds, local data, test output).
-# backend/, loadtests/ and mobile/catalogai_mobile/ add their own rules in their own .gitignore.
+# AI Warehouse: what Git must never track (secrets, dependencies, builds, local data, test output).
+# backend/, loadtests/ and mobile/aiwarehouse_mobile/ add their own rules in their own .gitignore.
 
 # ── Secrets ───────────────────────────────────────────────────────────────
 # Real environment files hold passwords, JWT secrets and API keys. Only the templates are committed.
@@ -53,6 +53,9 @@ venv/
 .ruff_cache/
 .coverage
 .coverage.*
+# Local Redis snapshot and Celery beat schedule (background jobs)
+dump.rdb
+celerybeat-schedule*
 htmlcov/
 .tox/
 .nox/

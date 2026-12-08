@@ -1,6 +1,6 @@
-# CatalogAI: migrate the Nuxt frontend from Node/npm to Bun
+# AI Warehouse: migrate the Nuxt frontend from Node/npm to Bun
 
-This bundle contains only the files that need to be replaced. Paths are relative to the CatalogAI project root.
+This bundle contains only the files that need to be replaced. Paths are relative to the AI Warehouse project root.
 
 ## Included files
 
@@ -83,6 +83,72 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
 FastAPI remains Python/Uvicorn. PostgreSQL, Qdrant, and Nginx are unchanged.
+
+## 7. Upgrading an existing server
+
+Unzip a new version into a **fresh folder**, then copy your `.env`, `backend/.env` and `backend/data/` across.
+If you unzip over the old folder instead, remove what newer versions renamed or deleted first:
+
+```bash
+./scripts/remove-obsolete-files.sh          # lists obsolete files
+./scripts/remove-obsolete-files.sh --yes    # removes them (a leftover old migration causes "Multiple head revisions")
+```
+
+The Docker Compose project is named `aiwarehouse` (it used to be named after the old product name). Docker prefixes
+volumes with that name, so a server set up before the rename must copy its data volumes once, with the stack stopped:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml down      # never with -v
+./scripts/migrate-docker-volumes.sh                                       # add --force if the new database was already created empty
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d     # migrations run on start; check your data
+```
+
+After upgrading, rebuild and start everything: the stack has a `redis` service and a `worker` service (next section).
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build   # or with docker-compose.prod.yml
+docker compose ps                                                              # redis, worker: healthy
+```
+
+HTTPS with nginx on the instance: see `deploy/nginx/host/README.md`.
+
+## 8. Background jobs (Celery + Redis)
+
+Slow work runs off the request, so saving a product returns at once:
+
+- **Photo search indexing:** DINOv2 vectors are written to Qdrant after a product is added or edited, a photo is added, or a request is approved.
+- **Clean-up after a product is deleted:** its photo folder, barcode files and search vectors are removed.
+
+The API queues a job in Redis and the `worker` service (Celery) runs it. The `worker` uses the API image, settings and data folders.
+
+- **Retries:** a failed job is retried with growing pauses (up to `BACKGROUND_JOB_MAX_RETRIES`).
+- **Lost jobs:** a job whose worker dies goes back to the queue.
+- **Redis unreachable (or `BACKGROUND_JOBS_MODE=inline`):** jobs run inside the API process instead, so the work is never lost.
+
+Every job is recorded in the `background_jobs` table: its name, status (`queued`, `running`, `retrying`, `succeeded` or `failed`), runner, attempts, result or error, the product it is about, who started it and the timestamps. The history is not shown in the dashboard. The worker deletes finished jobs older than `BACKGROUND_JOB_HISTORY_DAYS` (default 90) every night at 03:30.
+
+```bash
+docker compose logs -f worker
+docker compose exec postgres psql -U aiw ai_warehouse -c \
+  "select name, status, attempts, error, queued_at from background_jobs order by queued_at desc limit 20"
+```
+
+Settings (`backend/.env`, see `.env.production.example`):
+
+- `CELERY_BROKER_URL`: Compose sets it to `redis://redis:6379/0`.
+- `BACKGROUND_JOBS_MODE`: `celery` or `inline`.
+- `BACKGROUND_JOB_MAX_RETRIES`
+- `BACKGROUND_JOB_HISTORY_DAYS`
+- `CELERY_CONCURRENCY` (root `.env`, default 2): the number of jobs the worker runs at once.
+
+Run one `worker` container: it also runs the nightly schedule.
+
+Locally, without Docker:
+
+```bash
+redis-server &
+cd backend && celery -A app.jobs.celery_app:celery_app worker -B --loglevel=INFO
+```
 
 ## Important notes
 

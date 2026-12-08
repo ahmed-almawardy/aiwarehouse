@@ -149,7 +149,7 @@ async def confirm_product_approval(
     except Exception:
         await db.rollback()
         raise
-    await index_product_images(product)
+    await index_product_images(db, product, actor_user_id=actor.id)
     await db.refresh(request)
     return {"status": "approved", "approval_id": str(request.id),
             "product": serialize_product(product), "chat_message": moderator_message_text}
@@ -739,9 +739,9 @@ async def download_activity_report(
 ):
     """Download one of the report artifacts belonging to the current Admin/Dev."""
     field_by_format = {
-        "pdf": ("pdf_path", "application/pdf", "catalogai-product-activity.pdf"),
-        "xlsx": ("xlsx_path", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "catalogai-product-activity.xlsx"),
-        "png": ("chart_path", "image/png", "catalogai-product-activity-chart.png"),
+        "pdf": ("pdf_path", "application/pdf", "aiwarehouse-product-activity.pdf"),
+        "xlsx": ("xlsx_path", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "aiwarehouse-product-activity.xlsx"),
+        "png": ("chart_path", "image/png", "aiwarehouse-product-activity-chart.png"),
     }
     selected = field_by_format.get(file_format.lower())
     if selected is None:
@@ -1041,7 +1041,7 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                         require_admin_dev()
                         from app.api.withdrawals import withdraw_product_batch
                         from app.schemas import BatchWithdrawRequest
-                        model = BatchWithdrawRequest.model_validate({key: payload.get(key) for key in ("merchant_id", "quantity", "note") if payload.get(key) is not None})
+                        model = BatchWithdrawRequest.model_validate({key: payload.get(key) for key in ("merchant_id", "quantity", "receipt_id", "note") if payload.get(key) is not None})
                         result = await withdraw_product_batch(
                             UUID(str(payload.get("product_id", ""))), UUID(str(payload.get("product_prop_id", ""))),
                             model, db=db, user=actor,
@@ -1063,6 +1063,9 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                         result = await admin_list_receipts(
                             search=str(payload.get("search") or "")[:160] or None,
                             merchant_id=UUID(merchant_value) if merchant_value else None,
+                            product_id=UUID(str(payload["product_id"])) if payload.get("product_id") else None,
+                            product_prop_id=UUID(str(payload["product_prop_id"])) if payload.get("product_prop_id") else None,
+                            open_only=bool(payload.get("open_only")),
                             limit=max(1, min(int(payload.get("limit", 25)), 100)),
                             offset=max(0, int(payload.get("offset", 0))), db=db, actor=actor,
                         )
@@ -1235,15 +1238,15 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
 
     try:
         await websocket.accept()
-        await websocket.send_json({"type": "ready", "protocol": "catalogai.realtime.v1"})
+        await websocket.send_json({"type": "ready", "protocol": "aiwarehouse.realtime.v1"})
         receive_task = asyncio.create_task(
-            websocket.receive_json(), name="catalogai-realtime-receive"
+            websocket.receive_json(), name="aiwarehouse-realtime-receive"
         )
         # Keep one queue waiter alive across RPC requests and heartbeat timeouts.
         # Recreating it on every loop iteration leaked pending Queue.get() tasks
         # whenever the browser sent a command before a dashboard event arrived.
         event_task = asyncio.create_task(
-            dashboard_events.get(), name="catalogai-realtime-dashboard-event"
+            dashboard_events.get(), name="aiwarehouse-realtime-dashboard-event"
         )
         last_heartbeat = asyncio.get_running_loop().time()
 
@@ -1255,7 +1258,7 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
             if receive_task in done:
                 payload = receive_task.result()
                 receive_task = asyncio.create_task(
-                    websocket.receive_json(), name="catalogai-realtime-receive"
+                    websocket.receive_json(), name="aiwarehouse-realtime-receive"
                 )
                 if isinstance(payload, dict):
                     await execute_command(payload)
@@ -1272,7 +1275,7 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                         break
                 # Replace the completed queue waiter only after consuming it.
                 event_task = asyncio.create_task(
-                    dashboard_events.get(), name="catalogai-realtime-dashboard-event"
+                    dashboard_events.get(), name="aiwarehouse-realtime-dashboard-event"
                 )
 
             if pending_events:

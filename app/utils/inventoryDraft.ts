@@ -30,9 +30,14 @@ export interface Variant {
   skus: SkuRow[]
   pending: PendingSku | null
 }
-export interface ProductFields { name: string; brand: string; description: string; photo: File | null; photoUrl: string | null }
+/** Product status chosen in Edit product (a new product's status follows its quantity on the server). */
+export const PRODUCT_STATUSES = ['draft', 'in_stock', 'out_of_stock'] as const
+export type ProductStatus = typeof PRODUCT_STATUSES[number]
+export interface ProductFields { name: string; brand: string; description: string; photo: File | null; photoUrl: string | null; status?: ProductStatus }
 export interface Draft { product: ProductFields; variants: Variant[]; active: 'product' | number; nextKey: number }
 export type FieldErrors = Record<string, string>
+/** The product tab, or a variant (by its key). */
+export type Scope = 'product' | number
 
 export const emptyPending = (): PendingSku => ({ sku: '', merchantText: '', merchantId: null })
 export const normalizeSku = (value: string) => value.split(/\s+/).filter(Boolean).join(' ')
@@ -80,7 +85,10 @@ export function initialDraft(product: AdminProduct | null): Draft {
     .map((prop, index) => variantFromProp(prop, index + 1))
   const original = product.images.find(image => image.image_type === 'original') || product.images[0]
   return {
-    product: { name: product.name, brand: product.brand || '', description: product.description || '', photo: null, photoUrl: original?.url || null },
+    product: {
+      name: product.name, brand: product.brand || '', description: product.description || '', photo: null, photoUrl: original?.url || null,
+      status: (PRODUCT_STATUSES as readonly string[]).includes(product.status) ? product.status as ProductStatus : undefined,
+    },
     variants,
     active: 'product',
     nextKey: variants.length * 100 + 1,
@@ -173,4 +181,105 @@ export function variantChanges(v: Variant): Partial<InventoryVariantPayload> {
   if (v.description !== before.description) changes.description = data.description
   if (skuSignature(v.skus) !== before.skus) changes.merchant_skus = data.merchant_skus
   return changes
+}
+
+/** A copy of the draft that later typing does not change (photos are shared: files are never modified). */
+export function cloneDraft(draft: Draft): Draft {
+  return {
+    ...draft,
+    product: { ...draft.product },
+    variants: draft.variants.map(v => ({
+      ...v, original: v.original && { ...v.original }, skus: v.skus.map(row => ({ ...row })), pending: v.pending && { ...v.pending },
+    })),
+  }
+}
+
+const fileSignature = (file: File | null) => (file ? `${file.name}|${file.size}|${file.lastModified}` : '')
+
+/** The current value of one input, as text: a server error stays on the input until this changes. */
+export function fieldValue(draft: Draft, scope: Scope, field: string): string {
+  if (scope === 'product') {
+    const product = draft.product
+    if (field === 'photo') return fileSignature(product.photo) || product.photoUrl || ''
+    return String(product[field as 'name' | 'brand' | 'description' | 'status'] ?? '')
+  }
+  const v = draft.variants.find(item => item.key === scope)
+  if (!v) return ''
+  if (field === 'photo') return fileSignature(v.photo) || v.photoUrl || ''
+  if (field === 'color') return `${v.colorHex}|${v.colorName}`
+  if (field === 'skus') return `${skuSignature(v.skus)}|${v.pending?.sku ?? ''}|${v.pending?.merchantId ?? ''}`
+  return String(v[field as 'price' | 'quantity' | 'description'] ?? '')
+}
+
+/** What the API said about a failed save (ApiError fields, or just a message for a network failure). */
+export interface SaveProblem {
+  message: string
+  code?: string
+  detail?: Record<string, unknown>
+  issues?: Array<{ loc: Array<string | number>; msg: string }>
+}
+/** A server message placed under one input: ``key`` (i18n, from the server's reason) or the server's ``text``;
+ *  ``values`` are the SKUs or file names it is about. */
+export interface PlacedError { scope: Scope; field: string; text: string; key?: string; values: string[] }
+
+/** The server's reason codes (FieldValueError.reason) -> i18n keys; {values} and {count} are filled in when shown. */
+export const REASON_KEYS: Record<string, string> = {
+  sku_taken: 'invSkuTaken', sku_repeated: 'invSkuRepeated', sku_length: 'invSkuTooLong', merchant_inactive: 'invMerchantInactive',
+  quantity_below_allocated: 'invQuantityAllocated', quantity_invalid: 'invQuantityInvalid', price_invalid: 'invPriceInvalid',
+  photo_type: 'invPhotoType', photo_size: 'invPhotoSize',
+}
+
+/** API field names -> the draft input that shows the message. */
+const PRODUCT_INPUTS: Record<string, string> = { name: 'name', brand: 'brand', description: 'description', product_photo: 'photo', photo: 'photo', status: 'status' }
+const VARIANT_INPUTS: Record<string, string> = {
+  price: 'price', currency: 'price', quantity: 'quantity', color_name: 'color', color_hex: 'color', description: 'description',
+  merchant_skus: 'skus', skus: 'skus', sku: 'skus', merchant: 'skus', merchant_id: 'skus', photo: 'photo', variant_photos: 'photo',
+}
+
+/**
+ * Put each server error under the input it is about. ``step`` is what was being saved when it failed: null when a new
+ * product is created in one request, else the product tab or the variant (edit mode saves them one by one).
+ * Anything that is not about one input is returned as ``banner`` text.
+ */
+export function placeServerErrors(draft: Draft, problem: SaveProblem, step: Scope | null): { placed: PlacedError[]; banner: string[] } {
+  const placed: PlacedError[] = []
+  const banner: string[] = []
+  const key = REASON_KEYS[String(problem.detail?.reason ?? '')]
+  const put = (scope: Scope | null | undefined, field: string | undefined, text: string, values: string[] = []) => {
+    if (scope === null || scope === undefined || !field) banner.push(text)
+    else placed.push({ scope, field, text, values, ...(key ? { key } : {}) })
+  }
+  const inputOf = (scope: Scope | null, name: string) =>
+    scope === 'product' || scope === null ? PRODUCT_INPUTS[name] : VARIANT_INPUTS[name]
+
+  const detail = problem.detail ?? {}
+  if (problem.code === 'invalid_field') {
+    const field = String(detail.field ?? '')
+    const values = Array.isArray(detail.values) ? detail.values.map(String) : []
+    if (field === 'photo') {
+      const name = values[0] ?? ''
+      const owner = draft.product.photo?.name === name ? 'product' : draft.variants.find(v => v.photo?.name === name)?.key
+      put(owner ?? (step === null ? null : step), 'photo', problem.message, values)
+    } else if (VARIANT_INPUTS[field] === 'skus') {
+      const lower = values.map(value => value.toLowerCase())
+      const owners = draft.variants.filter(v => v.skus.some(row => lower.includes(row.sku.toLowerCase())))
+      if (owners.length) owners.forEach(v => put(v.key, 'skus', problem.message, values))
+      else put(typeof step === 'number' ? step : null, 'skus', problem.message, values)
+    } else {
+      put(step === null ? null : step, inputOf(step, field), problem.message)
+    }
+  } else if (problem.issues?.length) {
+    for (const issue of problem.issues) {
+      const loc = issue.loc.filter(part => part !== 'body' && part !== 'payload')
+      if (loc[0] === 'variants' && typeof loc[1] === 'number') {
+        put(draft.variants[loc[1]]?.key, VARIANT_INPUTS[String(loc[2] ?? '')], issue.msg)
+      } else {
+        const scope = step === null ? 'product' : step
+        put(scope, inputOf(scope, String(loc[0] ?? '')), issue.msg)
+      }
+    }
+  } else {
+    banner.push(problem.message)
+  }
+  return { placed, banner }
 }

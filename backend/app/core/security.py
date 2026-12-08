@@ -22,7 +22,7 @@ def verify_password(password: str, hashed: str) -> bool:
 
 # Argon2 costs ~150 ms of CPU. In async handlers run it in a worker thread (argon2 releases the GIL), so one
 # sign-in never freezes every other request on the event loop.
-_DUMMY_HASH = password_hash.hash("catalogai-timing-equaliser")
+_DUMMY_HASH = password_hash.hash("aiwarehouse-timing-equaliser")
 
 
 async def hash_password_async(password: str) -> str:
@@ -69,15 +69,15 @@ def create_access_token(user_id: UUID, session_id: UUID | None = None) -> str:
         "jti": str(sid),
         "iat": now,
         "exp": now + SESSION_TTL,
-        "iss": "catalogai",
-        "aud": "catalogai-api",
+        "iss": "aiwarehouse",
+        "aud": "aiwarehouse-api",
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 def decode_access_claims(token: str) -> dict:
     return jwt.decode(
         token, settings.jwt_secret, algorithms=[settings.jwt_algorithm],
-        issuer="catalogai", audience="catalogai-api",
+        issuer="aiwarehouse", audience="aiwarehouse-api",
     )
 
 def decode_access_token(token: str) -> UUID:

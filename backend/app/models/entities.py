@@ -176,11 +176,20 @@ class ProductPropsMerchantsSku(Base):
     prop: Mapped['ProductProp'] = relationship(back_populates='sku_rel')
 
 
+PRODUCT_STATUSES = ("draft", "in_stock", "out_of_stock")
+
+
+def initial_product_status(quantity: int) -> str:
+    """Status of a newly created product: In stock when it starts with units, otherwise Out of stock."""
+    return "in_stock" if quantity > 0 else "out_of_stock"
+
+
 class Product(Base):
     __tablename__ = "products"
     __table_args__ = (
         # Product lists are ordered newest first (created_at DESC, id DESC).
         Index("ix_products_created_id", "created_at", "id"),
+        CheckConstraint("status IN ('draft', 'in_stock', 'out_of_stock')", name="ck_products_status_allowed"),
     )
 
     id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -192,6 +201,8 @@ class Product(Base):
     # No application defaults: all product creation paths must supply both values.
     # price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     # quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Set by hand in Edit product: draft | in_stock | out_of_stock (PRODUCT_STATUSES). New products start
+    # as in_stock / out_of_stock from their quantity (initial_product_status).
     status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -348,6 +359,8 @@ class MerchantStockMovement(Base):
 
     id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
     stock_movement_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("stock_movements.id", ondelete="SET NULL"), nullable=True, index=True)
+    # The stock row (StockReceipt) the units were taken from, when the withdrawal was made from one row.
+    stock_receipt_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("stock_receipts.id", ondelete="SET NULL"), nullable=True, index=True)
     product_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("products.id", ondelete="SET NULL"), nullable=True, index=True)
     product_prop_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("product_props.id", ondelete="SET NULL"), nullable=True, index=True)
     merchant_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("merchants.id", ondelete="RESTRICT"), nullable=False, index=True)
@@ -376,10 +389,16 @@ class StockReceipt(Base):
     Stock In page (its unit price may differ from the variant price), ``adjustment`` is a quantity
     correction made while editing the variant (signed). Snapshots keep the row readable after the
     variant, product or merchant is deleted.
+
+    ``remaining_quantity`` is what is still in stock from this row: a withdrawal made from the row takes from it,
+    any other decrease (sales, negative corrections) takes from the oldest rows first. Rows with nothing left are
+    hidden on the Stock In and Stock Out pages (the ledger keeps them).
     """
     __tablename__ = "stock_receipts"
     __table_args__ = (
         CheckConstraint("quantity <> 0", name="ck_stock_receipts_nonzero_quantity"),
+        CheckConstraint("remaining_quantity >= 0 AND (remaining_quantity = 0 OR remaining_quantity <= quantity)", name="ck_stock_receipts_remaining_range"),
+        Index("ix_stock_receipts_open", "product_prop_id", "created_at", postgresql_where=text("remaining_quantity > 0")),
         CheckConstraint("unit_price >= 0", name="ck_stock_receipts_price_nonnegative"),
         CheckConstraint("receipt_type IN ('initial', 'stock_in', 'adjustment')", name="ck_stock_receipts_type_allowed"),
         Index("ix_stock_receipts_created_id", "created_at", "id"),
@@ -401,9 +420,41 @@ class StockReceipt(Base):
     color_hex: Mapped[str | None] = mapped_column(String(7), nullable=True)
     variant_quantity_before: Mapped[int] = mapped_column(Integer, nullable=False)
     variant_quantity_after: Mapped[int] = mapped_column(Integer, nullable=False)
+    remaining_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     actor_user_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
+
+
+class BackgroundJob(Base):
+    """History of one background job (Celery task): what ran, for which record, how it ended and how long it took.
+
+    The row id is the Celery task id. Rows are written by app/services/background_jobs.py (queued) and by the
+    worker's task signals (running / retrying / succeeded / failed); not shown in the dashboard.
+    """
+    __tablename__ = "background_jobs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued', 'running', 'retrying', 'succeeded', 'failed')", name="ck_background_jobs_status_allowed",
+        ),
+        Index("ix_background_jobs_status_queued", "status", "queued_at"),
+        Index("ix_background_jobs_resource", "resource_type", "resource_id"),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued")
+    runner: Mapped[str] = mapped_column(String(20), nullable=False, default="celery")  # celery | inline
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    result: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    resource_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    resource_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    actor_user_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ProductBarcode(Base):

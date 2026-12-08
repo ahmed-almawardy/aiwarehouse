@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Static verification for CatalogAI Academy, Atelier and Meridian themes."""
+"""Static verification for AI Warehouse Academy, Atelier and Meridian themes."""
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 def require(ok, message):
     if not ok: raise AssertionError(message)
 css=(ROOT/'app/assets/css/main.css').read_text(); control=(ROOT/'app/components/AppPreferencesControl.vue').read_text()
 messages=(ROOT/'app/i18n/messages.ts').read_text(); plugin=(ROOT/'app/plugins/preferences.ts').read_text()
-login=(ROOT/'app/pages/login.vue').read_text(); mobile=(ROOT/'mobile/catalogai_mobile/lib/core/app_theme.dart').read_text(); strings=(ROOT/'mobile/catalogai_mobile/lib/core/app_strings.dart').read_text()
-state=(ROOT/'mobile/catalogai_mobile/lib/services/app_state.dart').read_text()
+login=(ROOT/'app/pages/login.vue').read_text(); mobile=(ROOT/'mobile/aiwarehouse_mobile/lib/core/app_theme.dart').read_text(); strings=(ROOT/'mobile/aiwarehouse_mobile/lib/core/app_strings.dart').read_text()
+state=(ROOT/'mobile/aiwarehouse_mobile/lib/services/app_state.dart').read_text()
 for key,name in [('aurum','Academy'),('porcelain','Atelier'),('sapphire','Meridian')]:
     require(f'html[data-theme="{key}"]' in css, f'missing web palette {name}')
     require(f"value: '{key}'" in control, f'missing web selector {name}')

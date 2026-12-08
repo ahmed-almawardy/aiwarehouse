@@ -16,7 +16,7 @@ interface Envelope<T> { value: T; savedAt: number }
 
 const PREFIX = 'draft:'
 /** localStorage mirror written synchronously when the page is left (an IndexedDB write may not finish then). */
-const SYNC_PREFIX = 'catalogai-sync:'
+const SYNC_PREFIX = 'aiwarehouse-sync:'
 
 const hasBlob = (value: unknown): boolean =>
   value instanceof Blob || (value !== null && typeof value === 'object' && Object.values(value).some(hasBlob))

@@ -56,7 +56,7 @@ def _total(product):
 
 def _product(quantity=12):
     now = datetime.now(timezone.utc)
-    product = Product(id=uuid4(), name="Desk Lamp", status="active", created_at=now, updated_at=now)
+    product = Product(id=uuid4(), name="Desk Lamp", status="in_stock", created_at=now, updated_at=now)
     product.images = []
     product.barcodes = []
     prop = ProductProp(

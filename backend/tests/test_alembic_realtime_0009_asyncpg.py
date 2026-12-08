@@ -13,11 +13,11 @@ def test_realtime_0009_executes_trigger_ddl_as_individual_statements():
     source = read_or_skip(migration)
 
     # asyncpg rejects multiple top-level SQL commands in one prepared statement.
-    assert "DROP TRIGGER IF EXISTS trg_catalogai_realtime_notification_insert ON admin_notifications;\n        CREATE TRIGGER" not in source
-    assert "DROP TRIGGER IF EXISTS trg_catalogai_realtime_chat_message ON chat_messages;\n        CREATE TRIGGER" not in source
-    assert "DROP TRIGGER IF EXISTS trg_catalogai_realtime_conversation ON conversations;\n        CREATE TRIGGER" not in source
-    assert source.count("CREATE TRIGGER trg_catalogai_realtime_") == 3
-    assert source.count("DROP TRIGGER IF EXISTS trg_catalogai_realtime_") == 6
+    assert "DROP TRIGGER IF EXISTS trg_aiwarehouse_realtime_notification_insert ON admin_notifications;\n        CREATE TRIGGER" not in source
+    assert "DROP TRIGGER IF EXISTS trg_aiwarehouse_realtime_chat_message ON chat_messages;\n        CREATE TRIGGER" not in source
+    assert "DROP TRIGGER IF EXISTS trg_aiwarehouse_realtime_conversation ON conversations;\n        CREATE TRIGGER" not in source
+    assert source.count("CREATE TRIGGER trg_aiwarehouse_realtime_") == 3
+    assert source.count("DROP TRIGGER IF EXISTS trg_aiwarehouse_realtime_") == 6
 
 
 def test_fastapi_lifespan_does_not_run_alembic():
@@ -89,7 +89,7 @@ def test_disposable_ci_smoke_seeds_a_real_dev_account_and_logs_in():
     smoke_job = workflow.split("  system-smoke:", 1)[1]
     assert "scripts/configure_env.py --mode development" in smoke_job
     assert "scripts.seed_smoke_user" in smoke_job
-    assert "CATALOGAI_SMOKE_PASSWORD" in smoke_job
+    assert "AIWAREHOUSE_SMOKE_PASSWORD" in smoke_job
     smoke_script = read_or_skip(root / "scripts" / "system_smoke.py")
     assert '"/api/v1/auth/login"' in smoke_script
     assert '"/api/v1/auth/me"' in smoke_script

@@ -19,3 +19,7 @@
 **/.output
 **/.DS_Store
 **/*.log
+
+# Local Redis snapshot and Celery beat schedule
+**/dump.rdb
+**/celerybeat-schedule*

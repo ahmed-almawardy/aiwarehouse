@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CatalogAI premium finish — typography, depth, motion and chart chrome.
+   AI Warehouse premium finish — typography, depth, motion and chart chrome.
    Presentation only. Loaded after main.css and theme.css.
    ========================================================================== */
 
@@ -152,3 +152,42 @@ html[data-theme] [data-reka-popper-content-wrapper] [role="listbox"] { font-fami
 html[data-theme] input[type="file"] { color: var(--muted); font: inherit; font-size: 13px; }
 html[data-theme] input[type="file"]::file-selector-button { margin-inline-end: 12px; padding: 7px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 html[data-theme] input[type="file"]::file-selector-button:hover { border-color: var(--accent); color: var(--accent-text); }
+
+/* 9 · Motion for windows, menus and lists ----------------------------------
+   Short and quiet: windows fade in and lift, menu groups unfold, opened rows slide down, list rows arrive in a
+   light cascade. Everything here is switched off by the prefers-reduced-motion rule in section 7. */
+@keyframes motion-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes motion-lift { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes motion-drop { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+@keyframes motion-scale { from { opacity: 0; scale: .94; } to { opacity: 1; scale: 1; } }
+
+/* Windows: Add/Edit product, Add stock, withdraw, row details */
+html[data-theme] :is(.so-backdrop, .ld-backdrop, .inv-backdrop) { animation: motion-fade var(--dur-base) var(--ease-out) both; }
+html[data-theme] :is(.so-modal, .ld-modal, .inv-modal) { animation: motion-lift .32s var(--ease-out) both; }
+/* Switching tabs inside Add/Edit product */
+html[data-theme] .inv-modal :is(.inv-grid[role="tabpanel"], .inv-variant) { animation: motion-drop var(--dur-base) var(--ease-out) both; }
+
+/* Opened product rows (Stock In, Stock Out) and their stock records */
+html[data-theme] .so-batches { animation: motion-drop .32s var(--ease-out) both; }
+html[data-theme] .si-stock { animation: motion-drop var(--dur-base) var(--ease-out) both; }
+html[data-theme] .si-stock:nth-child(2) { animation-delay: 40ms; }
+html[data-theme] .si-stock:nth-child(3) { animation-delay: 80ms; }
+html[data-theme] .si-stock:nth-child(n+4) { animation-delay: 110ms; }
+
+/* Lists arrive in a light cascade (first rows only, so long lists are not slowed down) */
+html[data-theme] :is(.wd-row, .so-product) { animation: motion-drop var(--dur-base) var(--ease-out) both; }
+html[data-theme] :is(.wd-row, .so-product):nth-child(3) { animation-delay: 30ms; }
+html[data-theme] :is(.wd-row, .so-product):nth-child(4) { animation-delay: 60ms; }
+html[data-theme] :is(.wd-row, .so-product):nth-child(5) { animation-delay: 90ms; }
+html[data-theme] :is(.wd-row, .so-product):nth-child(6) { animation-delay: 120ms; }
+html[data-theme] :is(.wd-row, .so-product):nth-child(n+7) { animation-delay: 150ms; }
+
+/* Notices and the side menu */
+html[data-theme] :is(.so-notice, .page-notice, .wd-error, .so-error) { animation: motion-drop var(--dur-base) var(--ease-out) both; }
+.nav-group-enter-active, .nav-group-leave-active { transition: opacity var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out); }
+.nav-group-enter-from, .nav-group-leave-to { opacity: 0; transform: translateY(-6px); }
+html[data-theme] .admin-nav-link > span { transition: opacity var(--dur-base) var(--ease-out); }
+html[data-theme] .nav-collapsed .admin-nav-link svg { animation: motion-scale var(--dur-base) var(--ease-out) both; }
+
+/* Buttons give a small press */
+html[data-theme] :is(.so-primary, .so-withdraw, .add-product-button, .product-edit-button, .inv-status-option, .admin-sidebar-toggle):active { transform: scale(.97); }

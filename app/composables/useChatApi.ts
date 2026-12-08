@@ -59,7 +59,7 @@ export function useChatApi() {
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause)
       throw new Error(
-        `Cannot reach the CatalogAI API at ${url}. Check that FastAPI is running and ` +
+        `Cannot reach the AI Warehouse API at ${url}. Check that FastAPI is running and ` +
         `NUXT_PUBLIC_API_BASE points to an address reachable from this browser, and ` +
         `FastAPI FRONTEND_ORIGINS includes this frontend origin. (${reason})`
       )
@@ -83,7 +83,7 @@ export function useChatApi() {
       // The session cookie is HttpOnly and can only be revoked by the API.
       // The caller redirects to the login page with a retry marker so this is
       // retried as soon as the API becomes reachable again.
-      console.warn('CatalogAI server-side logout could not be confirmed:', cause)
+      console.warn('AI Warehouse server-side logout could not be confirmed:', cause)
       return false
     }
   }

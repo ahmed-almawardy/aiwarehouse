@@ -1,4 +1,4 @@
-name: catalogai
+name: aiwarehouse
 
 services:
   postgres:
@@ -30,6 +30,19 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # Queue for background jobs (append-only file, so queued jobs survive a restart).
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
   api:
     build:
       context: ./backend
@@ -40,6 +53,7 @@ services:
       DATABASE_URL: postgresql+asyncpg://aiw:${POSTGRES_PASSWORD}@postgres:5432/ai_warehouse
       LANGGRAPH_DATABASE_URL: postgresql://aiw:${POSTGRES_PASSWORD}@postgres:5432/ai_warehouse
       QDRANT_URL: http://qdrant:6333
+      CELERY_BROKER_URL: redis://redis:6379/0
       FRONTEND_ORIGINS: ${FRONTEND_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
       DATA_DIR: /app/data
     # Trust X-Forwarded-* only because this API is not host-published and the
@@ -56,12 +70,50 @@ services:
         condition: service_healthy
       qdrant:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
       interval: 15s
       timeout: 5s
       retries: 10
       start_period: 90s
+    restart: unless-stopped
+
+  # Background jobs (Celery): photo search indexing and media clean-up, plus the daily job-history prune (-B).
+  # Same image, settings and data folders as the API. Run one worker container (it also runs the schedule).
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    env_file:
+      - ./backend/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://aiw:${POSTGRES_PASSWORD}@postgres:5432/ai_warehouse
+      LANGGRAPH_DATABASE_URL: postgresql://aiw:${POSTGRES_PASSWORD}@postgres:5432/ai_warehouse
+      QDRANT_URL: http://qdrant:6333
+      CELERY_BROKER_URL: redis://redis:6379/0
+      DATA_DIR: /app/data
+    command: ["sh", "-c", "exec celery -A app.jobs.celery_app:celery_app worker -B --loglevel=INFO --concurrency=${CELERY_CONCURRENCY:-2} --schedule=/tmp/celerybeat-schedule"]
+    volumes:
+      - ./backend/data:/app/data
+      - model_cache:/models
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_healthy  # the API applies the migrations first
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.jobs.celery_app:celery_app inspect ping -d celery@$$HOSTNAME --timeout 10 >/dev/null || exit 1"]
+      interval: 60s
+      timeout: 20s
+      retries: 3
+      start_period: 60s
+    stop_grace_period: 60s
     restart: unless-stopped
 
   frontend:
@@ -115,8 +167,10 @@ services:
       retries: 10
     restart: unless-stopped
 
-  # Used on demand to issue/renew free public Let's Encrypt certificates.
+  # Used on demand to issue/renew Let's Encrypt certificates for the nginx container above (all-in-Docker setup).
   # Example: docker compose --profile certbot run --rm certbot certonly ...
+  # Running nginx and Nuxt on the instance instead? Use docker-compose.certbot.yml with
+  # scripts/certbot-issue.sh and scripts/certbot-renew.sh (see deploy/nginx/host/README.md).
   certbot:
     image: certbot/certbot:latest
     profiles: ["certbot"]
@@ -127,6 +181,7 @@ services:
 volumes:
   postgres_data:
   qdrant_data:
+  redis_data:
   model_cache:
   letsencrypt_data:
   certbot_webroot:

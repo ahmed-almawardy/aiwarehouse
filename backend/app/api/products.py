@@ -1,5 +1,4 @@
 import asyncio
-import shutil
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -17,7 +16,7 @@ from app.api.dependencies import (
 )
 from app.core.config import settings
 from app.db.session import get_db
-from app.models.entities import Product, ProductProp, ProductBarcode, ProductImage, User, Merchant
+from app.models.entities import Product, ProductProp, ProductBarcode, ProductImage, User, Merchant, initial_product_status
 from app.schemas import (
     InventoryProductIn, ProductCreate, ProductPropCreate, ProductPropUpdate, ProductStockReceive, ProductUpdate,
 )
@@ -29,7 +28,9 @@ from app.services.inventory import allocate_unassigned_stock, create_product_pro
 from app.services.product_aggregates import product_total_quantity
 from app.services.product_identity import DuplicateProductError, ensure_new_product_identity, find_same_product
 from app.services.storage import save_upload, public_media_url, copy_into_product_media
-from app.services.vector_search import index_image, search_image, delete_product_images
+from app.services.background_jobs import enqueue_job
+from app.services.field_errors import FieldValueError, value_error_detail
+from app.services.vector_search import search_image
 from app.services.image_match_scoring import filter_image_matches
 from app.services.product_command_rules import resolve_batch_color
 
@@ -213,7 +214,8 @@ async def create_product(
 
     await set_audit_actor(db, str(user.id))
     product = Product(
-        name=payload.name, merchant_from=merchant, description=payload.description, status="active",
+        name=payload.name, merchant_from=merchant, description=payload.description,
+        status=initial_product_status(int(payload.quantity or 0)),
         brand=payload.brand.strip() if payload.brand else None,
     )
     db.add(product)
@@ -260,11 +262,11 @@ _MAX_PHOTO_BYTES = 15 * 1024 * 1024
 async def _store_photo(upload: UploadFile, product_id: UUID, name: str, saved: list[Path]) -> Path:
     """Validate and copy one uploaded photo into the product's media folder (tracked for cleanup)."""
     if (upload.content_type or "").lower() not in _IMAGE_TYPES:
-        raise ValueError(f"{upload.filename or 'Photo'}: use a JPG, PNG or WebP image.")
+        raise FieldValueError(f"{upload.filename or 'Photo'}: use a JPG, PNG or WebP image.", field="photo", reason="photo_type", values=[upload.filename or ""])
     temporary = await save_upload(upload, private=True)
     try:
         if temporary.stat().st_size > _MAX_PHOTO_BYTES:
-            raise ValueError(f"{upload.filename or 'Photo'} is larger than 15 MB.")
+            raise FieldValueError(f"{upload.filename or 'Photo'} is larger than 15 MB.", field="photo", reason="photo_size", values=[upload.filename or ""])
         destination = copy_into_product_media(temporary, str(product_id), name)
     finally:
         temporary.unlink(missing_ok=True)
@@ -294,7 +296,10 @@ async def create_inventory_product(
     await _reject_duplicate(db, data.name, data.brand)
 
     await set_audit_actor(db, str(user.id))
-    product = Product(name=data.name, brand=data.brand, description=data.description, status="active")
+    product = Product(
+        name=data.name, brand=data.brand, description=data.description,
+        status=initial_product_status(sum(variant.quantity for variant in data.variants)),
+    )
     db.add(product)
     saved: list[Path] = []
     created_props: list[ProductProp] = []
@@ -319,13 +324,13 @@ async def create_inventory_product(
         for path in saved:  # no orphan files when anything fails
             path.unlink(missing_ok=True)
         if isinstance(exc, ValueError):
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            raise HTTPException(status_code=422, detail=value_error_detail(exc)) from exc
         if isinstance(exc, IntegrityError):
             raise HTTPException(status_code=409, detail="A SKU or barcode is already used by another product.") from exc
         raise
     created = await _load_product(db, str(product.id))
     if created is not None:
-        await index_product_images(created)  # best effort: the catalog record is already committed
+        await index_product_images(db, created, actor_user_id=user.id)  # background job; the record is committed
     return {
         "product": serialize_product(created) if created else None,
         "created_batch_ids": [str(prop.id) for prop in created_props],
@@ -532,7 +537,7 @@ async def add_product_prop(
         await db.refresh(prop)
     except ValueError as exc:
         await db.rollback()
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail=value_error_detail(exc)) from exc
     refreshed = await _load_product(db, str(product_id))
     prop_data = next((row for row in (serialize_product(refreshed) or {}).get("product_props", []) if row["id"] == str(prop.id)), None)
     return {"product_prop": prop_data, "product": serialize_product(refreshed) if refreshed else None}
@@ -562,7 +567,7 @@ async def edit_product_prop(
         await db.commit()
     except ValueError as exc:
         await db.rollback()
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail=value_error_detail(exc)) from exc
     refreshed = await _load_product(db, str(product_id))
     serialized = serialize_product(refreshed) if refreshed else None
     prop_data = next((row for row in (serialized or {}).get("product_props", []) if row["id"] == str(prop_id)), None)
@@ -584,11 +589,11 @@ async def delete_product(
     await db.delete(product)
     await db.commit()
 
-    # Keep the vector index and filesystem in sync with the catalog deletion.
-    await asyncio.to_thread(delete_product_images, str(product_id))
-    shutil.rmtree(product_dir, ignore_errors=True)
-    for path in barcode_paths:
-        path.unlink(missing_ok=True)
+    # Photos, barcode files and search vectors are removed by a background job.
+    await enqueue_job(db, "products.delete_media", {
+        "product_id": str(product_id), "product_dir": str(product_dir),
+        "file_paths": [str(path) for path in barcode_paths],
+    }, resource=("product", product_id), actor_user_id=user.id)
     return None
 
 
@@ -608,13 +613,7 @@ async def add_product_image(
     db.add(image)
     await db.commit()
     await db.refresh(image)
-    await asyncio.to_thread(
-        index_image,
-        image_id=str(image.id),
-        product_id=str(product.id),
-        image_path=str(destination),
-        image_type="original",
-    )
+    await index_product_images(db, product, image_ids=[str(image.id)], actor_user_id=user.id)
     return {"image_id": str(image.id), "url": public_media_url(destination)}
 
 

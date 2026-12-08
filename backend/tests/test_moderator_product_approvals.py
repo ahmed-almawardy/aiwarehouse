@@ -70,7 +70,7 @@ def test_alembic_revisions_add_approval_schema_and_keep_product_notifications_su
     assert '"product_creation_requests"' in approval_source
     assert "is_superadmin" in approval_source
     assert "app.suppress_product_notifications" in trigger_source
-    assert "CREATE TRIGGER trg_catalogai_product_notifications" in trigger_source
+    assert "CREATE TRIGGER trg_aiwarehouse_product_notifications" in trigger_source
 
 
 def test_submit_request_notifies_every_superadmin_with_full_draft_payload(tmp_path, monkeypatch):

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location("catalogai_env_config", ROOT / "scripts" / "configure_env.py")
+SPEC = importlib.util.spec_from_file_location("aiwarehouse_env_config", ROOT / "scripts" / "configure_env.py")
 assert SPEC and SPEC.loader
 configure_env = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(configure_env)

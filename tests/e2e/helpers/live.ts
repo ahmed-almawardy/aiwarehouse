@@ -16,7 +16,7 @@ export const skipUnlessLive = () =>
   test.skip(!LIVE.password || !LIVE.admin, 'Set E2E_ADMIN_EMAIL and E2E_PASSWORD (and run the API) to run the live tests')
 
 export async function signIn(page: Page, email: string, locale: 'en' | 'ar' = 'en') {
-  await page.context().addCookies([{ name: 'catalogai_locale', value: locale, url: test.info().project.use.baseURL || 'http://127.0.0.1:3000' }])
+  await page.context().addCookies([{ name: 'aiwarehouse_locale', value: locale, url: test.info().project.use.baseURL || 'http://127.0.0.1:3000' }])
   await page.goto('/login')
   await page.locator('#email').fill(email)
   await page.locator('#password').fill(LIVE.password)

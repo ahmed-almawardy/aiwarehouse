@@ -2,12 +2,14 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, ImageOff, LoaderCircle, Lock, PackageOpen, RefreshCw, Search, X } from '@lucide/vue'
 import AdminShell from '../../components/AdminShell.vue'
+import MiniPager from '../../components/common/MiniPager.vue'
 import { useAdminApi, type AdminCurrentUser, type AdminProduct, type MerchantSku, type ProductPropBatch } from '../../composables/useAdminApi'
+import { useStockRows } from '../../composables/useStockRows'
 import { useCurrentUser } from '../../composables/useCurrentUser'
 import { useAppPreferences } from '../../composables/useAppPreferences'
 import { useAutosave } from '../../composables/useAutosave'
 
-useSeoMeta({ title: 'Stock In · CatalogAI', description: 'Add new stock to a product variant, received from one of its merchants.' })
+useSeoMeta({ title: 'Stock In · AI Warehouse', description: 'Add new stock to a product variant, received from one of its merchants.' })
 
 type VariantRef = { product: AdminProduct; batch: ProductPropBatch }
 
@@ -32,6 +34,12 @@ const form = ref({ merchantId: '', quantity: '', price: '', note: '' })
 const formError = ref('')
 const saving = ref(false)
 let searchTimer: ReturnType<typeof setTimeout> | undefined
+/** Each variant's stock rows that still hold units (opening stock, every Add stock), newest first, paged;
+ *  a row withdrawn (or sold) to 0 is no longer listed. The product's variants are paged too. */
+const stock = useStockRows()
+const newRowId = ref<string | null>(null)
+const detail = ref<VariantRef | null>(null) // read-only variant info window
+const typeLabel = { initial: 'receiptInitial', stock_in: 'receiptStockIn', adjustment: 'receiptAdjustment' } as const
 
 const canStockIn = computed(() => ['admin', 'dev'].includes(user.value?.role || ''))
 const totalPages = computed(() => (total.value === null ? page.value + (hasMore.value ? 2 : 1) : Math.max(1, Math.ceil(total.value / pageSize))))
@@ -50,6 +58,11 @@ function variantMerchants(batch: ProductPropBatch): MerchantSku[] {
     seen.add(entry.merchant_id)
     return true
   })
+}
+const rowsOf = (batch: ProductPropBatch) => stock.rows[batch.id]
+const signed = (value: number) => (value > 0 ? '+' : '') + formatNumber(value)
+function formatDate(value?: string | null) {
+  return value ? new Intl.DateTimeFormat(intlLocale.value, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—'
 }
 function shortText(text?: string | null, size = 14) {
   const letters = [...(text || '').trim()]
@@ -105,6 +118,12 @@ watch(search, () => {
   searchTimer = setTimeout(() => { page.value = 0; void loadProducts() }, 300)
 })
 
+function toggleProduct(product: AdminProduct) {
+  expandedId.value = expandedId.value === product.id ? null : product.id
+  if (expandedId.value) void stock.loadVisible(product)
+}
+const expandedProduct = () => products.value.find(item => item.id === expandedId.value)
+
 function goToPage(next: number) {
   if (next < 0 || next >= totalPages.value || next === page.value) return
   page.value = next
@@ -141,6 +160,8 @@ async function confirmStockIn() {
     if (index >= 0 && result.product) products.value.splice(index, 1, result.product)
     notice.value = t('stockInSuccess').replace('{count}', formatNumber(quantity)).replace('{merchant}', merchant.merchant_name || '')
     target.value = null
+    newRowId.value = result.receipt.id // the new stock row is highlighted (newest first: page 1)
+    await stock.load(batch.id, 0)
   } catch (cause) {
     formError.value = cause instanceof Error ? cause.message : t('stockInFailed')
   } finally {
@@ -151,14 +172,21 @@ async function confirmStockIn() {
 function closeStockIn() {
   if (!saving.value) target.value = null
 }
-const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') closeStockIn() }
-const handleProductsChanged = () => { if (!saving.value) void loadProducts(true) }
+const closeOnEscape = (event: KeyboardEvent) => {
+  if (event.key !== 'Escape') return
+  if (target.value) closeStockIn()
+  else detail.value = null
+}
+const handleProductsChanged = () => {
+  if (saving.value) return
+  void loadProducts(true).then(() => { const product = expandedProduct(); if (product) void stock.loadVisible(product) })
+}
 const handleMerchantsChanged = () => { void loadMerchants() }
 
 onMounted(async () => {
   window.addEventListener('keydown', closeOnEscape)
-  window.addEventListener('catalogai:products-changed', handleProductsChanged)
-  window.addEventListener('catalogai:merchants-changed', handleMerchantsChanged)
+  window.addEventListener('aiwarehouse:products-changed', handleProductsChanged)
+  window.addEventListener('aiwarehouse:merchants-changed', handleMerchantsChanged)
   try { user.value = await currentUser.load() } catch { user.value = null }
   if (!canStockIn.value) { error.value = t('stockInAdminDevOnly'); loading.value = false; return }
   await pageDraft.ready
@@ -169,8 +197,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   clearTimeout(searchTimer)
   window.removeEventListener('keydown', closeOnEscape)
-  window.removeEventListener('catalogai:products-changed', handleProductsChanged)
-  window.removeEventListener('catalogai:merchants-changed', handleMerchantsChanged)
+  window.removeEventListener('aiwarehouse:products-changed', handleProductsChanged)
+  window.removeEventListener('aiwarehouse:merchants-changed', handleMerchantsChanged)
 })
 </script>
 
@@ -203,9 +231,9 @@ onBeforeUnmount(() => {
 
       <template v-else>
         <article v-for="product in products" :key="product.id" class="so-product" :class="{ open: expandedId === product.id }">
-          <button type="button" class="so-product-row si-product-grid" :aria-expanded="expandedId === product.id" :aria-controls="`variants-${product.id}`" @click="expandedId = expandedId === product.id ? null : product.id">
+          <button type="button" class="so-product-row si-product-grid" :aria-expanded="expandedId === product.id" :aria-controls="`variants-${product.id}`" @click="toggleProduct(product)">
             <span class="so-thumb">
-              <img v-if="productImage(product)" :src="productImage(product)" :alt="product.name" loading="lazy">
+              <img v-if="productImage(product)" v-lightbox="`product-${product.id}`" :title="t('lightboxHint')" :src="productImage(product)" :alt="product.name" loading="lazy">
               <ImageOff v-else :size="18" />
             </span>
             <span class="so-title"><strong dir="auto">{{ product.name }}</strong><small dir="auto">{{ product.brand || '—' }}</small></span>
@@ -215,7 +243,10 @@ onBeforeUnmount(() => {
           </button>
 
           <div v-if="expandedId === product.id" :id="`variants-${product.id}`" class="so-batches">
-            <header class="so-batches-title"><strong>{{ t('variants') }}</strong><small>{{ t('stockInHint') }}</small></header>
+            <header class="so-batches-title">
+              <strong>{{ t('variants') }} ({{ formatNumber(product.product_props.length) }})</strong><small>{{ t('stockInHint') }}</small>
+              <MiniPager class="so-pager-inline" :page="stock.variantPage[product.id] ?? 0" :pages="stock.variantPages(product)" :label="t('variants')" @update:page="stock.showVariantPage(product, $event)" />
+            </header>
             <p v-if="!product.product_props.length" class="so-state small">{{ t('noProductBatches') }}</p>
             <template v-else>
               <div class="so-head si-variant-grid" aria-hidden="true">
@@ -227,9 +258,18 @@ onBeforeUnmount(() => {
                 <span>{{ t('variantMerchants') }}</span>
                 <span />
               </div>
-              <div v-for="batch in product.product_props" :key="batch.id" class="so-batch si-variant si-variant-grid">
+              <template v-for="batch in stock.visibleVariants(product)" :key="batch.id">
+              <div
+                class="so-batch si-variant si-variant-grid"
+                role="button"
+                tabindex="0"
+                :aria-label="`${t('variantDetails')}: ${batch.color_name}`"
+                @click="detail = { product, batch }"
+                @keydown.enter.self.prevent="detail = { product, batch }"
+                @keydown.space.self.prevent="detail = { product, batch }"
+              >
                 <span class="so-thumb small" :class="{ fallback: !batch.photo_url }">
-                  <img v-if="variantImage(product, batch)" :src="variantImage(product, batch)" :alt="batch.color_name" loading="lazy">
+                  <img v-if="variantImage(product, batch)" v-lightbox="`product-${product.id}`" :title="t('lightboxHint')" :src="variantImage(product, batch)" :alt="batch.color_name" loading="lazy">
                   <ImageOff v-else :size="15" />
                 </span>
                 <span class="so-cell so-strong" :data-label="t('quantity')">{{ formatNumber(batch.quantity) }}</span>
@@ -241,11 +281,32 @@ onBeforeUnmount(() => {
                   <span v-if="!batch.merchant_skus?.length" class="so-muted">—</span>
                 </span>
                 <span class="so-action">
-                  <button type="button" class="so-withdraw" :title="t('addStockTitle')" @click="openStockIn(product, batch)">
+                  <button type="button" class="so-withdraw" :title="t('addStockTitle')" @click.stop="openStockIn(product, batch)">
                     <PackageOpen :size="15" />{{ t('addStock') }}
                   </button>
                 </span>
               </div>
+              <!-- This variant's stock rows that still hold units: one row per stock received -->
+              <div class="si-stocks" :aria-label="`${t('stockRecords')}: ${batch.color_name}`">
+                <p class="si-stocks-title">
+                  <strong>{{ t('stockRecords') }} ({{ formatNumber(rowsOf(batch)?.total ?? 0) }})</strong>
+                  <span v-if="rowsOf(batch)?.total">{{ t('rowsInStock') }}: {{ formatNumber(rowsOf(batch)!.remaining) }}</span>
+                  <MiniPager class="so-pager-inline" :page="rowsOf(batch)?.page ?? 0" :pages="stock.pages(batch.id)" :label="t('stockRecords')" @update:page="stock.load(batch.id, $event)" />
+                </p>
+                <p v-if="!rowsOf(batch) || (rowsOf(batch)!.loading && !rowsOf(batch)!.items.length)" class="so-muted si-stock-empty"><LoaderCircle class="spin" :size="13" /> {{ t('loading') }}</p>
+                <p v-else-if="!rowsOf(batch)!.items.length" class="so-muted si-stock-empty">{{ t('noOpenStockRows') }}</p>
+                <ol v-else :class="{ busy: rowsOf(batch)!.loading }">
+                  <li v-for="row in rowsOf(batch)!.items" :key="row.id" class="si-stock" :class="{ fresh: row.id === newRowId }">
+                    <span class="si-stock-date"><time :datetime="row.received_at || undefined">{{ formatDate(row.received_at) }}</time><small v-if="row.received_by" dir="ltr">{{ row.received_by }}</small></span>
+                    <small class="si-type" :class="row.receipt_type">{{ t(typeLabel[row.receipt_type]) }}</small>
+                    <span class="si-stock-merchant"><bdi>{{ row.merchant_name || '—' }}</bdi><code v-if="row.sku" dir="ltr">{{ row.sku }}</code></span>
+                    <span class="si-qty"><b dir="ltr">{{ signed(row.quantity) }}</b><small v-if="row.remaining_quantity < row.quantity">{{ t('rowLeft').replace('{count}', formatNumber(row.remaining_quantity)) }}</small></span>
+                    <span>× {{ formatMoney(row.unit_price, row.currency) }}</span>
+                    <strong>{{ formatMoney(row.total, row.currency) }}</strong>
+                  </li>
+                </ol>
+              </div>
+              </template>
             </template>
           </div>
         </article>
@@ -261,6 +322,40 @@ onBeforeUnmount(() => {
     </section>
 
     <Teleport to="body">
+      <!-- Read-only variant details -->
+      <div v-if="detail" class="so-backdrop" @click.self="detail = null">
+        <section class="so-modal so-detail" role="dialog" aria-modal="true" aria-labelledby="si-detail-title">
+          <header>
+            <div><p dir="auto">{{ detail.product.name }}</p><h2 id="si-detail-title">{{ t('variantDetails') }}</h2></div>
+            <button type="button" class="so-icon-button" :aria-label="t('cancel')" @click="detail = null"><X :size="18" /></button>
+          </header>
+          <div class="so-detail-body">
+            <figure class="so-detail-image">
+              <img v-if="variantImage(detail.product, detail.batch)" v-lightbox :title="t('lightboxHint')" :src="variantImage(detail.product, detail.batch)" :alt="detail.batch.color_name">
+              <ImageOff v-else :size="30" />
+            </figure>
+            <dl class="so-facts">
+              <div><dt>{{ t('product') }}</dt><dd dir="auto">{{ detail.product.name }}</dd></div>
+              <div><dt>{{ t('color') }}</dt><dd class="so-color"><i :style="{ backgroundColor: detail.batch.color_hex }" />{{ detail.batch.color_name }} <code>{{ detail.batch.color_hex }}</code></dd></div>
+              <div><dt>{{ t('currentQuantity') }}</dt><dd>{{ formatNumber(detail.batch.quantity) }} {{ t('units') }}</dd></div>
+              <div><dt>{{ t('price') }}</dt><dd>{{ formatMoney(detail.batch.price, detail.batch.currency) }}</dd></div>
+              <div><dt>{{ t('stockRecords') }}</dt><dd>{{ formatNumber(rowsOf(detail.batch)?.total ?? 0) }}</dd></div>
+              <div><dt>{{ t('rowsInStock') }}</dt><dd>{{ formatNumber(rowsOf(detail.batch)?.remaining ?? 0) }} {{ t('units') }}</dd></div>
+              <div><dt>{{ t('lastStockIn') }}</dt><dd>{{ formatDate(rowsOf(detail.batch)?.page === 0 ? rowsOf(detail.batch)?.items[0]?.received_at : null) }}</dd></div>
+              <div><dt>{{ t('createdAt') }}</dt><dd>{{ formatDate(detail.batch.created_at) }}</dd></div>
+              <div class="wide"><dt>{{ t('description') }}</dt><dd class="so-pre" dir="auto">{{ detail.batch.description || '—' }}</dd></div>
+              <div class="wide">
+                <dt>{{ t('variantMerchants') }}</dt>
+                <dd><span v-for="entry in detail.batch.merchant_skus || []" :key="entry.sku" class="si-chip"><bdi>{{ entry.merchant_name || '—' }}</bdi><code>{{ entry.sku }}</code></span><span v-if="!detail.batch.merchant_skus?.length">—</span></dd>
+              </div>
+            </dl>
+          </div>
+          <footer class="si-detail-footer">
+            <button type="button" class="so-primary" @click="openStockIn(detail.product, detail.batch); detail = null"><PackageOpen :size="15" />{{ t('addStock') }}</button>
+          </footer>
+        </section>
+      </div>
+
       <div v-if="target" class="so-backdrop" @click.self="closeStockIn">
         <section class="so-modal" role="dialog" aria-modal="true" aria-labelledby="si-title">
           <header>
@@ -313,7 +408,9 @@ onBeforeUnmount(() => {
 <style scoped>
 .si-product-grid { display: grid; grid-template-columns: 52px minmax(0, 2.6fr) 100px 110px 24px; gap: 14px; align-items: center; }
 .si-variant-grid { display: grid; grid-template-columns: 44px 70px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr) auto; gap: 12px; align-items: center; }
-.si-variant { cursor: default; }
+.si-variant { cursor: pointer; }
+.si-variant:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.si-detail-footer { display: flex; justify-content: flex-end; padding: 0 22px 20px; }
 .si-merchants { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .si-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel-2); font-size: 12px; }
 .si-chip code { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

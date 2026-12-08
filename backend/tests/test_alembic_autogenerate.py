@@ -27,7 +27,7 @@ def test_revision_graph_has_one_head_and_contains_schema_revisions():
     config = Config(str(BACKEND / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["20261208_0015"]
+    assert scripts.get_heads() == ["20261208_0019"]
     revisions = {revision.revision for revision in scripts.walk_revisions()}
     assert {
         "20261122_0001", "20261122_0002", "20261122_0003", "20261122_0004",
@@ -52,7 +52,7 @@ def _portable_copy(source_metadata: MetaData) -> MetaData:
     return copied
 
 
-def test_autogenerate_detects_a_new_column_in_catalogai_orm_metadata():
+def test_autogenerate_detects_a_new_column_in_aiwarehouse_orm_metadata():
     """Exercise Alembic's comparison engine against the project's ORM tables."""
     engine = create_engine("sqlite:///:memory:")
     database_metadata = _portable_copy(Base.metadata)
@@ -102,15 +102,15 @@ def test_legacy_data_migration_uses_alembic_operations_and_sqlalchemy_core():
 
 def test_latest_revision_reinstalls_product_notification_trigger_for_existing_0002_databases():
     revision = (BACKEND / "alembic" / "versions" / "20261122_0004_product_audit_triggers.py").read_text(encoding="utf-8")
-    assert "CREATE OR REPLACE FUNCTION catalogai_notify_product_change()" in revision
-    assert "CREATE TRIGGER trg_catalogai_product_notifications" in revision
-    assert "DROP TRIGGER IF EXISTS trg_catalogai_product_notifications ON products" in revision
+    assert "CREATE OR REPLACE FUNCTION aiwarehouse_notify_product_change()" in revision
+    assert "CREATE TRIGGER trg_aiwarehouse_product_notifications" in revision
+    assert "DROP TRIGGER IF EXISTS trg_aiwarehouse_product_notifications ON products" in revision
 
 
 def test_frozen_baseline_contains_all_preapproval_orm_tables_and_columns():
     import ast
 
-    baseline = ast.parse((BACKEND / "alembic" / "versions" / "20261122_0001_catalogai_baseline.py").read_text(encoding="utf-8"))
+    baseline = ast.parse((BACKEND / "alembic" / "versions" / "20261122_0001_aiwarehouse_baseline.py").read_text(encoding="utf-8"))
     created = {}
     for node in ast.walk(baseline):
         if not isinstance(node, ast.If) or not isinstance(node.test, ast.Compare):
@@ -142,7 +142,7 @@ def test_frozen_baseline_contains_all_preapproval_orm_tables_and_columns():
     expected_tables = set(Base.metadata.tables) - {
         "product_creation_requests", "internal_chat_rooms", "internal_chat_messages",
         # Added by later revisions (0011-0013, 0015 and 69423ddd5a4f).
-        "merchant_stock_movements", "call_rooms", "call_participants", "call_signals", "prop_merchant_sku", "stock_receipts",
+        "merchant_stock_movements", "call_rooms", "call_participants", "call_signals", "prop_merchant_sku", "stock_receipts", "background_jobs",
     }
     assert set(created) == expected_tables
     for table_name in expected_tables:
@@ -174,8 +174,8 @@ def test_websocket_realtime_migration_uses_one_ddl_command_per_execute():
     assert upgrade_source.count("CREATE TRIGGER") == 3
     # Every DROP and CREATE is a distinct Alembic execution call.
     assert upgrade_source.count("op.execute(sa.text(") >= 8
-    assert "DROP TRIGGER IF EXISTS trg_catalogai_realtime_notification_insert ON admin_notifications;\n        CREATE TRIGGER" not in revision
-    assert "DROP TRIGGER IF EXISTS trg_catalogai_realtime_chat_message ON chat_messages;\n        CREATE TRIGGER" not in revision
+    assert "DROP TRIGGER IF EXISTS trg_aiwarehouse_realtime_notification_insert ON admin_notifications;\n        CREATE TRIGGER" not in revision
+    assert "DROP TRIGGER IF EXISTS trg_aiwarehouse_realtime_chat_message ON chat_messages;\n        CREATE TRIGGER" not in revision
 
 
 def test_latest_stock_sale_price_migration_backfills_existing_rows():

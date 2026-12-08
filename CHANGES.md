@@ -1,4 +1,4 @@
-# CatalogAI — working rules
+# AI Warehouse — working rules
 
 - **UI work:** read and follow [`DESIGN.md`](DESIGN.md) (identity, tokens, RTL, motion, permissions, glossary, definition of done).
   Keep new UI consistent with it, and update it in the same change when the identity evolves.

@@ -172,6 +172,8 @@ export interface AdminProduct {
 export interface BatchWithdrawal {
   id: string
   stock_movement_id: string | null
+  /** The stock row the units were taken from (Stock Out), if any. */
+  stock_receipt_id?: string | null
   product_id: string | null
   product_prop_id: string | null
   product_name: string
@@ -231,6 +233,8 @@ export interface MerchantReceipt {
   color_name: string | null
   color_hex: string | null
   description: string | null
+  /** What is still in stock from this row (0 once withdrawn or sold: hidden on Stock In / Stock Out). */
+  remaining_quantity: number
   variant_quantity_before: number
   variant_quantity_after: number
   /** The variant's quantity now (null once the variant is deleted). */
@@ -246,7 +250,7 @@ export interface MerchantReceiptsResponse {
   limit: number
   offset: number
   has_more: boolean
-  totals: Array<{ currency: string; receipts: number; quantity: number; amount: string }>
+  totals: Array<{ currency: string; receipts: number; quantity: number; amount: string; remaining: number }>
 }
 export interface AdminMerchant {
   id: string
@@ -346,7 +350,7 @@ export function useAdminApi() {
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause)
       throw new Error(
-        `Cannot reach the CatalogAI API at ${url}. Check that FastAPI is running, ` +
+        `Cannot reach the AI Warehouse API at ${url}. Check that FastAPI is running, ` +
         `NUXT_PUBLIC_API_BASE is reachable from this browser, and FRONTEND_ORIGINS allows this frontend. (${reason})`
       )
     }
@@ -504,7 +508,7 @@ export function useAdminApi() {
     return realtimeRequest<{ created_batch_ids: string[]; product: AdminProduct }>('products.copy_batches', { product_id: productId, items })
   }
 
-  function withdrawBatch(productId: string, propId: string, payload: { merchant_id: string; quantity?: number; note?: string }) {
+  function withdrawBatch(productId: string, propId: string, payload: { merchant_id: string; quantity?: number; receipt_id?: string; note?: string }) {
     return realtimeRequest<{ withdrawal: BatchWithdrawal; product: AdminProduct }>('products.withdraw_batch', { product_id: productId, product_prop_id: propId, ...payload })
   }
 
@@ -513,9 +517,11 @@ export function useAdminApi() {
     return realtimeRequest<{ receipt: MerchantReceipt; product: AdminProduct }>('products.stock_in', { product_id: productId, product_prop_id: propId, ...payload })
   }
 
-  function getReceipts(params: { search?: string; merchantId?: string; limit?: number; offset?: number } = {}) {
+  /** Stock-ins, newest first. `productPropId` + `openOnly`: one variant's stock rows that still hold units. */
+  function getReceipts(params: { search?: string; merchantId?: string; productId?: string; productPropId?: string; openOnly?: boolean; limit?: number; offset?: number } = {}) {
     return realtimeRequest<MerchantReceiptsResponse>('products.receipts', {
-      search: params.search || undefined, merchant_id: params.merchantId || undefined,
+      search: params.search || undefined, merchant_id: params.merchantId || undefined, product_id: params.productId || undefined,
+      product_prop_id: params.productPropId || undefined, open_only: params.openOnly || undefined,
       limit: params.limit ?? 25, offset: params.offset ?? 0,
     })
   }
@@ -566,7 +572,7 @@ export function useAdminApi() {
       return true
     } catch (cause) {
       // The cookie is HttpOnly; defer revocation to the login-page retry flow.
-      console.warn('CatalogAI server-side logout could not be confirmed:', cause)
+      console.warn('AI Warehouse server-side logout could not be confirmed:', cause)
       return false
     }
   }

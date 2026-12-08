@@ -4,14 +4,14 @@ from pathlib import Path
 def test_product_notification_trigger_is_a_versioned_alembic_revision():
     versions = Path(__file__).parents[1] / "alembic" / "versions"
     source = (versions / "20261122_0004_product_audit_triggers.py").read_text(encoding="utf-8")
-    assert "catalogai_notify_product_change" in source
+    assert "aiwarehouse_notify_product_change" in source
     assert "product.created" in source
     assert "product.out_of_stock" in source
     assert "product.sold" in source
     assert "admin_notifications" in source
     assert "users.role IN ('admin', 'dev', 'moderator', 'normal')" in source
     assert "AFTER INSERT OR UPDATE OF quantity ON products" in source
-    assert "op.create_table" in (versions / "20261122_0001_catalogai_baseline.py").read_text(encoding="utf-8")
+    assert "op.create_table" in (versions / "20261122_0001_aiwarehouse_baseline.py").read_text(encoding="utf-8")
     assert not (Path(__file__).parents[1] / "app" / "db" / "migrations.py").exists()
 
 

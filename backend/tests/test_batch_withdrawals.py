@@ -47,8 +47,8 @@ async def world():
         noon = Merchant(id=uuid4(), name="Noon", slug="noon", merchant_type="marketplace")
         jumia = Merchant(id=uuid4(), name="Jumia", slug="jumia", merchant_type="marketplace")
         closed = Merchant(id=uuid4(), name="Closed Shop", slug="closed", merchant_type="dealer", is_active=False)
-        product = Product(id=uuid4(), name="Galaxy S26", status="active")
-        other = Product(id=uuid4(), name="Pixel 11", status="active")
+        product = Product(id=uuid4(), name="Galaxy S26", status="in_stock")
+        other = Product(id=uuid4(), name="Pixel 11", status="in_stock")
         db.add_all([noon, jumia, closed, product, other])
         await db.flush()
         white = ProductProp(id=uuid4(), product_id=product.id, price=Decimal("100"), quantity=10, color_name="White",

@@ -17,7 +17,7 @@ from sqlalchemy.engine import make_url
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
-DASHBOARD_EVENTS_CHANNEL = "catalogai_dashboard_events"
+DASHBOARD_EVENTS_CHANNEL = "aiwarehouse_dashboard_events"
 _ALLOWED_AUDIENCES = {"dashboard", "admins", "recipient", "owner"}
 
 
@@ -50,7 +50,7 @@ class DashboardEventHub:
             self._subscribers.add(queue)
             self._wake.set()
             if self._task is None or self._task.done():
-                self._task = asyncio.create_task(self._run(), name="catalogai-dashboard-listener")
+                self._task = asyncio.create_task(self._run(), name="aiwarehouse-dashboard-listener")
         try:
             await asyncio.wait_for(self._connected.wait(), timeout=8)
         except Exception as exc:

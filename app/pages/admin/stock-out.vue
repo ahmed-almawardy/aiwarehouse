@@ -2,16 +2,21 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, ImageOff, LoaderCircle, PackageMinus, RefreshCw, Search, X } from '@lucide/vue'
 import AdminShell from '../../components/AdminShell.vue'
+import MiniPager from '../../components/common/MiniPager.vue'
 import { prefetchOnIdle } from '../../utils/prefetchOnIdle'
 import type { EntityAutocompleteItem } from '~/types/catalog'
-import { useAdminApi, type AdminCurrentUser, type AdminMerchant, type AdminProduct, type ProductPropBatch } from '../../composables/useAdminApi'
+import { useAdminApi, type AdminCurrentUser, type AdminMerchant, type AdminProduct, type MerchantReceipt, type ProductPropBatch } from '../../composables/useAdminApi'
+import { useStockRows } from '../../composables/useStockRows'
+import { useMerchantsStore } from '../../stores/merchants'
 import { useCurrentUser } from '../../composables/useCurrentUser'
 import { useAppPreferences } from '../../composables/useAppPreferences'
 import { useAutosave } from '../../composables/useAutosave'
 
-useSeoMeta({ title: 'Stock Out · CatalogAI', description: 'Open product batches and withdraw them to merchants.' })
+useSeoMeta({ title: 'Stock Out · AI Warehouse', description: 'Open product batches and withdraw them to merchants.' })
 
 type BatchRef = { product: AdminProduct; batch: ProductPropBatch }
+/** A withdrawal comes out of one stock row (`row`); a variant with no stock rows (older stock) is withdrawn as a whole. */
+type WithdrawRef = BatchRef & { row?: MerchantReceipt | null }
 
 const api = useAdminApi()
 const currentUser = useCurrentUser() // shared signed-in user (useState): one request per page load
@@ -30,7 +35,10 @@ const notice = ref('')
 const expandedId = ref<string | null>(null)
 const merchants = ref<AdminMerchant[]>([])
 const detail = ref<BatchRef | null>(null)
-const target = ref<BatchRef | null>(null)
+const target = ref<WithdrawRef | null>(null)
+/** Each variant's stock rows that still hold units, paged (a row withdrawn to 0 is no longer listed); variants are paged too. */
+const stock = useStockRows()
+const typeLabel = { initial: 'receiptInitial', stock_in: 'receiptStockIn', adjustment: 'receiptAdjustment' } as const
 const form = ref({ merchantName: '', merchantId: null as string | null, quantity: '' })
 const formError = ref('')
 const saving = ref(false)
@@ -47,6 +55,15 @@ const merchantOptions = computed<EntityAutocompleteItem[]>(() => merchants.value
 /* ----------------------------------------------------------------- display helpers */
 const available = (batch: ProductPropBatch) => Math.max(0, batch.unassigned_quantity ?? batch.quantity)
 const allocated = (batch: ProductPropBatch) => Math.max(0, batch.allocated_quantity ?? batch.quantity - available(batch))
+/** What can be withdrawn now: from a stock row, at most what it holds (and what the variant has available). */
+const withdrawable = (ref: WithdrawRef) => (ref.row ? Math.min(ref.row.remaining_quantity, available(ref.batch)) : available(ref.batch))
+const rowsOf = (batch: ProductPropBatch) => stock.rows[batch.id]
+/** A destination merchant missing from the list is created from the withdraw form (as a "dealer"). */
+async function createMerchant(name: string): Promise<EntityAutocompleteItem> {
+  const merchant = await useMerchantsStore().create(name)
+  merchants.value = [...merchants.value.filter(item => item.id !== merchant.id), merchant]
+  return { id: merchant.id, label: merchant.name, description: t(merchantTypeKey[merchant.merchant_type] || 'otherMerchant') }
+}
 const sourceMerchant = (product: AdminProduct, batch?: ProductPropBatch) => batch?.merchant_from || product.merchant_from || ''
 const media = (url?: string | null) => (url ? api.apiUrl(url) : '')
 const productImage = (product: AdminProduct) => media((product.images.find(image => image.image_type === 'original') || product.images[0])?.url || product.image)
@@ -104,7 +121,7 @@ function resumeRestoredWithdraw() {
   const { product, batch } = target.value
   const freshProduct = products.value.find(item => item.id === product.id)
   const freshBatch = freshProduct?.product_props.find(item => item.id === batch.id)
-  if (freshProduct && freshBatch) target.value = { product: freshProduct, batch: freshBatch }
+  if (freshProduct && freshBatch) target.value = { ...target.value, product: freshProduct, batch: freshBatch }
   if (restoredForm) form.value = restoredForm
   restoredForm = null
 }
@@ -124,13 +141,16 @@ function goToPage(next: number) {
 
 function toggleProduct(product: AdminProduct) {
   expandedId.value = expandedId.value === product.id ? null : product.id
+  if (expandedId.value) void stock.loadVisible(product)
 }
+const expandedProduct = () => products.value.find(item => item.id === expandedId.value)
 
 /* ----------------------------------------------------------------- withdraw */
-function openWithdraw(product: AdminProduct, batch: ProductPropBatch) {
-  if (!canWithdraw.value || available(batch) === 0) return
-  target.value = { product, batch }
-  form.value = { merchantName: '', merchantId: null, quantity: String(available(batch)) }
+function openWithdraw(product: AdminProduct, batch: ProductPropBatch, row: MerchantReceipt | null = null) {
+  const next = { product, batch, row }
+  if (!canWithdraw.value || withdrawable(next) === 0) return
+  target.value = next
+  form.value = { merchantName: '', merchantId: null, quantity: String(withdrawable(next)) }
   formError.value = ''
 }
 
@@ -140,15 +160,17 @@ async function confirmWithdraw() {
   const merchant = merchants.value.find(item => item.id === form.value.merchantId && item.is_active)
   const quantity = Number(form.value.quantity)
   if (!merchant) { formError.value = t('selectMerchantFirst'); return }
-  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > available(batch)) { formError.value = t('withdrawQuantityInvalid'); return }
+  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > withdrawable(target.value)) { formError.value = t('withdrawQuantityInvalid'); return }
+  const row = target.value.row
   saving.value = true
   formError.value = ''
   try {
-    const result = await api.withdrawBatch(product.id, batch.id, { merchant_id: merchant.id, quantity })
+    const result = await api.withdrawBatch(product.id, batch.id, { merchant_id: merchant.id, quantity, receipt_id: row?.id })
     const index = products.value.findIndex(item => item.id === product.id)
     if (index >= 0 && result.product) products.value.splice(index, 1, result.product)
     notice.value = `${t('withdrawSuccess')} ${formatNumber(quantity)} ${t('units')} · ${merchant.name}`
     target.value = null
+    await stock.load(batch.id) // a row withdrawn to 0 leaves the list
   } catch (cause) {
     formError.value = cause instanceof Error ? cause.message : t('withdrawFailed')
   } finally {
@@ -166,13 +188,16 @@ function closeModals(event: KeyboardEvent) {
   else detail.value = null
 }
 
-const handleProductsChanged = () => { if (!saving.value) void loadProducts(true) }
+const handleProductsChanged = () => {
+  if (saving.value) return
+  void loadProducts(true).then(() => { const product = expandedProduct(); if (product) void stock.loadVisible(product) })
+}
 const handleMerchantsChanged = () => { void loadMerchants() }
 
 onMounted(async () => {
   window.addEventListener('keydown', closeModals)
-  window.addEventListener('catalogai:products-changed', handleProductsChanged)
-  window.addEventListener('catalogai:merchants-changed', handleMerchantsChanged)
+  window.addEventListener('aiwarehouse:products-changed', handleProductsChanged)
+  window.addEventListener('aiwarehouse:merchants-changed', handleMerchantsChanged)
   // The merchant picker (and its UI library) is only needed in the withdraw form.
   prefetchOnIdle(() => import('../../components/common/EntityAutocomplete.vue'))
   try { user.value = await currentUser.load() } catch { user.value = null }
@@ -185,8 +210,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   clearTimeout(searchTimer)
   window.removeEventListener('keydown', closeModals)
-  window.removeEventListener('catalogai:products-changed', handleProductsChanged)
-  window.removeEventListener('catalogai:merchants-changed', handleMerchantsChanged)
+  window.removeEventListener('aiwarehouse:products-changed', handleProductsChanged)
+  window.removeEventListener('aiwarehouse:merchants-changed', handleMerchantsChanged)
 })
 </script>
 
@@ -222,7 +247,7 @@ onBeforeUnmount(() => {
       <article v-for="product in products" :key="product.id" class="so-product" :class="{ open: expandedId === product.id }">
         <button type="button" class="so-product-row so-product-grid" :aria-expanded="expandedId === product.id" :aria-controls="`batches-${product.id}`" @click="toggleProduct(product)">
           <span class="so-thumb">
-            <img v-if="productImage(product)" :src="productImage(product)" :alt="product.name" loading="lazy">
+            <img v-if="productImage(product)" v-lightbox="`product-${product.id}`" :title="t('lightboxHint')" :src="productImage(product)" :alt="product.name" loading="lazy">
             <ImageOff v-else :size="18" />
           </span>
           <span class="so-title"><strong dir="auto">{{ product.name }}</strong><small>{{ [ product.brand].filter(Boolean).join(' · ') || '—' }}</small></span>
@@ -232,7 +257,10 @@ onBeforeUnmount(() => {
         </button>
 
         <div v-if="expandedId === product.id" :id="`batches-${product.id}`" class="so-batches">
-          <header class="so-batches-title"><strong>{{ t('variants') }}</strong><small>{{ t('variantsHint') }}</small></header>
+          <header class="so-batches-title">
+            <strong>{{ t('variants') }} ({{ formatNumber(product.product_props.length) }})</strong><small>{{ t('stockOutRowsHint') }}</small>
+            <MiniPager class="so-pager-inline" :page="stock.variantPage[product.id] ?? 0" :pages="stock.variantPages(product)" :label="t('variants')" @update:page="stock.showVariantPage(product, $event)" />
+          </header>
           <p v-if="!product.product_props.length" class="so-state small">{{ t('noProductBatches') }}</p>
           <template v-else>
             <div class="so-head so-batch-grid" aria-hidden="true">
@@ -244,9 +272,8 @@ onBeforeUnmount(() => {
               <span>{{ t('merchantFrom') }}</span>
               <span />
             </div>
+            <template v-for="batch in stock.visibleVariants(product)" :key="batch.id">
             <div
-              v-for="batch in product.product_props"
-              :key="batch.id"
               class="so-batch so-batch-grid"
               role="button"
               tabindex="0"
@@ -256,7 +283,7 @@ onBeforeUnmount(() => {
               @keydown.space.self.prevent="detail = { product, batch }"
             >
               <span class="so-thumb small" :class="{ fallback: !batch.photo_url }">
-                <img v-if="batchImage(product, batch)" :src="batchImage(product, batch)" :alt="batch.color_name" loading="lazy">
+                <img v-if="batchImage(product, batch)" v-lightbox="`product-${product.id}`" :title="t('lightboxHint')" :src="batchImage(product, batch)" :alt="batch.color_name" loading="lazy">
                 <ImageOff v-else :size="15" />
               </span>
               <span class="so-cell" :data-label="t('quantity')"><b>{{ formatNumber(batch.quantity) }}</b><small v-if="allocated(batch)"> · {{ formatNumber(available(batch)) }} {{ t('available') }}</small></span>
@@ -265,11 +292,36 @@ onBeforeUnmount(() => {
               <span class="so-cell so-muted" :data-label="t('description')" :title="batch.description || ''"><bdi>{{ shortText(batch.description) }}</bdi></span>
               <span class="so-cell" :data-label="t('merchantFrom')">{{ sourceMerchant(product, batch) }}</span>
               <span class="so-action">
-                <button type="button" class="so-withdraw" :disabled="available(batch) === 0" :title="available(batch) === 0 ? t('nothingToWithdraw') : t('withdrawBatch')" @click.stop="openWithdraw(product, batch)">
+                <!-- Withdrawals are made from a stock row below; a variant without stock rows (older stock) as a whole. -->
+                <button v-if="rowsOf(batch) && !rowsOf(batch)!.loading && !rowsOf(batch)!.total" type="button" class="so-withdraw" :disabled="available(batch) === 0" :title="available(batch) === 0 ? t('nothingToWithdraw') : t('withdrawBatch')" @click.stop="openWithdraw(product, batch)">
                   <PackageMinus :size="15" />{{ t('withdraw') }}
                 </button>
               </span>
             </div>
+            <!-- This variant's stock rows that still hold units: withdraw from one; a row withdrawn to 0 is no longer listed. -->
+            <div v-if="!rowsOf(batch) || rowsOf(batch)!.total || rowsOf(batch)!.loading" class="si-stocks" :aria-label="`${t('stockRecords')}: ${batch.color_name}`">
+              <p class="si-stocks-title">
+                <strong>{{ t('stockRecords') }} ({{ formatNumber(rowsOf(batch)?.total ?? 0) }})</strong>
+                <span v-if="rowsOf(batch)?.total">{{ t('rowsInStock') }}: {{ formatNumber(rowsOf(batch)!.remaining) }}</span>
+                <MiniPager class="so-pager-inline" :page="rowsOf(batch)?.page ?? 0" :pages="stock.pages(batch.id)" :label="t('stockRecords')" @update:page="stock.load(batch.id, $event)" />
+              </p>
+              <p v-if="!rowsOf(batch) || (rowsOf(batch)!.loading && !rowsOf(batch)!.items.length)" class="so-muted si-stock-empty"><LoaderCircle class="spin" :size="13" /> {{ t('loading') }}</p>
+              <ol v-else :class="{ busy: rowsOf(batch)!.loading }">
+                <li v-for="row in rowsOf(batch)!.items" :key="row.id" class="si-stock">
+                  <span class="si-stock-date"><time :datetime="row.received_at || undefined">{{ formatDate(row.received_at) }}</time><small v-if="row.received_by" dir="ltr">{{ row.received_by }}</small></span>
+                  <small class="si-type" :class="row.receipt_type">{{ t(typeLabel[row.receipt_type]) }}</small>
+                  <span class="si-stock-merchant"><bdi>{{ row.merchant_name || '—' }}</bdi><code v-if="row.sku" dir="ltr">{{ row.sku }}</code></span>
+                  <span class="si-qty"><b>{{ formatNumber(row.remaining_quantity) }}</b><small v-if="row.remaining_quantity < row.quantity">{{ t('rowOfReceived').replace('{count}', formatNumber(row.quantity)) }}</small></span>
+                  <span>× {{ formatMoney(row.unit_price, row.currency) }}</span>
+                  <span class="so-action">
+                    <button type="button" class="so-withdraw small" :disabled="withdrawable({ product, batch, row }) === 0" :title="withdrawable({ product, batch, row }) === 0 ? t('nothingToWithdraw') : t('withdrawRow')" @click.stop="openWithdraw(product, batch, row)">
+                      <PackageMinus :size="14" />{{ t('withdraw') }}
+                    </button>
+                  </span>
+                </li>
+              </ol>
+            </div>
+            </template>
           </template>
         </div>
       </article>
@@ -294,7 +346,7 @@ onBeforeUnmount(() => {
           </header>
           <div class="so-detail-body">
             <figure class="so-detail-image">
-              <img v-if="batchImage(detail.product, detail.batch)" :src="batchImage(detail.product, detail.batch)" :alt="detail.batch.color_name">
+              <img v-if="batchImage(detail.product, detail.batch)" v-lightbox :title="t('lightboxHint')" :src="batchImage(detail.product, detail.batch)" :alt="detail.batch.color_name">
               <ImageOff v-else :size="30" />
             </figure>
             <dl class="so-facts">
@@ -328,15 +380,19 @@ onBeforeUnmount(() => {
             <p class="so-summary">
               <span class="so-color"><i :style="{ backgroundColor: target.batch.color_hex }" />{{ target.batch.color_name }}</span>
               <span>{{ formatMoney(target.batch.price, target.batch.currency) }}</span>
-              <span>{{ formatNumber(available(target.batch)) }} {{ t('available') }}</span>
+              <span>{{ formatNumber(withdrawable(target)) }} {{ t('available') }}</span>
+            </p>
+            <p v-if="target.row" class="so-row-summary">
+              {{ t('withdrawFromRow') }}: <time :datetime="target.row.received_at || undefined">{{ formatDate(target.row.received_at) }}</time>
+              · <bdi>{{ target.row.merchant_name || '—' }}</bdi> · {{ t('rowLeft').replace('{count}', formatNumber(target.row.remaining_quantity)) }}
             </p>
             <label class="so-field">
               <span>{{ t('withdrawTo') }} *</span>
-              <LazyCommonEntityAutocomplete v-model="form.merchantName" v-model:selected-id="form.merchantId" :items="merchantOptions" :placeholder="t('selectMerchant')" :maxlength="160" />
+              <LazyCommonEntityAutocomplete v-model="form.merchantName" v-model:selected-id="form.merchantId" :items="merchantOptions" :placeholder="t('selectMerchant')" :maxlength="160" allow-create :create-option="createMerchant" :create-label="t('invCreateMerchant')" />
             </label>
             <label class="so-field">
               <span>{{ t('withdrawQuantity') }} *</span>
-              <input v-model="form.quantity" type="number" min="1" :max="available(target.batch)" step="1" required>
+              <input v-model="form.quantity" type="number" min="1" :max="withdrawable(target)" step="1" required>
             </label>
             <p v-if="formError" class="so-error" role="alert">{{ formError }}</p>
             <footer>
@@ -353,3 +409,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped src="../../assets/css/stock-browser.css"></style>
+<style scoped>
+.so-withdraw.small { height: 30px; padding-inline: 10px; font-size: 12.5px; }
+.so-row-summary { margin: -4px 0 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--panel-2); color: var(--muted); font-size: 12.5px; }
+.si-stock .so-action { justify-self: end; }
+</style>

@@ -29,7 +29,7 @@ _EVENT_TABLES = (
 
 def upgrade() -> None:
     op.execute(sa.text(r"""
-        CREATE OR REPLACE FUNCTION catalogai_publish_dashboard_event()
+        CREATE OR REPLACE FUNCTION aiwarehouse_publish_dashboard_event()
         RETURNS TRIGGER AS $$
         DECLARE
             event_audience TEXT;
@@ -41,7 +41,7 @@ def upgrade() -> None:
             END IF;
 
             PERFORM pg_notify(
-                'catalogai_dashboard_events',
+                'aiwarehouse_dashboard_events',
                 json_build_object(
                     'entity', TG_TABLE_NAME,
                     'operation', TG_OP,
@@ -60,12 +60,12 @@ def upgrade() -> None:
     for table_name in _EVENT_TABLES:
         if table_name not in existing_tables:
             continue
-        trigger_name = f"trg_catalogai_dashboard_event_{table_name}"
+        trigger_name = f"trg_aiwarehouse_dashboard_event_{table_name}"
         op.execute(sa.text(f'DROP TRIGGER IF EXISTS "{trigger_name}" ON "{table_name}"'))
         op.execute(sa.text(
             f'CREATE TRIGGER "{trigger_name}" '
             f'AFTER INSERT OR UPDATE OR DELETE ON "{table_name}" '
-            "FOR EACH STATEMENT EXECUTE FUNCTION catalogai_publish_dashboard_event()"
+            "FOR EACH STATEMENT EXECUTE FUNCTION aiwarehouse_publish_dashboard_event()"
         ))
 
 
@@ -74,6 +74,6 @@ def downgrade() -> None:
     for table_name in _EVENT_TABLES:
         if table_name not in existing_tables:
             continue
-        trigger_name = f"trg_catalogai_dashboard_event_{table_name}"
+        trigger_name = f"trg_aiwarehouse_dashboard_event_{table_name}"
         op.execute(sa.text(f'DROP TRIGGER IF EXISTS "{trigger_name}" ON "{table_name}"'))
-    op.execute(sa.text("DROP FUNCTION IF EXISTS catalogai_publish_dashboard_event()"))
+    op.execute(sa.text("DROP FUNCTION IF EXISTS aiwarehouse_publish_dashboard_event()"))

@@ -143,7 +143,7 @@ def test_report_artifacts_are_real_png_pdf_and_xlsx_files(tmp_path: Path):
     _render_chart(chart, chart_rows, "Product activity · 2026-11-14")
     _render_xlsx(
         workbook,
-        title="CatalogAI Product Activity",
+        title="AI Warehouse Product Activity",
         period=period,
         summary=summary,
         chart_rows=chart_rows,
@@ -173,7 +173,7 @@ def test_report_artifacts_are_real_png_pdf_and_xlsx_files(tmp_path: Path):
 def test_audit_trigger_includes_restock_and_safe_delete_snapshot():
     migration = Path(__file__).parents[1] / "alembic" / "versions" / "20261122_0004_product_audit_triggers.py"
     source = migration.read_text(encoding="utf-8")
-    assert "CREATE TRIGGER trg_catalogai_product_audit" in source
+    assert "CREATE TRIGGER trg_aiwarehouse_product_audit" in source
     assert "AFTER INSERT OR UPDATE OR DELETE" in source
     assert "product.restocked" in source
     assert "product.out_of_stock" in source

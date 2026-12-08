@@ -1,4 +1,4 @@
-"""CatalogAI load tests (Locust): HTTP reads, the dashboard's realtime WebSocket commands and, opt-in, product writes.
+"""AI Warehouse load tests (Locust): HTTP reads, the dashboard's realtime WebSocket commands and, opt-in, product writes.
 
 The run fails (exit code 1) when the 95th/99th percentile or the failure ratio exceeds its budget, overall or for any
 endpoint with enough samples, so it can gate CI. See loadtests/README.md for setup, profiles and budgets.
@@ -30,7 +30,7 @@ def env_float(name: str, default: float) -> float:
     return float(os.environ.get(name, default))
 
 
-# One account, or a pool: LOAD_EMAIL="loadtest-{n:02d}@catalogai-load.com" with LOAD_ACCOUNTS=20 (see seed_loadtest).
+# One account, or a pool: LOAD_EMAIL="loadtest-{n:02d}@aiwarehouse-load.com" with LOAD_ACCOUNTS=20 (see seed_loadtest).
 EMAIL = os.environ.get("LOAD_EMAIL", "")
 ACCOUNTS = max(1, int(os.environ.get("LOAD_ACCOUNTS", "1")))
 PASSWORD = os.environ.get("LOAD_PASSWORD", "")
@@ -63,7 +63,7 @@ SESSIONS: dict[str, dict[str, str]] = {}  # account email -> session cookies, sh
 _user_numbers = count()
 
 
-class CatalogAIUser(HttpUser):
+class AIWarehouseUser(HttpUser):
     """A signed-in dashboard user. Real users stay signed in for days, so simulated users of the same account share
     its session (the first one signs in); sign-in itself is measured by an occasional `sign_in` task."""
 
@@ -99,7 +99,7 @@ class CatalogAIUser(HttpUser):
             CATALOG["merchants"] = [item["id"] for item in merchants.json().get("items", [])]
 
 
-class DashboardReader(CatalogAIUser):
+class DashboardReader(AIWarehouseUser):
     """The most common traffic: browsing the catalogue, product details, dashboard and notifications."""
 
     weight = 6
@@ -167,7 +167,7 @@ class DashboardReader(CatalogAIUser):
                             name="GET /admin/products/{id}/barcode/preview")
 
 
-class RealtimeUser(CatalogAIUser):
+class RealtimeUser(AIWarehouseUser):
     """The dashboard's realtime socket: RPC commands over one WebSocket per signed-in user."""
 
     weight = 3
@@ -229,7 +229,7 @@ class RealtimeUser(CatalogAIUser):
         self.command("notifications.list", limit=30)
 
 
-class InventoryWriter(CatalogAIUser):
+class InventoryWriter(AIWarehouseUser):
     """Opt-in (LOAD_WRITES=1): the Add inventory transaction, plus a duplicate submit that must be rejected (409)."""
 
     abstract = not WRITES  # not spawned unless writes are enabled

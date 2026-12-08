@@ -1,4 +1,4 @@
-"""Reconcile legacy CatalogAI schemas using Alembic + SQLAlchemy Core.
+"""Reconcile legacy AI Warehouse schemas using Alembic + SQLAlchemy Core.
 
 The original application startup migration bundle has been decomposed into
 versioned Alembic operations. DDL uses Alembic Operations with SQLAlchemy
@@ -66,7 +66,7 @@ def upgrade() -> None:
     missing = required - table_names
     if missing:
         raise RuntimeError(
-            "CatalogAI baseline did not create required tables: " + ", ".join(sorted(missing))
+            "AI Warehouse baseline did not create required tables: " + ", ".join(sorted(missing))
         )
 
     # Role and product inventory columns from the former startup migration.

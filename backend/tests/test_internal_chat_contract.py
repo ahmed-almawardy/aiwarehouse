@@ -23,7 +23,7 @@ def test_internal_chat_migration_creates_global_room_and_postgres_event_trigger(
     assert 'down_revision = "20261122_0007"' in migration
     assert 'op.create_table(\n        "internal_chat_rooms"' in migration
     assert 'op.create_table(\n        "internal_chat_messages"' in migration
-    assert "catalogai_internal_chat_events" in migration
+    assert "aiwarehouse_internal_chat_events" in migration
     assert "_seed_global_room(op.get_bind())" in migration
     assert "postgresql.UUID(as_uuid=True)" in migration
     assert "GLOBAL_CHAT_ROOM_ID = UUID(" in migration
@@ -75,7 +75,7 @@ def test_frontend_supports_websocket_emoji_and_recorded_audio():
 
 
 def test_nginx_allows_attachment_payload_overhead_for_100mb_files():
-    snippet = (ROOT / "deploy/nginx/snippets/catalogai-proxy-routes.conf").read_text()
+    snippet = (ROOT / "deploy/nginx/snippets/aiwarehouse-proxy-routes.conf").read_text()
     assert "client_max_body_size 110m;" in snippet
 
 
@@ -121,7 +121,7 @@ def test_internal_chat_listener_uses_one_shared_connection_for_multiple_sockets(
         first = await internal_chat_events.subscribe_internal_chat_events(first_queue)
         second = await internal_chat_events.subscribe_internal_chat_events(second_queue)
         assert calls == 1
-        assert fake_connection.channel == "catalogai_internal_chat_events"
+        assert fake_connection.channel == "aiwarehouse_internal_chat_events"
         payload = {"room_id": "room-1", "message_id": "message-1", "sender_user_id": "user-1"}
         fake_connection.callback(fake_connection, 42, fake_connection.channel, json.dumps(payload))
         assert await first_queue.get() == payload

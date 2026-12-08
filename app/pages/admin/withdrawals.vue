@@ -2,12 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, ImageOff, LoaderCircle, RefreshCw, ScrollText, Search } from '@lucide/vue'
 import AdminShell from '../../components/AdminShell.vue'
-import { useAdminApi, type AdminCurrentUser, type AdminMerchant, type BatchWithdrawalsResponse } from '../../composables/useAdminApi'
+import LedgerDetailModal, { type LedgerFact } from '../../components/LedgerDetailModal.vue'
+import { useAdminApi, type AdminCurrentUser, type AdminMerchant, type BatchWithdrawal, type BatchWithdrawalsResponse } from '../../composables/useAdminApi'
 import { useCurrentUser } from '../../composables/useCurrentUser'
 import { useAppPreferences } from '../../composables/useAppPreferences'
 import { useAutosave } from '../../composables/useAutosave'
 
-useSeoMeta({ title: 'Withdrawals · CatalogAI', description: 'Every product batch withdrawn from inventory to a merchant.' })
+useSeoMeta({ title: 'Withdrawals · AI Warehouse', description: 'Every product batch withdrawn from inventory to a merchant.' })
 
 const api = useAdminApi()
 const currentUser = useCurrentUser() // shared signed-in user (useState): one request per page load
@@ -26,6 +27,7 @@ let searchTimer: ReturnType<typeof setTimeout> | undefined
 
 const canView = computed(() => ['admin', 'dev', 'moderator'].includes(user.value?.role || ''))
 const items = computed(() => data.value?.items || [])
+const detail = ref<BatchWithdrawal | null>(null) // the row whose info window is open
 const totalPages = computed(() => Math.max(1, Math.ceil((data.value?.total || 0) / pageSize)))
 
 const formatNumber = (value: number) => value.toLocaleString(intlLocale.value)
@@ -34,6 +36,24 @@ function formatMoney(value: string | number, currency = 'EGP') {
   if (!Number.isFinite(amount)) return `${value} ${currency}`
   try { return new Intl.NumberFormat(intlLocale.value, { style: 'currency', currency }).format(amount) } catch { return `${amount.toFixed(2)} ${currency}` }
 }
+/** Info window facts for one withdrawal. */
+function withdrawalFacts(item: BatchWithdrawal): LedgerFact[] {
+  return [
+    { label: t('withdrawnAt'), value: formatDate(item.created_at) },
+    { label: t('withdrawnBy'), value: item.actor_email || '—', ltr: true },
+    { label: t('product'), value: item.product_name },
+    { label: t('sku'), value: item.product_sku || '—', ltr: true },
+    { label: t('color'), value: item.color_name || '—', color: item.color_hex },
+    { label: t('merchant'), value: item.merchant_name || '—' },
+    { label: t('quantity'), value: formatNumber(item.quantity) },
+    { label: t('stockInPrice'), value: formatMoney(item.unit_price, item.currency) },
+    { label: t('totalValue'), value: formatMoney(item.total, item.currency) },
+    { label: t('batchBeforeAfter'), value: `${formatNumber(item.batch_quantity_before)} → ${formatNumber(item.batch_quantity_after)}` },
+    { label: t('productBeforeAfter'), value: `${formatNumber(item.product_quantity_before)} → ${formatNumber(item.product_quantity_after)}` },
+    { label: t('noteLabel'), value: item.note || '—', wide: true },
+  ]
+}
+
 function formatDate(value?: string | null) {
   if (!value) return '—'
   const date = new Date(value)
@@ -75,7 +95,7 @@ function goToPage(next: number) {
 const handleProductsChanged = () => { void load(true) }
 
 onMounted(async () => {
-  window.addEventListener('catalogai:products-changed', handleProductsChanged)
+  window.addEventListener('aiwarehouse:products-changed', handleProductsChanged)
   try { user.value = await currentUser.load() } catch { user.value = null }
   if (!canView.value) { error.value = t('accessRestricted'); loading.value = false; return }
   // The merchant filter needs the merchant directory (Admin/Dev); other roles simply get no filter.
@@ -86,7 +106,7 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => {
   clearTimeout(searchTimer)
-  window.removeEventListener('catalogai:products-changed', handleProductsChanged)
+  window.removeEventListener('aiwarehouse:products-changed', handleProductsChanged)
 })
 </script>
 
@@ -128,11 +148,22 @@ onBeforeUnmount(() => {
       <div v-if="loading" class="wd-state"><LoaderCircle class="spin" :size="20" />{{ t('loading') }}</div>
       <div v-else-if="!items.length" class="wd-state"><ScrollText :size="26" /><strong>{{ t('noWithdrawals') }}</strong></div>
       <template v-else>
-        <article v-for="item in items" :key="item.id" class="wd-row wd-grid">
+        <article
+          v-for="item in items"
+          :key="item.id"
+          class="wd-row wd-grid wd-clickable"
+          role="button"
+          tabindex="0"
+          :aria-label="`${t('withdrawalDetails')}: ${item.product_name}`"
+          :title="t('rowDetailsHint')"
+          @click="detail = item"
+          @keydown.enter.self.prevent="detail = item"
+          @keydown.space.self.prevent="detail = item"
+        >
           <span class="wd-cell wd-date" :data-label="t('withdrawnAt')"><time :datetime="item.created_at || undefined">{{ formatDate(item.created_at) }}</time><small :title="item.actor_email || ''">{{ t('withdrawnBy') }}: {{ item.actor_email || '—' }}</small></span>
           <span class="wd-product">
             <span class="wd-thumb">
-              <img v-if="item.photo_url" :src="api.apiUrl(item.photo_url)" :alt="item.product_name" loading="lazy">
+              <img v-if="item.photo_url" v-lightbox :title="t('lightboxHint')" :src="api.apiUrl(item.photo_url)" :alt="item.product_name" loading="lazy">
               <ImageOff v-else :size="15" />
             </span>
             <span class="wd-title"><strong dir="auto">{{ item.product_name }}</strong><small v-if="item.product_sku" dir="ltr">{{ item.product_sku }}</small></span>
@@ -153,6 +184,15 @@ onBeforeUnmount(() => {
         </div>
       </footer>
     </section>
+    <LedgerDetailModal
+      v-if="detail"
+      :title="t('withdrawalDetails')"
+      :subtitle="detail.product_name"
+      :photo="detail.photo_url ? api.apiUrl(detail.photo_url) : null"
+      :alt="detail.product_name"
+      :facts="withdrawalFacts(detail)"
+      @close="detail = null"
+    />
   </AdminShell>
 </template>
 

@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import Merchant, Product, ProductProp, ProductPropsMerchantsSku
+from app.services.field_errors import FieldValueError
 
 MAX_QUANTITY = 2_147_483_647
 
@@ -73,7 +74,7 @@ def first_sku(rows: Iterable[ProductPropsMerchantsSku] | None) -> str | None:
 def normalize_sku(value: str) -> str:
     sku = " ".join((value or "").split())
     if not sku or len(sku) > 100:
-        raise ValueError("Every SKU must be 1-100 characters.")
+        raise FieldValueError("Every SKU must be 1-100 characters.", field="skus", reason="sku_length", values=[sku or value or ""])
     return sku
 
 
@@ -86,14 +87,14 @@ async def validate_merchant_skus(
     for merchant_id, raw_sku in entries:
         sku = normalize_sku(raw_sku)
         if sku.lower() in seen:
-            raise ValueError(f"SKU '{sku}' is entered more than once.")
+            raise FieldValueError(f"SKU '{sku}' is entered more than once.", field="skus", reason="sku_repeated", values=[sku])
         seen.add(sku.lower())
         try:
             merchant = await db.get(Merchant, UUID(str(merchant_id)))
         except (TypeError, ValueError):
             merchant = None
         if merchant is None or not merchant.is_active:
-            raise ValueError(f"The merchant selected for SKU '{sku}' is not an active merchant.")
+            raise FieldValueError(f"The merchant selected for SKU '{sku}' is not an active merchant.", field="merchant", reason="merchant_inactive", values=[sku])
         resolved.append((merchant, sku))
     if resolved:
         statement = select(ProductPropsMerchantsSku.sku).where(
@@ -103,7 +104,9 @@ async def validate_merchant_skus(
             statement = statement.where(ProductPropsMerchantsSku.prop_id != exclude_prop_id)
         taken = (await db.scalars(statement)).all()
         if taken:
-            raise ValueError(f"SKU already assigned to another variant: {', '.join(sorted(taken))}.")
+            raise FieldValueError(
+                f"SKU already assigned to another variant: {', '.join(sorted(taken))}.", field="skus", reason="sku_taken", values=sorted(taken),
+            )
     return resolved
 
 

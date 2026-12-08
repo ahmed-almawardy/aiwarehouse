@@ -7,7 +7,7 @@ COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
 
 usage() {
   cat <<'USAGE'
-Build and deploy CatalogAI production containers.
+Build and deploy AI Warehouse production containers.
 
 Usage:
   ./deploy.sh                 Initialize local env if needed, build, migrate and deploy
@@ -199,7 +199,7 @@ HTTP_PORT="$(grep -E '^HTTP_PORT=' .env | tail -1 | cut -d= -f2- || true)"
 HTTP_PORT="${HTTP_PORT:-8080}"
 cat <<INFO
 
-CatalogAI production services are healthy.
+AI Warehouse production services are healthy.
   URL:       http://localhost:${HTTP_PORT}
   Dashboard: http://localhost:${HTTP_PORT}/admin/dashboard
   Users:     http://localhost:${HTTP_PORT}/admin/users

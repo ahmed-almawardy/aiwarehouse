@@ -36,6 +36,14 @@ async function addSku(page: Page, sku: string, merchant: string) {
   await expect(dialog.locator('.inv-sku-list')).toContainText(sku)
 }
 
+async function fillProduct(page: Page, name: string, description = 'Added by the e2e suite.') {
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Product name *').fill(name)
+  await dialog.getByLabel('Brand *').fill('Samsung')
+  await dialog.getByLabel('Description *').fill(description)
+  await dialog.locator('.inv-grid input[type="file"]').setInputFiles(photo(`${name}.png`))
+}
+
 async function fillVariant(page: Page, v: { skus: Array<[string, string]>; price: string; quantity: string; color: string; arabic: string; description: string; photo: ReturnType<typeof photo> }) {
   const dialog = page.getByRole('dialog')
   for (const [index, [sku, merchant]] of v.skus.entries()) {
@@ -58,14 +66,33 @@ test('admin adds a product with two variants; the draft (photos included) surviv
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('heading', { name: 'Add product' })).toBeVisible()
 
-  // Every field is required: submitting an empty form explains what is missing.
+  // Every field is required: an empty form marks each missing field red with its message under it, and the first
+  // one gets the focus. The dialog stays open.
   await dialog.getByRole('button', { name: 'Add product' }).click()
-  await expect(dialog.getByRole('alert')).toHaveText('Add at least one variant.')
+  await expect(dialog.getByRole('alert')).toHaveText('Complete the highlighted fields.')
+  const nameInput = dialog.getByLabel('Product name *')
+  await expect(nameInput).toBeFocused()
+  await expect(nameInput).toHaveAttribute('aria-invalid', 'true')
+  await expect(dialog.locator('.inv-field.invalid')).toHaveCount(4) // name, brand, description, photo
+  await expect(dialog.locator('.inv-field.invalid .inv-error').first()).toHaveText('This field is required.')
 
-  await dialog.getByLabel('Product name *').fill(productName)
+  // "Add variant" is locked until the product is complete.
+  await expect(dialog.getByRole('button', { name: 'Add variant' })).toHaveAttribute('aria-disabled', 'true')
+  await dialog.getByRole('button', { name: 'Add variant' }).click({ force: true })
+  await expect(dialog.getByRole('alert')).toHaveText('Complete the product first (name, brand, description and photo), then add a variant.')
+  await expect(dialog.getByRole('tab', { name: 'Variant 1' })).toHaveCount(0)
+  await expect(nameInput).toBeFocused()
+
+  await nameInput.fill(productName)
+  await expect(nameInput).toHaveAttribute('aria-invalid', 'false') // fixed: no longer red
   await dialog.getByLabel('Brand *').fill('Samsung')
   await dialog.getByLabel('Description *').fill('Flagship phone added by the e2e suite.')
   await dialog.locator('.inv-grid input[type="file"]').setInputFiles(photo('product.png', PNG_BLUE))
+  await expect(dialog.locator('.inv-field.invalid')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Add product' }).click()
+  await expect(dialog.getByRole('alert')).toHaveText('Add at least one variant.')
+  await expect(dialog.getByRole('button', { name: 'Add variant' })).toBeFocused()
+  await expect(dialog.getByRole('button', { name: 'Add variant' })).toHaveAttribute('aria-disabled', 'false')
 
   await dialog.getByRole('button', { name: 'Add variant' }).click()
   // A SKU needs a merchant chosen from the list before ✓ accepts it.
@@ -78,7 +105,7 @@ test('admin adds a product with two variants; the draft (photos included) surviv
     price: '1499.50', quantity: '5', color: '#000000', arabic: 'أسود', description: '128 GB', photo: photo('black.png'),
   })
 
-  // "Add variant" keeps the first variant as a draft chip with its photo thumbnail.
+  // "Add variant" keeps the first (complete) variant as a draft chip with its photo thumbnail.
   await dialog.getByRole('button', { name: 'Add variant' }).click()
   await expect(dialog.getByRole('tab', { name: 'Variant 1' }).locator('img')).toBeVisible()
   await fillVariant(page, {
@@ -99,8 +126,9 @@ test('admin adds a product with two variants; the draft (photos included) surviv
   await expect(restored.locator('.inv-sku-list')).toContainText(`AMZ-${stamp}-BLK`)
   await expect(restored.locator('.inv-color-copy strong')).toHaveText('أسود')
 
+  // Valid: the dialog closes at once and the product is saved in the background.
   await restored.getByRole('button', { name: 'Add product' }).click()
-  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 1000 })
   await expect(page.getByRole('status').filter({ hasText: `${productName} was added.` })).toBeVisible()
 
   // The new product is opened in the list with both variants, their merchant SKUs and Arabic colour names.
@@ -170,6 +198,32 @@ test('stock in adds stock to a variant and Received from merchants logs every st
   await expect(black.locator('.so-strong')).toHaveText('12')
   await expect(black).toContainText('1,499.50') // the variant keeps its own price
 
+  // Every Add stock is its own stock record: a new row under the variant (newest first, highlighted).
+  const blackStocks = page.getByLabel('Stock records: أسود').locator('.si-stock')
+  await expect(blackStocks).toHaveCount(2)
+  await expect(blackStocks.nth(0)).toHaveClass(/fresh/)
+  await expect(blackStocks.nth(0)).toContainText('Stock in')
+  await expect(blackStocks.nth(0)).toContainText('+7')
+  await expect(blackStocks.nth(0)).toContainText('Amazon Egypt')
+  await expect(blackStocks.nth(1)).toContainText('Opening stock')
+  await expect(blackStocks.nth(1)).toContainText('+5')
+  await black.getByRole('button', { name: 'Add stock' }).click()
+  await dialog.getByLabel(/^Received from merchant/).selectOption({ label: `Jumia · E2E-${stamp}-BLK` })
+  await dialog.getByLabel(/^Quantity received/).fill('3')
+  await dialog.getByRole('button', { name: 'Add stock' }).click()
+  await expect(blackStocks).toHaveCount(3)
+  await expect(blackStocks.nth(0)).toContainText('+3')
+  await expect(blackStocks.nth(0)).toContainText('Jumia')
+  await expect(black.locator('.so-strong')).toHaveText('15')
+
+  // A click on the row (not its photo or button) opens the variant's details.
+  await black.locator('.so-color').click()
+  const info = page.getByRole('dialog', { name: 'Variant details' })
+  await expect(info).toContainText('In stock')
+  await expect(info).toContainText('15 units')
+  await page.keyboard.press('Escape')
+  await expect(info).toHaveCount(0)
+
   // A quantity correction made on Add inventory is logged too (signed).
   await page.goto('/admin/addInventory')
   await page.getByLabel(/^Search by name/).fill(productName)
@@ -177,8 +231,8 @@ test('stock in adds stock to a variant and Received from merchants logs every st
   await page.getByRole('button', { name: 'Edit product' }).click()
   const editor = page.getByRole('dialog')
   await editor.getByRole('tab', { name: 'Variant 1' }).click()
-  await expect(editor.getByLabel('Quantity *')).toHaveValue('12')
-  await editor.getByLabel('Quantity *').fill('9')
+  await expect(editor.getByLabel('Quantity *')).toHaveValue('15')
+  await editor.getByLabel('Quantity *').fill('12')
   // ...and a variant added while editing gets its own opening stock-in.
   await editor.getByRole('button', { name: 'Add variant' }).click()
   await fillVariant(page, {
@@ -187,10 +241,11 @@ test('stock in adds stock to a variant and Received from merchants logs every st
   })
   await editor.getByRole('button', { name: 'Save changes' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('status').filter({ hasText: `${productName} was updated.` })).toBeVisible() // saved in the background
 
   await page.goto('/admin/receivedFromMerchants')
   await page.getByLabel(search).fill(productName)
-  await expect(rows).toHaveCount(5)
+  await expect(rows).toHaveCount(6)
   const correction = rows.filter({ hasText: 'Correction' })
   await expect(correction.locator('.wd-strong')).toHaveText('-3')
   const opening = rows.filter({ hasText: `NOON-${stamp}-BLU` })
@@ -199,16 +254,70 @@ test('stock in adds stock to a variant and Received from merchants logs every st
   await expect(opening).toContainText(`Added by: ${ADMIN}`)
   await expect(opening.locator('.wd-strong')).toHaveText('+4')
   await expect(opening).toContainText('4 × EGP 1,799.00')
-  const stockIn = rows.filter({ hasText: 'Stock in' })
+  const stockIn = rows.filter({ hasText: 'Stock in' }).filter({ hasText: '+7' })
   await expect(stockIn).toContainText('Amazon Egypt')
   await expect(stockIn.locator('.wd-strong')).toHaveText('+7')
   await expect(stockIn).toContainText('7 × EGP 1,450.00')
+  // A click on a ledger row opens its details.
+  await stockIn.locator('.wd-merchant').click()
+  const receipt = page.getByRole('dialog', { name: 'Stock-in details' })
+  await expect(receipt).toContainText('Unit price')
+  await expect(receipt).toContainText('5 → 12') // the variant went from 5 to 12 units
+  await page.keyboard.press('Escape')
+  await expect(receipt).toHaveCount(0)
 
   // Arabic (RTL).
-  await page.context().addCookies([{ name: 'catalogai_locale', value: 'ar', url: page.url() }])
+  await page.context().addCookies([{ name: 'aiwarehouse_locale', value: 'ar', url: page.url() }])
   await page.goto('/admin/stock-in')
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
   await expect(page.getByRole('heading', { name: 'إدخال مخزون' })).toBeVisible()
+})
+
+test('product and variant photos open in the lightbox', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.goto('/admin/stock-in')
+  await page.getByLabel('Search by name, brand, SKU, barcode, or ID').fill(productName)
+  const row = page.getByRole('button', { name: new RegExp(productName) })
+  await row.locator('img').click()
+  const viewer = page.getByRole('dialog', { name: 'Photo viewer' })
+  await expect(viewer).toBeVisible()
+  await expect(row).toHaveAttribute('aria-expanded', 'false') // the photo opened, not the row
+  await page.keyboard.press('Escape')
+  await expect(viewer).toHaveCount(0)
+
+  // Opened from a variant: page through the product's photos (product + its variants).
+  await row.click()
+  await page.locator('.si-variant img').first().click()
+  await expect(viewer.locator('.lightbox-count')).toHaveText(/^\d+ \/ [3-9]$/)
+  const first = await viewer.locator('.lightbox-stage img').getAttribute('src')
+  await viewer.getByRole('button', { name: 'Next photo' }).click()
+  await expect(viewer.locator('.lightbox-stage img')).not.toHaveAttribute('src', first!)
+  await viewer.locator('.lightbox-stage img').click()
+  await expect(viewer.locator('.lightbox-stage img')).toHaveClass(/zoomed/)
+  await viewer.getByRole('button', { name: 'Close' }).click()
+  await expect(viewer).toHaveCount(0)
+
+  // Inside a modal, Esc closes the photo only; the modal stays open.
+  await page.goto('/admin/addInventory')
+  await page.getByRole('button', { name: 'Add product' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('.inv-grid input[type="file"]').setInputFiles(photo('lightbox.png', PNG_BLUE))
+  await dialog.locator('.inv-photo img').click()
+  await expect(viewer).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(viewer).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Add product' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Discard draft' }).click()
+  await dialog.getByRole('button', { name: 'Click again to discard' }).click()
+
+  // Arabic (RTL)
+  await page.context().addCookies([{ name: 'aiwarehouse_locale', value: 'ar', url: page.url() }])
+  await page.goto('/admin/withdrawals')
+  const thumb = page.locator('.wd-thumb img').first()
+  if (await thumb.count()) {
+    await thumb.click()
+    await expect(page.getByRole('dialog', { name: 'عارض الصور' })).toBeVisible()
+  }
 })
 
 test('a merchant missing from the list can be created from the variant SKU row', async ({ page }) => {
@@ -216,6 +325,7 @@ test('a merchant missing from the list can be created from the variant SKU row',
   await page.goto('/admin/addInventory')
   await page.getByRole('button', { name: 'Add product' }).click()
   const dialog = page.getByRole('dialog')
+  await fillProduct(page, `${productName} dealer`)
   await dialog.getByRole('button', { name: 'Add variant' }).click()
   const merchantName = `E2E Dealer ${stamp}`
   await dialog.getByLabel('SKU *').fill(`NEW-${stamp}`)
@@ -230,6 +340,112 @@ test('a merchant missing from the list can be created from the variant SKU row',
 
   await page.goto('/admin/merchants')
   await expect(page.getByText(merchantName).first()).toBeVisible()
+})
+
+test('stock out withdraws from a stock row; a row withdrawn to 0 leaves Stock Out and Stock In', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.goto('/admin/stock-out')
+  await page.getByLabel('Search by name, brand, SKU, barcode, or ID').fill(productName)
+  await page.getByRole('button', { name: new RegExp(productName) }).click()
+  // Black: +3 (Jumia), +7 (Amazon) and the opening +5, of which the -3 correction took 3 (oldest first).
+  const blackRows = page.getByLabel('Stock records: أسود').locator('.si-stock')
+  await expect(blackRows).toHaveCount(3)
+  const opening = blackRows.filter({ hasText: 'Opening stock' })
+  await expect(opening.locator('.si-qty')).toContainText('2')
+  await expect(opening).toContainText('of 5 received')
+  // The variant itself has no Withdraw button: withdrawals come out of a stock row.
+  await expect(page.locator('.so-batch').filter({ hasText: 'أسود' }).getByRole('button', { name: 'Withdraw' })).toHaveCount(0)
+
+  await opening.getByRole('button', { name: 'Withdraw' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('.so-row-summary')).toContainText('2 left')
+  await expect(dialog.getByLabel(/^Quantity to withdraw/)).toHaveValue('2')
+  const destination = `E2E Outlet ${stamp}`
+  await dialog.locator('.entity-autocomplete input').fill(destination)
+  await page.getByText(`"${destination}" not found. Add it as a new merchant`).click()
+  await expect(dialog.locator('.entity-autocomplete input')).toHaveValue(destination)
+  await dialog.getByRole('button', { name: 'Confirm' }).click()
+  await expect(page.getByRole('status').filter({ hasText: destination })).toBeVisible()
+  await expect(blackRows).toHaveCount(2) // the emptied row is gone
+  await expect(blackRows.filter({ hasText: 'Opening stock' })).toHaveCount(0)
+
+  // Part of a row: it stays, with what is left.
+  const amazon = blackRows.filter({ hasText: 'Amazon Egypt' })
+  await amazon.getByRole('button', { name: 'Withdraw' }).click()
+  await dialog.locator('.entity-autocomplete input').fill(destination)
+  await page.getByRole('option', { name: new RegExp(destination) }).first().click()
+  await dialog.getByLabel(/^Quantity to withdraw/).fill('3')
+  await dialog.getByRole('button', { name: 'Confirm' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(amazon.locator('.si-qty b')).toHaveText('4')
+  await expect(amazon).toContainText('of 7 received')
+
+  // Stock In no longer lists the emptied row either.
+  await page.goto('/admin/stock-in')
+  await page.getByLabel('Search by name, brand, SKU, barcode, or ID').fill(productName)
+  await page.getByRole('button', { name: new RegExp(productName) }).click()
+  const inRows = page.getByLabel('Stock records: أسود').locator('.si-stock')
+  await expect(inRows).toHaveCount(2)
+  await expect(inRows.filter({ hasText: 'Opening stock' })).toHaveCount(0)
+  await expect(inRows.filter({ hasText: 'Amazon Egypt' })).toContainText('4 left')
+
+  await page.goto('/admin/withdrawals')
+  const row = page.locator('.wd-row').filter({ hasText: destination }).first()
+  await expect(page.locator('.wd-row').filter({ hasText: destination })).toHaveCount(2)
+  await row.locator('.wd-color').click()
+  const info = page.getByRole('dialog', { name: 'Withdrawal details' })
+  await expect(info).toContainText(destination)
+  await expect(info).toContainText('Product qty (before → after)')
+  await info.getByRole('button', { name: 'Cancel' }).click()
+  await expect(info).toHaveCount(0)
+})
+
+test('a variant with more than five stock rows pages them', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.goto('/admin/stock-in')
+  await page.getByLabel('Search by name, brand, SKU, barcode, or ID').fill(productName)
+  await page.getByRole('button', { name: new RegExp(productName) }).click()
+  const white = page.locator('.si-variant').filter({ hasText: 'أبيض' })
+  const whiteRows = page.getByLabel('Stock records: أبيض')
+  for (let added = 1; added <= 5; added++) {
+    await white.getByRole('button', { name: 'Add stock' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel(/^Quantity received/).fill(String(added))
+    await dialog.getByRole('button', { name: 'Add stock' }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  }
+  await expect(whiteRows.locator('.si-stocks-title strong')).toHaveText('Stock records (6)')
+  await expect(whiteRows.locator('.si-stock')).toHaveCount(5)
+  const pager = whiteRows.getByRole('navigation', { name: 'Stock records' })
+  await expect(pager).toContainText('Page 1 of 2')
+  await pager.getByRole('button', { name: 'Next page' }).click()
+  await expect(whiteRows.locator('.si-stock')).toHaveCount(1)
+  await expect(whiteRows.locator('.si-stock')).toContainText('Opening stock')
+  // Arabic labels
+  await page.context().addCookies([{ name: 'aiwarehouse_locale', value: 'ar', url: page.url() }])
+  await page.reload()
+  await page.getByRole('button', { name: new RegExp(productName) }).click()
+  await expect(page.getByLabel('سجلات المخزون: أبيض').getByRole('navigation')).toContainText('صفحة')
+})
+
+test('the product status is chosen in Edit product', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.goto('/admin/addInventory')
+  await page.getByLabel(/^Search by name/).fill(productName)
+  await page.getByRole('button', { name: `View product details ${productName}`, exact: true }).click()
+  await page.getByRole('button', { name: 'Edit product' }).click()
+  const editor = page.getByRole('dialog')
+  const status = editor.getByRole('radiogroup', { name: 'Product status' })
+  await expect(status.getByRole('radio', { name: 'In stock' })).toBeChecked() // it had units when it was created
+  await status.getByText('Out of stock').click()
+  await editor.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const row = page.locator('.catalog-status').first()
+  await expect(row).toHaveText('Out of stock')
+  // Arabic labels
+  await page.context().addCookies([{ name: 'aiwarehouse_locale', value: 'ar', url: page.url() }])
+  await page.reload()
+  await expect(page.locator('.catalog-status').first()).toHaveText('خلصان')
 })
 
 test('moderators read Received from merchants but cannot add stock', async ({ page }) => {
@@ -276,25 +492,65 @@ test('the products page is view-only, even for an admin', async ({ page }) => {
   await expect(page.getByLabel(/^Search by name/)).toHaveValue(productName)
 })
 
-test('a rejected SKU keeps everything the admin typed', async ({ page }) => {
+test('a rejected SKU closes the dialog at once, then reopens it with everything typed and the error under the SKU', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.goto('/admin/addInventory')
   await page.getByRole('button', { name: 'Add product' }).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByLabel('Product name *').fill(`${productName} copy`)
-  await dialog.getByLabel('Brand *').fill('Samsung')
-  await dialog.getByLabel('Description *').fill('Same SKU as an existing variant.')
-  await dialog.locator('.inv-grid input[type="file"]').setInputFiles(photo('product.png'))
+  await fillProduct(page, `${productName} copy`, 'Same SKU as an existing variant.')
   await dialog.getByRole('button', { name: 'Add variant' }).click()
   await fillVariant(page, {
     skus: [[`e2e-${stamp}-blk`, 'Jumia']], price: '10', quantity: '0', color: '#FF0000', arabic: 'أحمر', description: 'dup', photo: photo('red.png'),
   })
+  // Hold the request: the dialog must already be closed while the save is still on its way.
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/v1/products/inventory', async route => { await held; await route.continue() }, { times: 1 })
   await dialog.getByRole('button', { name: 'Add product' }).click()
-  await expect(dialog.getByRole('alert')).toContainText('already assigned')
-  await expect(dialog.locator('.inv-sku-list')).toContainText(`e2e-${stamp}-blk`)
-  await dialog.getByRole('button', { name: 'Discard draft' }).click()
-  await dialog.getByRole('button', { name: 'Click again to discard' }).click()
-  await expect(dialog.getByRole('tab', { name: 'Variant 1' })).toHaveCount(0)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('status').filter({ hasText: `Saving ${productName} copy…` })).toBeVisible()
+  release()
+
+  const reopened = page.getByRole('dialog')
+  await expect(reopened.locator('.inv-skus .inv-error')).toContainText('Already used by another product')
+  await expect(reopened.getByRole('alert').filter({ hasText: 'The product was not saved. Fix the fields marked in red' })).toBeVisible()
+  await expect(reopened.getByRole('tab', { name: 'Variant 1' })).toHaveClass(/invalid/)
+  await expect(reopened.locator('.inv-sku-list li.invalid')).toContainText(`e2e-${stamp}-blk`)
+  await expect(reopened.getByRole('button', { name: 'Add another SKU' })).toBeFocused()
+  await expect(reopened.getByLabel(/^Price/)).toHaveValue('10')
+  await expect(reopened.getByRole('button', { name: 'Add variant' })).toHaveAttribute('aria-disabled', 'true') // fix it first
+  await expect(page.getByRole('status').filter({ hasText: 'Saving' })).toHaveCount(0)
+  // Removing the rejected SKU clears its error.
+  await reopened.locator('.inv-sku-list li.invalid').getByRole('button', { name: 'Remove SKU' }).click()
+  await expect(reopened.locator('.inv-sku-list li.invalid')).toHaveCount(0)
+  await reopened.getByRole('button', { name: 'Discard draft' }).click()
+  await reopened.getByRole('button', { name: 'Click again to discard' }).click()
+  await expect(reopened.getByRole('tab', { name: 'Variant 1' })).toHaveCount(0)
+})
+
+test('a failed edit reopens the dialog with the server error under the input', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.goto('/admin/addInventory')
+  await page.getByLabel(/^Search by name/).fill(`${productName} Max`)
+  await page.getByRole('button', { name: `View product details ${productName} Max`, exact: true }).click()
+  await page.getByRole('button', { name: 'Edit product' }).click()
+  const editor = page.getByRole('dialog')
+  await editor.getByRole('tab', { name: 'Variant 1' }).click()
+  await editor.getByRole('button', { name: 'Add another SKU' }).click()
+  await addSku(page, `E2E-${stamp}-MINI`, 'Amazon Egypt') // already used by the Mini product
+  await editor.getByLabel('Description *').fill('Max, edited')
+  await editor.getByRole('button', { name: 'Save changes' }).click()
+
+  const reopened = page.getByRole('dialog')
+  await expect(reopened.locator('.inv-skus .inv-error')).toContainText('Already used by another product')
+  await expect(reopened.locator('.inv-sku-list li.invalid')).toContainText(`E2E-${stamp}-MINI`)
+  await expect(reopened.getByLabel('Description *')).toHaveValue('Max, edited')
+  await expect(reopened.getByRole('button', { name: 'Add another SKU' })).toBeFocused()
+  await reopened.locator('.inv-sku-list li.invalid').getByRole('button', { name: 'Remove SKU' }).click()
+  await expect(reopened.locator('.inv-skus .inv-error')).toHaveCount(0)
+  await reopened.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('status').filter({ hasText: `${productName} Max was updated.` })).toBeVisible()
 })
 
 test('only Admin and Dev see Add inventory', async ({ page }) => {
@@ -320,6 +576,12 @@ test('both catalogue pages fit a 390px phone screen in Arabic (RTL)', async ({ p
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false)
   }
   await page.getByRole('button', { name: 'ضيف منتج' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'ضيف نوع' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'ضيف نوع' }).click({ force: true })
+  await expect(dialog.getByRole('alert')).toHaveText('كمّل بيانات المنتج الأول (الاسم والماركة والوصف والصورة) قبل ما تضيف نوع.')
+  await expect(dialog.getByLabel('اسم المنتج *')).toBeFocused()
+  await expect(dialog.locator('.inv-field.invalid .inv-error').first()).toHaveText('الخانة دي مطلوبة.')
+  await dialog.getByRole('button', { name: 'ضيف المنتج' }).click()
+  await expect(dialog.getByRole('alert')).toHaveText('كمّل الخانات اللي متعلّم عليها.')
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false)
 })

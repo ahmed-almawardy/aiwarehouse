@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 pytest.importorskip("qdrant_client", reason="qdrant-client is required for provider integration tests")
+pytest.importorskip("torch", reason="torch (image search) is installed in the API Docker image")
 
 from app.ai.providers import qdrant_search
 from app.ai.providers.qdrant_search import QdrantImageSearch

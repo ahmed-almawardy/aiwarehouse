@@ -35,7 +35,7 @@ async def transcribe_dev_audio(
 
     provider = settings.chat_provider.strip().lower()
     prompt = (
-        "CatalogAI product catalog voice command. Product names, brands, SKUs, "
+        "AI Warehouse product catalog voice command. Product names, brands, SKUs, "
         "barcodes, inventory and activity reports may be mentioned. Preserve identifiers and numbers exactly."
     )
 

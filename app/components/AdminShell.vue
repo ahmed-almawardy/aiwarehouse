@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import {
-  Bell, BellRing, ChartNoAxesCombined, CircleUserRound, LogOut,
+  Bell, BellRing, ChartNoAxesCombined, ChevronDown, CircleUserRound, LogOut, PanelLeftClose, PanelLeftOpen,
   PackageMinus, PackageOpen, PackagePlus, PackageSearch, ScrollText, Truck, ShieldCheck, Sparkles, Store, UserRound, Users, Volume2, VolumeX, X, MessageCircle
 } from '@lucide/vue'
 import { ADD_INVENTORY_PATH, ASSISTANT_PATH, canManageInventory, canUseAssistant, canViewDashboard, landingPathFor } from '../utils/access'
@@ -52,6 +52,53 @@ useAutosave('shell.reviews', () => ({ approval: approvalRequestId.value, user: u
   userReviewId.value = typeof saved.user === 'string' ? saved.user : null
 })
 const internalChatOpen = ref(false)
+
+/* ---------------------------------------------------------------- side menu */
+type NavEntry = { key: string; label: string; icon: Component; to?: string; items?: NavEntry[] }
+/** Grouped menu; each page shows only for the roles allowed to open it, and a group with one page is a plain link. */
+const navEntries = computed<NavEntry[]>(() => {
+  const link = (key: string, to: string, label: string, icon: Component, show: boolean) => (show ? [{ key, to, label, icon }] : [])
+  const group = (key: string, label: string, icon: Component, items: NavEntry[]): NavEntry[] =>
+    items.length > 1 ? [{ key, label, icon, items }] : items
+  return [
+    ...link('dashboard', '/admin/dashboard', t('dashboard'), ChartNoAxesCombined, canViewMetrics.value),
+    ...group('catalog', t('products'), PackageSearch, [
+      ...link('products', '/admin/products', t('products'), PackageSearch, true),
+      ...link('add-inventory', ADD_INVENTORY_PATH, t('addInventory'), PackagePlus, canAddInventory.value),
+    ]),
+    ...group('add-stock', t('navAddStock'), PackageOpen, [
+      ...link('stock-in', '/admin/stock-in', t('stockIn'), PackageOpen, canManageMerchants.value),
+      ...link('received', '/admin/receivedFromMerchants', t('receivedFromMerchants'), Truck, canViewMetrics.value),
+    ]),
+    ...group('stock-out', t('navStockOut'), PackageMinus, [
+      ...link('stock-out', '/admin/stock-out', t('stockOut'), PackageMinus, canManageMerchants.value),
+      ...link('withdrawals', '/admin/withdrawals', t('withdrawals'), ScrollText, canViewMetrics.value),
+    ]),
+    ...link('merchants', '/admin/merchants', t('merchants'), Store, canManageMerchants.value),
+    ...link('users', '/admin/users', t('users'), Users, canManageUsers.value),
+  ]
+})
+/** Menu state kept in a cookie, so the server renders it the same way after a refresh. */
+const navState = useCookie<{ collapsed: boolean; open: string[] }>('aiwarehouse_nav', {
+  default: () => ({ collapsed: false, open: [] }), sameSite: 'lax', maxAge: 60 * 60 * 24 * 365,
+})
+const collapsed = computed(() => navState.value.collapsed === true)
+const groupOpen = (key: string) => !collapsed.value && (navState.value.open || []).includes(key)
+function toggleGroup(key: string) {
+  const open = new Set(navState.value.open || [])
+  if (collapsed.value) open.add(key) // a group clicked on the icon strip opens the menu on that group
+  else if (open.has(key)) open.delete(key)
+  else open.add(key)
+  navState.value = { collapsed: false, open: [...open] }
+}
+const toggleSidebar = () => { navState.value = { ...navState.value, collapsed: !collapsed.value } }
+// The group holding the current page opens (once the role, and so the menu, is known).
+watch(navEntries, (entries) => {
+  const current = entries.find(entry => entry.items?.some(item => item.key === props.active))
+  if (current && !(navState.value.open || []).includes(current.key)) {
+    navState.value = { ...navState.value, open: [...(navState.value.open || []), current.key] }
+  }
+}, { immediate: true })
 
 onMounted(async () => {
   try {
@@ -169,43 +216,51 @@ async function signOut() {
 </script>
 
 <template>
-  <div class="admin-shell">
+  <div class="admin-shell" :class="{ 'nav-collapsed': collapsed }">
     <aside class="admin-sidebar">
-      <NuxtLink :to="homePath" class="admin-brand" aria-label="CatalogAI home">
+      <NuxtLink :to="homePath" class="admin-brand" aria-label="AI Warehouse home">
         <span class="admin-brand-mark"><Sparkles :size="20" /></span>
-        <span class="admin-brand-copy"><strong>Catalog<span>AI</span></strong><small>{{ t('warehouseControl') }}</small></span>
+        <span class="admin-brand-copy"><strong><span>AI</span> Warehouse</strong><small>{{ t('warehouseControl') }}</small></span>
       </NuxtLink>
 
+      <button
+        type="button"
+        class="admin-sidebar-toggle"
+        :aria-label="collapsed ? t('expandMenu') : t('collapseMenu')"
+        :title="collapsed ? t('expandMenu') : t('collapseMenu')"
+        :aria-expanded="!collapsed"
+        @click="toggleSidebar"
+      >
+        <PanelLeftOpen v-if="collapsed" class="flip-rtl" :size="18" /><PanelLeftClose v-else class="flip-rtl" :size="18" />
+      </button>
       <div class="admin-nav-label">{{ t('workspace') }}</div>
       <nav class="admin-nav" :aria-label="t('administration')">
-        <NuxtLink v-if="canViewMetrics" to="/admin/dashboard" :class="['admin-nav-link', { active: active === 'dashboard' }]">
-          <ChartNoAxesCombined :size="18" /><span>{{ t('dashboard') }}</span><span v-if="active === 'dashboard'" class="nav-current-dot" />
-        </NuxtLink>
-        <NuxtLink to="/admin/products" :class="['admin-nav-link', { active: active === 'products' }]">
-          <PackageSearch :size="18" /><span>{{ t('products') }}</span><span v-if="active === 'products'" class="nav-current-dot" />
-        </NuxtLink>
-        <NuxtLink v-if="canAddInventory" :to="ADD_INVENTORY_PATH" :class="['admin-nav-link', { active: active === 'add-inventory' }]">
-          <PackagePlus :size="18" /><span>{{ t('addInventory') }}</span><span v-if="active === 'add-inventory'" class="nav-current-dot" />
-        </NuxtLink>
-        <NuxtLink v-if="canManageMerchants" to="/admin/stock-in" :class="['admin-nav-link', { active: active === 'stock-in' }]">
-          <PackageOpen :size="18" /><span>{{ t('stockIn') }}</span><span v-if="active === 'stock-in'" class="nav-current-dot" />
-        </NuxtLink>
-        <NuxtLink v-if="canManageMerchants" to="/admin/stock-out" :class="['admin-nav-link', { active: active === 'stock-out' }]">
-          <PackageMinus :size="18" /><span>{{ t('stockOut') }}</span><span v-if="active === 'stock-out'" class="nav-current-dot" />
-        </NuxtLink>
-        <NuxtLink v-if="canViewMetrics" to="/admin/withdrawals" :class="['admin-nav-link', { active: active === 'withdrawals' }]">
-          <ScrollText :size="18" /><span>{{ t('withdrawals') }}</span><span v-if="active === 'withdrawals'" class="nav-current-dot" />
-        </NuxtLink>
-        <NuxtLink v-if="canViewMetrics" to="/admin/receivedFromMerchants" :class="['admin-nav-link', { active: active === 'received' }]">
-          <Truck :size="18" /><span>{{ t('receivedFromMerchants') }}</span><span v-if="active === 'received'" class="nav-current-dot" />
-        </NuxtLink>
-        <NuxtLink v-if="canManageMerchants" to="/admin/merchants" :class="['admin-nav-link', { active: active === 'merchants' }]">
-          <Store :size="18" /><span>{{ t('merchants') }}</span><span v-if="active === 'merchants'" class="nav-current-dot" />
-        </NuxtLink>
-        <NuxtLink v-if="canManageUsers" to="/admin/users" :class="['admin-nav-link', { active: active === 'users' }]">
-          <Users :size="18" /><span>{{ t('users') }}</span><span v-if="active === 'users'" class="nav-current-dot" />
-        </NuxtLink>
-        <button v-if="user" type="button" class="admin-nav-link admin-chat-nav-link" @click="internalChatOpen = true">
+        <template v-for="entry in navEntries" :key="entry.key">
+          <NuxtLink v-if="!entry.items" :to="entry.to!" :title="entry.label" :class="['admin-nav-link', { active: active === entry.key }]">
+            <component :is="entry.icon" :size="18" /><span>{{ entry.label }}</span><span v-if="active === entry.key" class="nav-current-dot" />
+          </NuxtLink>
+          <!-- A group (e.g. Add stock → Stock In, Received from merchants): click to show or hide its pages -->
+          <div v-else class="admin-nav-group" :class="{ open: groupOpen(entry.key), current: entry.items.some(item => item.key === active) }">
+            <button
+              type="button"
+              class="admin-nav-link admin-nav-group-toggle"
+              :title="entry.label"
+              :aria-expanded="groupOpen(entry.key)"
+              :aria-controls="`nav-group-${entry.key}`"
+              @click="toggleGroup(entry.key)"
+            >
+              <component :is="entry.icon" :size="18" /><span>{{ entry.label }}</span><ChevronDown class="admin-nav-chevron" :size="16" />
+            </button>
+            <Transition name="nav-group">
+            <div v-show="groupOpen(entry.key)" :id="`nav-group-${entry.key}`" class="admin-nav-children">
+              <NuxtLink v-for="item in entry.items" :key="item.key" :to="item.to!" :title="item.label" :class="['admin-nav-link', 'admin-nav-child', { active: active === item.key }]">
+                <component :is="item.icon" :size="16" /><span>{{ item.label }}</span><span v-if="active === item.key" class="nav-current-dot" />
+              </NuxtLink>
+            </div>
+            </Transition>
+          </div>
+        </template>
+        <button v-if="user" type="button" class="admin-nav-link admin-chat-nav-link" :title="t('chatTitle')" @click="internalChatOpen = true">
           <MessageCircle :size="18" /><span>{{ t('chatTitle') }}</span><span class="admin-chat-online-dot" />
         </button>
       </nav>
@@ -217,7 +272,7 @@ async function signOut() {
 
     <section class="admin-main">
       <header class="admin-topbar">
-        <div class="admin-breadcrumb"><span>CatalogAI</span><span class="breadcrumb-sep">/</span><strong>{{ t('administration') }}</strong></div>
+        <div class="admin-breadcrumb"><span>AI Warehouse</span><span class="breadcrumb-sep">/</span><strong>{{ t('administration') }}</strong></div>
         <div v-if="user" class="admin-topbar-actions">
           <NuxtLink v-if="canOpenAssistant" :to="ASSISTANT_PATH" class="admin-assistant-button" :title="t('openAssistant')" :aria-label="t('openAssistant')">
             <Sparkles :size="16" /><span>{{ t('productAssistant') }}</span>
@@ -297,9 +352,12 @@ async function signOut() {
 .admin-topbar-actions{display:flex;align-items:center;gap:8px}.admin-assistant-button{height:36px;display:inline-flex;align-items:center;gap:7px;padding:0 13px;border:1px solid var(--accent-border);border-radius:10px;background:var(--accent-soft);color:var(--accent-text);font-size:13px;font-weight:750;text-decoration:none;white-space:nowrap}.admin-assistant-button:hover{background:var(--accent);border-color:var(--accent);color:var(--accent-contrast)}.admin-assistant-button svg{flex:none}.admin-notification-wrap{position:relative}.admin-notification-button,.admin-sound-toggle{height:36px;display:flex;align-items:center;justify-content:center;gap:7px;border:1px solid var(--line);background:var(--panel);color:var(--muted);border-radius:10px;cursor:pointer;position:relative}.admin-notification-button{width:38px}.admin-notification-button:hover,.admin-sound-toggle:hover{background:var(--panel-2);color:var(--accent-text);border-color:var(--accent-border)}.admin-notification-count{position:absolute;top:-5px;inset-inline-end:-5px;min-width:17px;height:17px;border-radius:99px;background:color-mix(in srgb, var(--danger) 52%, var(--panel));color:var(--accent-contrast);font-size:12.5px;font-weight:800;display:grid;place-items:center;padding:0 4px;border:2px solid var(--panel); line-height: 1px}.admin-sound-toggle{padding:0 10px;font-size:13px;font-weight:700}.admin-notification-panel{position:absolute;inset-inline-end:0;top:46px;width:min(390px,calc(100vw - 28px));background:var(--panel);border:1px solid var(--line);border-radius:15px;box-shadow:0 18px 55px #172b4b24;z-index:80;overflow:hidden}.admin-notification-panel>header{display:flex;align-items:center;gap:9px;padding:14px 14px 12px;border-bottom:1px solid var(--line)}.admin-notification-panel>header>div{display:grid;gap:4px;flex:1}.admin-notification-panel>header strong{font-size:15.5px;color:var(--text)}.admin-notification-panel>header small{display:flex;align-items:center;gap:6px;color:var(--muted-2);font-size:12.5px}.notification-connection-dot{width:6px;height:6px;border-radius:50%;background:color-mix(in srgb, var(--warning) 57%, var(--panel))}.notification-connection-dot.online{background:var(--success);box-shadow:0 0 0 3px color-mix(in srgb, color-mix(in srgb, var(--success) 100%, transparent) 13%, transparent)}.notification-mark-all,.notification-close{border:0;background:transparent;color:var(--accent-text);font-size:13px;font-weight:750;cursor:pointer}.notification-close{width:25px;height:25px;display:grid;place-items:center;color:var(--muted-2)}.notification-item{width:100%;border:0;border-bottom:1px solid var(--line);background:var(--panel);text-align:start;padding:12px 13px;display:flex;align-items:flex-start;gap:10px;cursor:pointer}.notification-item:hover{background:var(--panel)}.notification-item.unread{background:var(--panel-2)}.notification-item-icon{width:31px;height:31px;border-radius:10px;background:var(--accent-soft);color:var(--accent-text);flex-shrink:0;display:grid;place-items:center}.notification-item-icon.product-out-of-stock{background:var(--danger-soft);color:var(--danger)}.notification-item-copy{min-width:0;display:grid;gap:4px;flex:1}.notification-item-copy strong{font-size:13px;color:var(--text)}.notification-item-copy>span{font-size:13px;line-height:1.45;color:var(--muted)}.notification-item-copy small{font-size:12.5px;color:var(--muted-2)}.notification-unread-dot{width:7px;height:7px;border-radius:50%;background:color-mix(in srgb, var(--accent) 49%, var(--panel));margin-top:4px;flex-shrink:0}.notification-empty{min-height:130px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:7px;color:var(--muted-2);font-size:13px}.notification-empty strong{font-size:14px;color:var(--muted)}.notification-error{margin:8px 12px;color:var(--danger);font-size:13px}.admin-notification-panel>footer{display:flex;justify-content:space-between;gap:10px;padding:10px 13px;background:var(--panel);color:var(--muted-2);font-size:12.5px}
 /* Top bar: one row at every width; secondary labels give way first (their icons keep a tooltip). */
 .admin-breadcrumb{min-width:0;white-space:nowrap;overflow:hidden}.admin-topbar-actions{min-width:0;flex:0 1 auto}.admin-topbar-actions .app-preferences-control{flex-wrap:nowrap}.admin-sound-toggle,.admin-account-details strong,.admin-account-details small{white-space:nowrap}.admin-account{min-width:0}.admin-account-details{min-width:0}.admin-account-details strong{max-width:200px}
+/* Side menu: groups and the collapse toggle (icon strip; on phones the menu folds away). */
+html[data-theme] .admin-sidebar-toggle{position:absolute;top:28px;inset-inline-end:12px;width:34px;height:34px;display:grid;place-items:center;border:1px solid color-mix(in srgb,var(--line) 40%,transparent);border-radius:10px;background:color-mix(in srgb,var(--panel) 6%,transparent);color:var(--muted-2);cursor:pointer;transition:.18s}html[data-theme] .admin-sidebar-toggle:hover{color:var(--accent-contrast);background:color-mix(in srgb,var(--panel) 12%,transparent)}html[data-theme] .admin-sidebar-toggle:focus-visible,html[data-theme] .admin-nav-link:focus-visible{outline:2px solid var(--accent);outline-offset:2px}html[data-theme] .admin-nav{overflow-y:auto;min-height:0}html[data-theme] .admin-nav-group{display:grid;gap:4px}html[data-theme] .admin-nav-group-toggle{width:100%;border:0;background:transparent;text-align:start;cursor:pointer;font-family:inherit}html[data-theme] .admin-nav-group.current>.admin-nav-group-toggle{color:var(--accent-contrast)}html[data-theme] .admin-nav-group.current>.admin-nav-group-toggle svg:first-child{color:var(--accent-text)}html[data-theme] .admin-nav-chevron{margin-inline-start:auto;transition:transform .18s}html[data-theme] .admin-nav-group.open .admin-nav-chevron{transform:rotate(180deg)}html[data-theme] .admin-nav-children{display:grid;gap:4px;margin-inline-start:20px;padding-inline-start:10px;border-inline-start:1px solid color-mix(in srgb,var(--line) 30%,transparent)}html[data-theme] .admin-nav-child{height:40px;font-size:14.5px}html[data-theme] .admin-shell{transition:grid-template-columns .2s}html[data-theme] .admin-brand-copy{min-width:0}html[data-theme] .admin-shell .admin-brand-copy strong{font-size:18px;white-space:nowrap}html[data-theme] .admin-brand{padding-inline-end:44px}html[data-theme] .admin-sidebar{min-width:0}html[data-theme] .admin-shell.nav-collapsed{grid-template-columns:76px minmax(0,1fr)}html[data-theme] .nav-collapsed .admin-sidebar{overflow:hidden}html[data-theme] .nav-collapsed .admin-sidebar{padding:25px 12px}html[data-theme] .nav-collapsed .admin-brand{justify-content:center;padding:2px 0 64px}html[data-theme] .nav-collapsed .admin-brand-copy,html[data-theme] .nav-collapsed .admin-nav-label,html[data-theme] .nav-collapsed .admin-nav-link>span,html[data-theme] .nav-collapsed .admin-nav-chevron,html[data-theme] .nav-collapsed .admin-secure-note span{display:none}html[data-theme] .nav-collapsed .admin-sidebar-toggle{top:76px;inset-inline-end:auto;inset-inline-start:21px}html[data-theme] .nav-collapsed .admin-nav-link{justify-content:center;padding:0}html[data-theme] .nav-collapsed .admin-secure-note{justify-content:center}
 @media(max-width:1320px){.admin-breadcrumb{display:none}.admin-topbar{justify-content:flex-end}}
 @media(max-width:1200px){.admin-topbar-actions .theme-trigger-copy,.admin-sound-toggle span{display:none}.admin-sound-toggle{width:36px;padding:0}.admin-account-details strong{max-width:160px}}
 @media(max-width:1060px){.admin-account-details{display:none}.admin-assistant-button span{display:none}.admin-assistant-button{width:36px;padding:0;justify-content:center}}
 @media(max-width:900px){.admin-shell{grid-template-columns:210px minmax(0,1fr)}.admin-topbar{padding:0 24px}.admin-content{padding:28px 24px 44px}}
+@media(max-width:680px){html[data-theme] .admin-sidebar-toggle{top:14px;inset-inline-end:14px}html[data-theme] .admin-brand{padding-inline-end:48px}html[data-theme] .nav-collapsed .admin-sidebar{padding:15px 16px}html[data-theme] .nav-collapsed .admin-brand{justify-content:flex-start;padding:0 4px}html[data-theme] .nav-collapsed .admin-brand-copy{display:flex}html[data-theme] .nav-collapsed .admin-sidebar-toggle{top:14px;inset-inline-start:auto;inset-inline-end:14px}html[data-theme] .nav-collapsed .admin-nav{display:none}html[data-theme] .admin-nav-group,html[data-theme] .admin-nav-children{grid-column:1/-1}html[data-theme] .admin-nav-children{grid-template-columns:1fr 1fr;margin-inline-start:0}}
 @media(max-width:680px){.admin-shell{display:block}.admin-sidebar{position:relative;height:auto;min-height:unset;padding:15px 16px}.admin-brand{padding:0 4px 15px}.admin-nav-label{display:none}.admin-nav{grid-template-columns:1fr 1fr}.admin-nav-link{height:40px}.admin-sidebar-bottom{display:none}.admin-topbar{height:60px;padding:0 16px}.admin-account-details{display:none}.admin-sound-toggle span{display:none}.admin-assistant-button span{display:none}.admin-assistant-button{width:36px;padding:0;justify-content:center}.admin-sound-toggle{width:36px;padding:0}.admin-content{padding:25px 15px 38px}.admin-page-heading{align-items:flex-start;flex-direction:column;margin-bottom:20px}.admin-page-heading h1{font-size:28px}.admin-live-indicator{display:none}.admin-heading-status{align-items:flex-start}.admin-readonly-indicator{font-size:11.5px}}
 </style>

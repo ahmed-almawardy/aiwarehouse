@@ -78,7 +78,7 @@ def main() -> int:
             "/api/v1/products",
             method="POST",
             payload={
-                "name": "CatalogAI system smoke product",
+                "name": "AI Warehouse system smoke product",
                 "sku": sku,
                 "description": "Temporary record created by the system smoke test.",
                 "price": "149.00",

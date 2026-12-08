@@ -56,7 +56,7 @@ if "--annotate" in sys.argv:
     sys.argv.remove("--annotate")
 
 setup(
-    name="catalogai-speedups",
+    name="aiwarehouse-speedups",
     packages=[],
     ext_modules=[] if "clean_speedups" in sys.argv else extensions(),
     cmdclass={"clean_speedups": CleanSpeedups},

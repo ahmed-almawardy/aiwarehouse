@@ -31,7 +31,7 @@ from langchain_community.utilities import SQLDatabase
 from app.ai.factory import get_chat_model
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal
-from app.models.entities import Product, ProductBarcode, ProductProp, ProductPropsMerchantsSku
+from app.models.entities import PRODUCT_STATUSES, Product, ProductBarcode, ProductProp, ProductPropsMerchantsSku, initial_product_status
 from app.services.product_identity import ensure_new_product_identity
 from app.services.product_aggregates import product_by_sku_statement, product_total_quantity
 from app.services.catalog import set_audit_actor
@@ -50,7 +50,7 @@ from app.core.permissions import (
 logger = logging.getLogger(__name__)
 
 # User roles are loaded from PostgreSQL by FastAPI and passed into this module.
-ALLOWED_PRODUCT_STATUSES = {"draft", "active", "inactive"}
+ALLOWED_PRODUCT_STATUSES = set(PRODUCT_STATUSES)
 
 
 def _sync_database_url() -> str:
@@ -232,7 +232,7 @@ def _create_product_tool(role: str, actor_user_id: str):
             # Price, quantity, colour and SKU belong to the first variant (ProductProp), created below.
             product = Product(
                 name=clean_name, merchant_id=merchant_id, brand=clean_brand,
-                description=clean_description, status="active",
+                description=clean_description, status=initial_product_status(quantity),
             )
             session.add(product)
             try:

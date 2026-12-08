@@ -32,7 +32,7 @@ const reviewModal = read('app/components/UserRegistrationReviewModal.vue')
 assert.match(reviewModal, /import type \{ AdminUser \} from '\.\.\/types\/catalog'/)
 
 const chatApi = read('app/composables/useChatApi.ts')
-assert.match(chatApi, /Cannot reach the CatalogAI API at/)
+assert.match(chatApi, /Cannot reach the AI Warehouse API at/)
 assert.match(chatApi, /async function logout\(\): Promise<boolean>/)
 
 const adminShell = read('app/components/AdminShell.vue')
@@ -63,7 +63,7 @@ assert.match(internalChat, /const firstMessage = messages\.value\[0\][\s\S]*?if 
 // Products is view-only for every role; adding and managing products lives on /admin/addInventory.
 const productsPage = read('app/pages/admin/products.vue')
 assert.match(productsPage, /<ProductCatalogList /, 'the products page renders the shared read-only catalogue')
-assert.doesNotMatch(productsPage, /add-product-button|ProductInventoryModal|MerchantStockModal|RestockBatchesModal|api\.(create|update|delete|stock|copy)/, 'the products page must not add or edit anything')
+assert.doesNotMatch(productsPage, /add-product-button|ProductInventoryModal|api\.(create|update|delete|stock|copy)/, 'the products page must not add or edit anything')
 const catalogList = read('app/components/ProductCatalogList.vue')
 assert.doesNotMatch(catalogList, /api\.(create|update|delete|stock|copy|upload|withdraw)\w*\(/, 'the shared catalogue list never writes')
 
@@ -81,12 +81,24 @@ assert.match(draftStore, /defineStore\('productDraft'/)
 assert.match(draftStore, /const draft = reactive<Draft>\(initialDraft\(null\)\)/, 'the draft is reactive state in the store')
 assert.match(draftStore, /variant\.colorName = arabicColorName\(hex\)/, 'the picked colour is saved with its Arabic name')
 assert.match(draftStore, /api\.createInventoryProduct\(createPayload\(draft\), draft\.product\.photo!, draft\.variants\.map\(v => v\.photo!\)\)/, 'variant photos are sent in variant order')
-assert.match(draftStore, /cause instanceof ApiError && cause\.code === 'duplicate_product'/, 'a product added twice is reported as such')
+assert.match(draftStore, /problem\.code === 'duplicate_product'/, 'a product added twice is reported as such')
 assert.match(inventoryModal, /useProductDraftStore\(\)/)
 assert.doesNotMatch(inventoryModal, /\{\{ store\.ui\.(skuErrors|photoErrors)[^}]*\|\|/, 'store error keys are translated before they are shown')
 assert.match(inventoryModal, /useAutosave\(store\.draftKey, \(\) => store\.draft,/, 'the add-product form is auto-saved')
-assert.match(inventoryModal, /await autosave\.clear\(\)\s*\n\s*emit\('saved'/, 'the draft is removed only after a successful submit')
-assert.match(read('app/composables/useCurrentUser.ts'), /useState<AdminCurrentUser \| null>\('catalogai:current-user'/, 'the signed-in user is shared through useState')
+// Save: checks run in the browser first (wrong field red + focused, message under it); a valid draft closes the dialog at
+// once and is saved in the background; a failed save reopens the dialog with the data and the server's errors.
+assert.match(inventoryModal, /if \(!store\.validate\(\)\) return focusFirstInvalid\(\)\s*\n\s*const job = store\.detach\(\)\s*\n\s*await autosave\.clear\(\)[^\n]*\n\s*emit\('submitted', job\)/)
+assert.match(inventoryModal, /querySelector<HTMLElement>\('\[aria-invalid="true"\], \[data-invalid="true"\]'\)/, 'the first wrong field gets the focus')
+assert.match(inventoryModal, /const resumed = store\.takeResumed\(\)\s*\nif \(!resumed\) store\.start/, 'a reopened dialog keeps the failed draft')
+assert.match(inventoryModal, /:aria-disabled="Boolean\(store\.addVariantBlocker\)"/, 'Add variant is locked while the product is incomplete')
+for (const field of ["'product', 'name'", "'product', 'brand'", "'product', 'description'", "variant.key, 'price'", "variant.key, 'quantity'", "variant.key, 'color'", "variant.key, 'description'"]) {
+  assert.ok(inventoryModal.includes(`:aria-invalid="!!fieldError(${field})"`), `${field}: marked invalid`)
+}
+const pageSource = read('app/pages/admin/addInventory.vue')
+assert.match(pageSource, /closePanel\(\)\s*\n\s*inventory\.track\(job\)\s*\n\s*try \{\s*\n\s*const \{ product, created \} = await productDraft\.runSave\(job\)/, 'the dialog closes before the save')
+assert.match(pageSource, /inventory\.fail\(job, cause\)/)
+assert.match(read('app/stores/inventory.ts'), /useProductDraftStore\(\)\.resume\(next\.job, next\.cause\)/)
+assert.match(read('app/composables/useCurrentUser.ts'), /useState<AdminCurrentUser \| null>\('aiwarehouse:current-user'/, 'the signed-in user is shared through useState')
 
 const draftLogic = await import('../app/utils/inventoryDraft.ts')
 const fresh = draftLogic.initialDraft(null)
@@ -114,6 +126,23 @@ assert.deepEqual(draftLogic.variantChanges(variant), {}, 'an untouched variant s
 variant.quantity = '5'
 assert.deepEqual(draftLogic.variantChanges(variant), { quantity: 5 })
 assert.equal(draftLogic.isDraft({ nope: true }), false)
+
+// A save job is a copy: typing after submit does not change what is sent.
+const sent = draftLogic.cloneDraft(fresh)
+fresh.variants[0].skus[0].sku = 'CHANGED'
+assert.equal(sent.variants[0].skus[0].sku, 'S26-BLK')
+fresh.variants[0].skus[0].sku = 'S26-BLK'
+// Server errors go under the input they are about; the rest is shown as text at the bottom.
+const placed = (problem, step = null) => draftLogic.placeServerErrors(fresh, problem, step)
+const taken = placed({ message: 'SKU already assigned to another variant: S26-BLK.', code: 'invalid_field', detail: { field: 'skus', reason: 'sku_taken', values: ['s26-blk'] } })
+assert.deepEqual(taken.placed.map(e => [e.scope, e.field, e.key]), [[1, 'skus', 'invSkuTaken']], 'a taken SKU marks the variant holding it (translated)')
+assert.deepEqual(placed({ message: 'x', issues: [{ loc: ['variants', 0, 'price'], msg: 'bad price' }, { loc: ['name'], msg: 'too long' }] }).placed
+  .map(e => [e.scope, e.field, e.text]), [[1, 'price', 'bad price'], ['product', 'name', 'too long']])
+assert.deepEqual(placed({ message: 'x', issues: [{ loc: ['body', 'quantity'], msg: 'low' }] }, 1).placed.map(e => [e.scope, e.field]), [[1, 'quantity']],
+  'edit mode: a body error belongs to the variant being saved')
+assert.deepEqual(placed({ message: 'Failed to fetch' }), { placed: [], banner: ['Failed to fetch'] })
+assert.equal(draftLogic.fieldValue(fresh, 1, 'price'), '1499.5')
+assert.notEqual(draftLogic.fieldValue(fresh, 1, 'skus'), draftLogic.fieldValue({ ...fresh, variants: [{ ...variant, skus: [] }] }, 1, 'skus'))
 assert.equal(draftLogic.photoProblem({ type: 'image/gif', size: 1 }), 'invPhotoType')
 
 // A merchant missing from the variant SKU picker can be created there; the picker's texts are translated.
@@ -128,6 +157,12 @@ assert.match(dashboardPage, /analyticsStartDate\.value = monthBefore\(initialAna
 assert.doesNotMatch(dashboardPage, /new_last_30_days|getDashboardSnapshot\(\)/, 'no unfiltered statistic left')
 // Top bar: one row at every width.
 assert.match(read('app/components/AdminShell.vue'), /\.admin-topbar-actions \.app-preferences-control\{flex-wrap:nowrap\}/)
+// Product and variant photos open in the lightbox (one viewer in app.vue, v-lightbox on each photo).
+assert.match(read('app/app.vue'), /<ImageLightbox \/>/)
+for (const file of ['app/components/ProductCatalogList.vue', 'app/components/ProductInventoryModal.vue', 'app/pages/admin/stock-in.vue',
+  'app/pages/admin/stock-out.vue', 'app/pages/admin/receivedFromMerchants.vue', 'app/pages/admin/withdrawals.vue']) {
+  assert.match(read(file), /<img[^>]*v-lightbox/, `${file}: photos open in the lightbox`)
+}
 // Received from merchants: the stock-in ledger, Withdrawals layout (shared ledger stylesheet).
 const receivedPage = read('app/pages/admin/receivedFromMerchants.vue')
 assert.match(receivedPage, /api\.getReceipts\(/)
@@ -143,11 +178,11 @@ assert.doesNotMatch(stockInPage, /updateProductProp|createProductProp/, 'Stock I
 for (const page of ['stock-in', 'stock-out']) {
   assert.match(read(`app/pages/admin/${page}.vue`), /<style scoped src="\.\.\/\.\.\/assets\/css\/stock-browser\.css"><\/style>/)
 }
-assert.match(read('app/components/AdminShell.vue'), /to="\/admin\/stock-in"/)
-assert.match(receivedPage, /catalogai:products-changed/, 'edits made elsewhere refresh the page')
+assert.match(read('app/components/AdminShell.vue'), /link\('stock-in', '\/admin\/stock-in'/)
+assert.match(receivedPage, /aiwarehouse:products-changed/, 'edits made elsewhere refresh the page')
 assert.match(receivedPage, /<style scoped src="\.\.\/\.\.\/assets\/css\/ledger\.css"><\/style>/)
 assert.match(read('app/pages/admin/withdrawals.vue'), /<style scoped src="\.\.\/\.\.\/assets\/css\/ledger\.css"><\/style>/)
-assert.match(read('app/components/AdminShell.vue'), /to="\/admin\/receivedFromMerchants"/)
+assert.match(read('app/components/AdminShell.vue'), /link\('received', '\/admin\/receivedFromMerchants'/)
 const adminApiComposable = read('app/composables/useAdminApi.ts')
 assert.match(adminApiComposable, /form\.append\('variant_photos', photo\)/, 'variant photos are posted as repeated variant_photos parts')
 assert.match(adminApiComposable, /'\/api\/v1\/products\/inventory', \{ method: 'POST', body: form \}/)

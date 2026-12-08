@@ -7,7 +7,7 @@ COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
 
 usage() {
   cat <<'USAGE'
-Build CatalogAI production Docker images (does not start containers).
+Build AI Warehouse production Docker images (does not start containers).
 
 Usage:
   ./prod.sh                 Build API and Nuxt production images
@@ -33,7 +33,7 @@ docker compose version >/dev/null 2>&1 || { echo "ERROR: Docker Compose v2 is re
 
 "${COMPOSE[@]}" config --quiet
 
-echo "Building CatalogAI API and Nuxt production images..."
+echo "Building AI Warehouse API and Nuxt production images..."
 "${COMPOSE[@]}" build --pull "${NO_CACHE[@]}" api frontend
 
 echo "Production images built successfully. Containers were not started."

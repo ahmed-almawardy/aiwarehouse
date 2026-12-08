@@ -52,8 +52,8 @@ import { clearUserDrafts, useAutosave } from '../composables/useAutosave'
 import { useCurrentUser } from '../composables/useCurrentUser'
 
 useSeoMeta({
-  title: 'Product assistant — CatalogAI',
-  description: 'Search your product catalog using photos and barcodes, with personalized chat history.'
+  title: 'Product assistant — AI Warehouse',
+  description: 'Search your warehouse products using photos and barcodes, with personalized chat history.'
 })
 
 const api = useChatApi()
@@ -277,8 +277,8 @@ function assistantReply(response?: SearchResponse): string {
   if (!response) return 'الرسالة دي اتحفظت في المحادثة.'
   const data = unwrapResponse(response)
   if (data.type === 'barcode_match') return 'لقينا المنتج المطابق بالباركود.'
-  if (data.type === 'barcode_scan') return 'قريت الباركود من الصورة ودوّرت عليه في الكتالوج.'
-  if (data.type === 'image_match' || data.products?.length) return 'لقيت منتجات شبهها في الكتالوج.'
+  if (data.type === 'barcode_scan') return 'قريت الباركود من الصورة ودوّرت عليه في المخزن.'
+  if (data.type === 'image_match' || data.products?.length) return 'لقيت منتجات شبهها في المخزن.'
   if (data.type === 'product_creation_pending') return 'عملت وصف للمنتج وتلات صور. ابعت السعر والكمية عشان نكمّل إضافة المنتج.'
   if (data.type === 'product_created') return 'المنتج اتضاف كمسودة بعد تأكيد السعر والكمية.'
   if (data.type === 'product_approval_pending') return data.message || 'طلب إضافة المنتج اتبعت للمدير العام عشان يوافق عليه.'
@@ -287,7 +287,7 @@ function assistantReply(response?: SearchResponse): string {
   if (data.type === 'report_request_clarification' || data.type === 'report_permission_denied') return data.message || 'حدد فترة التقرير لو سمحت.'
   if (data.type === 'generated') return 'ملقيتش منتج مطابق، فعملت تلات صور بديلة.'
   if (data.type === 'not_found') return 'ملقيتش منتج متسجل بالباركود ده.'
-  if (data.type === 'existing') return 'لقيت صورة موجودة فعلاً في الكتالوج.'
+  if (data.type === 'existing') return 'لقيت صورة موجودة فعلاً في المخزن.'
   return 'دي نتايج البحث.'
 }
 
@@ -439,7 +439,7 @@ async function submitSearch() {
   }
 
   if (mode.value === 'database' && !note.value.trim()) {
-    addAssistantMessage('اكتب سؤالك عن الكتالوج أو اوصف التغيير اللي عايزه في قاعدة البيانات.', true)
+    addAssistantMessage('اكتب سؤالك عن المخزن أو اوصف التغيير اللي عايزه في قاعدة البيانات.', true)
     return
   }
 
@@ -448,7 +448,7 @@ async function submitSearch() {
   const attachmentUrl = previewUrl.value
   const requestMode = mode.value
   const userText = requestMode === 'image'
-    ? (note.value.trim() || (fileForRequest ? 'Search the catalog using this product photo.' : 'Continue the pending product creation.'))
+    ? (note.value.trim() || (fileForRequest ? 'Search the warehouse using this product photo.' : 'Continue the pending product creation.'))
     : requestMode === 'database'
       ? note.value.trim()
       : (barcodeForRequest
@@ -845,7 +845,7 @@ async function transcribeAndSubmitVoice(blob: Blob) {
   voiceStatus.value = t('voiceTranscribing')
   try {
     const mimeType = blob.type || 'audio/webm'
-    const file = new File([blob], `catalogai-voice.${audioFileExtension(mimeType)}`, { type: mimeType })
+    const file = new File([blob], `aiwarehouse-voice.${audioFileExtension(mimeType)}`, { type: mimeType })
     const transcription = await transcribeDevAudio(file, locale.value)
     const command = transcription.text?.trim()
     if (!command) {
@@ -985,7 +985,7 @@ onMounted(async () => {
       <div class="brand-lockup">
         <div class="brand-mark"><Sparkles :size="20" /></div>
         <div>
-          <strong>Catalog<span>AI</span></strong>
+          <strong><span>AI</span> Warehouse</strong>
           <small>{{ t('productAssistantUpper') }}</small>
         </div>
         <button class="icon-button close-sidebar" aria-label="Close menu" @click="mobileSidebarOpen = false">
@@ -1111,7 +1111,7 @@ onMounted(async () => {
                 ]">
                   <p dir="auto">{{ message.text }}</p>
                   <div v-if="message.attachmentUrl" class="message-attachment">
-                    <img :src="message.attachmentUrl" alt="Attached search image">
+                    <img v-lightbox :src="message.attachmentUrl" alt="Attached search image">
                     <span><FileImage :size="13" /> {{ message.attachmentName || 'Attached image' }}</span>
                   </div>
                 </div>

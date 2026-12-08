@@ -7,6 +7,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.services.field_errors import FieldValueError
 from app.core.config import settings
 from app.core.permissions import can_manage_stock, can_write_products
 from app.models.entities import (
@@ -185,13 +186,13 @@ async def set_audit_actor(db: AsyncSession, actor_user_id: str | None) -> None:
 
 def _validated_price(value: Decimal | str | int | float | None) -> Decimal:
     if value is None:
-        raise ValueError("Product price is required; zero must be entered explicitly when intended.")
+        raise FieldValueError("Product price is required; zero must be entered explicitly when intended.", field="price", reason="price_invalid")
     try:
         result = Decimal(str(value)).quantize(Decimal("0.01"))
     except (InvalidOperation, ValueError, TypeError) as exc:
-        raise ValueError("Product price must be a valid non-negative number.") from exc
+        raise FieldValueError("Product price must be a valid non-negative number.", field="price", reason="price_invalid") from exc
     if not result.is_finite() or result < 0 or result > Decimal("9999999999.99"):
-        raise ValueError("Product price must fit NUMERIC(12,2) and cannot be negative.")
+        raise FieldValueError("Product price must fit NUMERIC(12,2) and cannot be negative.", field="price", reason="price_invalid")
     return result
 
 
@@ -210,9 +211,9 @@ def _validated_price_delta(value: Decimal | str | int | float | None) -> Decimal
 
 def _validated_quantity(value: int | None) -> int:
     if value is None:
-        raise ValueError("Product quantity is required; zero must be entered explicitly when intended.")
+        raise FieldValueError("Product quantity is required; zero must be entered explicitly when intended.", field="quantity", reason="quantity_invalid")
     if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 2_147_483_647:
-        raise ValueError("Product quantity must be a non-negative integer.")
+        raise FieldValueError("Product quantity must be a non-negative integer.", field="quantity", reason="quantity_invalid")
     return value
 
 
@@ -465,23 +466,21 @@ async def create_draft_product(
     if product_result is None:
         raise RuntimeError("Created product could not be reloaded")
     if commit:
-        await index_product_images(product_result)
+        await index_product_images(db, product_result)
     return product_result
 
 
-async def index_product_images(product: Product) -> None:
-    """Best-effort vector indexing after the owning transaction commits."""
-    import asyncio
-    from app.services.vector_search import index_image
-    for record in product.images:
-        try:
-            await asyncio.to_thread(
-                index_image,
-                image_id=str(record.id),
-                product_id=str(product.id),
-                image_path=record.image_path,
-                image_type=record.image_type,
-            )
-        except Exception:
-            # The relational product remains valid if Qdrant is temporarily down.
-            continue
+async def index_product_images(
+    db: AsyncSession, product: Product, *, image_ids: list[str] | None = None, actor_user_id=None,
+) -> str | None:
+    """Queue the image-search indexing of a product's photos (after the owning transaction committed).
+
+    Runs in the background worker, so saving a product never waits for the vision model or Qdrant.
+    """
+    if not product.images and not image_ids:
+        return None
+    from app.services.background_jobs import enqueue_job
+    kwargs = {"product_id": str(product.id)}
+    if image_ids:
+        kwargs["image_ids"] = [str(item) for item in image_ids]
+    return await enqueue_job(db, "products.index_images", kwargs, resource=("product", product.id), actor_user_id=actor_user_id)

@@ -3,7 +3,7 @@ import { onMounted, ref } from 'vue'
 import { LockKeyhole, Mail, ShieldCheck, Sparkles } from '@lucide/vue'
 import { useCurrentUser } from '../composables/useCurrentUser'
 
-useSeoMeta({ title: 'Sign in — CatalogAI', description: 'Sign in to your CatalogAI workspace.' })
+useSeoMeta({ title: 'Sign in — AI Warehouse', description: 'Sign in to your AI Warehouse workspace.' })
 const config = useRuntimeConfig()
 const apiBase = String(config.public.apiBase ?? '').replace(/\/$/, '')
 const route = useRoute()
@@ -53,7 +53,7 @@ async function submit() {
   <main class="login-page">
     <section class="login-panel">
       <div class="brand-mark"><Sparkles :size="24" /></div>
-      <p class="eyebrow">CATALOGAI WORKSPACE</p>
+      <p class="eyebrow">AIWAREHOUSE WORKSPACE</p>
       <h1>Welcome back</h1>
       <p class="intro">Sign in to continue to your product intelligence workspace.</p>
       <form class="login-form" @submit.prevent="submit">

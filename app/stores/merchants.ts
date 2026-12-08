@@ -24,7 +24,7 @@ export const useMerchantsStore = defineStore('merchants', () => {
     )
     if (import.meta.client && !listening) {
       listening = true
-      window.addEventListener('catalogai:merchants-changed', () => void load(true))
+      window.addEventListener('aiwarehouse:merchants-changed', () => void load(true))
     }
     return loading
   }
@@ -35,7 +35,7 @@ export const useMerchantsStore = defineStore('merchants', () => {
   async function create(name: string): Promise<AdminMerchant> {
     const { merchant } = await api.createMerchant({ name: name.trim(), merchant_type: 'dealer' })
     if (!items.value.some(item => item.id === merchant.id)) items.value = [...items.value, merchant]
-    if (import.meta.client) window.dispatchEvent(new CustomEvent('catalogai:merchants-changed'))
+    if (import.meta.client) window.dispatchEvent(new CustomEvent('aiwarehouse:merchants-changed'))
     return merchant
   }
 

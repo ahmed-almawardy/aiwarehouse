@@ -16,6 +16,7 @@ from uuid import UUID
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.field_errors import FieldValueError
 from app.db.repo import get_product_merchant_stock_forupdate
 from app.models.entities import (
     Merchant, Product, ProductProp, ProductMerchantStock, ProductPropsMerchantsSku, StockMovement,
@@ -219,6 +220,9 @@ async def _apply_single_batch_delta(
         balance.sale_price = merchant_price
 
     prop.quantity = prop_after
+    if quantity_delta < 0:  # sold / removed units leave the oldest stock rows first
+        from app.services.receipts import take_oldest
+        await take_oldest(db, prop.id, -quantity_delta)
 
     actor_uuid = UUID(str(actor_user_id)) if actor_user_id else None
     movement = StockMovement(
@@ -803,7 +807,9 @@ async def update_product_prop_fields(
             .where(ProductMerchantStock.product_prop_id == prop.id)
         ) or 0)
         if quantity < allocated:
-            raise ValueError(f"This batch has {allocated} unit(s) allocated to merchants; its quantity cannot go below that.")
+            raise FieldValueError(
+                f"This batch has {allocated} unit(s) allocated to merchants; its quantity cannot go below that.", field="quantity", reason="quantity_below_allocated",
+            )
         check_quantity_range(await product_total_quantity(db, product.id) + quantity - int(prop.quantity or 0))
         prop.quantity = quantity
     if merchant_skus is not None:

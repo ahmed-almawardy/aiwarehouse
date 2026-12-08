@@ -66,7 +66,7 @@ async function mockChatApi(page: Page, role: 'admin' | 'dev' | 'moderator' | 'no
   })
 
   // Arabic is the default language; these checks read the English labels.
-  await page.context().addCookies([{ name: 'catalogai_locale', value: 'en', url: test.info().project.use.baseURL || 'http://127.0.0.1:3000' }])
+  await page.context().addCookies([{ name: 'aiwarehouse_locale', value: 'en', url: test.info().project.use.baseURL || 'http://127.0.0.1:3000' }])
   await page.goto('/assistant')
   await page.getByRole('button', { name: /Catalog question/ }).click()
   await expect(page.getByText('Original response')).toBeVisible()

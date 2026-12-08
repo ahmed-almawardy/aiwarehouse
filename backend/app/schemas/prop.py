@@ -63,6 +63,8 @@ class BatchWithdrawRequest(BaseModel):
     merchant_id: UUID
     # Omitted: every unit of the batch that is available (not held by a merchant balance).
     quantity: int | None = Field(default=None, gt=0, le=2_147_483_647)
+    # The stock row (Stock In receipt) the units come out of; omitted: the variant's oldest stock rows.
+    receipt_id: UUID | None = None
     note: str | None = Field(default=None, max_length=1000)
 
 

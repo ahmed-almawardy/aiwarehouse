@@ -17,4 +17,5 @@ useHead(computed(() => ({
 
 <template>
   <NuxtPage />
+  <ImageLightbox />
 </template>

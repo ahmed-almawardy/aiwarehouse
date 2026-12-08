@@ -1,4 +1,4 @@
-# CatalogAI — Product Identity & UI Rules
+# AI Warehouse — Product Identity & UI Rules
 
 This is the contract for every UI change. Read it before touching a page, component or stylesheet,
 and keep new work consistent with it. If something here is wrong or missing, update this file in the
@@ -8,10 +8,11 @@ same change rather than working around it.
 
 | | |
 |---|---|
-| Product name | **CatalogAI** (written `Catalog<span>AI</span>`, the "AI" in the accent colour). Never "AI Warehouse" or "WarehouseAI". |
+| Product name | **AI Warehouse** (written `<span>AI</span> Warehouse`, the "AI" in the accent colour). Never "AI Warehouse" or "WarehouseAI". |
 | Brand mark | `Sparkles` icon on an accent tile (assistant sidebar, admin sidebar, login). |
-| Areas | **Dashboard** (landing page; one filter on top drives every number, default: previous month → today) · **Products** (view only) · **Add inventory** (Admin/Dev; a missing merchant can be created from a variant SKU row) · **Stock in** (Admin/Dev: add stock to a variant) · **Stock out** · **Received from merchants** (stock-in ledger) · **Withdrawals** (stock-out ledger) · **Merchants** · **Users** · **Internal chat** · **Product assistant** (`/assistant`). |
-| Page titles | `<Page> — CatalogAI` (for example `Dashboard — CatalogAI`). |
+| Name | **AI Warehouse**, tagline "Powered by AI" / "مدعوم بالذكاء الاصطناعي" (a warehouse powered by AI, not a catalog). In code: `aiwarehouse` / `AIWarehouse` / `AIWAREHOUSE_`. |
+| Areas | **Dashboard** (landing page; one filter on top drives every number, default: previous month → today) · menu groups: **Products** (Products, Add inventory) · **Add stock** (Stock in, Received from merchants) · **Stock out** (Stock out, Withdrawals); the menu folds to an icon strip · **Products** (view only) · **Add inventory** (Admin/Dev; a missing merchant can be created from a variant SKU row) · **Stock in** (Admin/Dev: add stock to a variant) · **Stock out** · **Received from merchants** (stock-in ledger) · **Withdrawals** (stock-out ledger) · **Merchants** · **Users** · **Internal chat** · **Product assistant** (`/assistant`). |
+| Page titles | `<Page> — AI Warehouse` (for example `Dashboard — AI Warehouse`). |
 | Personality | Calm, precise, premium. Quiet surfaces; colour is reserved for actions, status and data. |
 | Voice (EN) | Short, plain and active: "Save changes", "Could not load the chat." No exclamation marks in system messages. |
 | Voice (AR) | Professional **Egyptian Arabic** (عامية مصرية), like Egyptian banking and telecom apps. See the glossary in §8. |
@@ -55,6 +56,11 @@ Page-specific styles go in the component's `<style scoped>`.
 - **Pills and badges:** 99px radius, 12.5px / 800 text, a soft status background with the status text colour.
 - **States:** every async view has a loading state, an empty state with a hint, and an error state (`role="alert"` with a retry button).
 - **Forms:** label above the field, inputs 40px tall, focus ring `0 0 0 4px` accent at 18%. Errors appear under the field in `--danger`.
+  - A wrong field turns red: border, a light `--danger-soft` tint, red label and a red focus ring. The first wrong field gets the focus and scrolls into view.
+  - Server errors go under the input they are about (the API's `invalid_field` code, its `field` and `reason`, or the 422 `loc`). Anything else goes in the alert at the bottom.
+  - A server error clears when its input changes.
+  - A dialog whose fields are all valid closes at once and saves in the background, with a "Saving …" pill on the page. If the save fails, the dialog opens again with the data and the errors.
+  - A step that depends on earlier fields (such as **Add variant**) is locked (`aria-disabled`) until they are complete. Clicking it says what is missing.
 - **Icons:** `@lucide/vue` only, at 14–18px. Use `class="rtl-flip"` on icons that point a direction (see §5).
 - **Shared building blocks:** `EntityAutocomplete`, `HoverBarChart` (bar charts), `LazyDonutChart`, `AnimatedNumber` (KPI values),
   `v-reveal` (`utils/reveal.ts`), `ProductCatalogList` (the read-only catalogue; pages add actions through its slots).
@@ -66,6 +72,10 @@ Page-specific styles go in the component's `<style scoped>`.
   built with `reactive`/`ref`; rules stay in pure modules (`utils/inventoryDraft.ts`) so they can be unit-tested.
   App-wide session state uses Nuxt **`useState`** (`useCurrentUser()`: one shared signed-in user, cleared on sign-out).
   Local form objects use `reactive`.
+- **Stock rows:** every stock-in (opening stock, each Add stock) is a stock row with what is left of it.
+  - Stock Out withdraws from one row. Other decreases (sales, negative corrections) take from the oldest rows first.
+  - Stock In and Stock Out list only rows that still hold units. Received from merchants keeps every row.
+- **Long lists inside a card** use `MiniPager`: a product's variants (5 a page) and a variant's stock rows (5 a page), from `useStockRows()`.
 - **One product per name + brand:** a product can't be added twice (case, spacing and Arabic letter forms ignored).
   The form warns early and offers the existing product; the API enforces it (409 `duplicate_product`).
 - **Colour names:** a picked variant colour is saved with its Arabic name from `utils/arabicColors.ts` (aligned with the backend

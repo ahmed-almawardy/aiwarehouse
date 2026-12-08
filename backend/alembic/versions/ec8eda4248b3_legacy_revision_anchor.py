@@ -1,6 +1,6 @@
 """Compatibility anchor for databases already stamped at ec8eda4248b3.
 
-Some deployed CatalogAI databases record this revision in ``alembic_version``.
+Some deployed AI Warehouse databases record this revision in ``alembic_version``.
 The corresponding historical revision file is no longer present in the current
 source tree. This no-op anchor preserves that revision identity and makes the
 current schema baseline its direct successor. Fresh installations pass through

@@ -350,7 +350,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
   *, *::before, *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; }
 }
 
-/* Unified CatalogAI workspace theme: align chat with the professional admin dashboard. */
+/* Unified AI Warehouse workspace theme: align chat with the professional admin dashboard. */
 :root {
   color-scheme: light;
   --bg: #f5f7fb;
@@ -592,7 +592,7 @@ html[data-theme] select:focus-visible { outline:3px solid var(--accent); outline
 
 
 /* ========================================================================
-   CatalogAI VIP Signature Collection — Aurum / Porcelain / Sapphire
+   AI Warehouse VIP Signature Collection — Aurum / Porcelain / Sapphire
    A complete design system for chat, admin, catalog, reports and controls.
    ======================================================================== */
 
@@ -974,3 +974,7 @@ html[data-theme] :is(.page-title,.admin-page-heading h1,.conversation-heading h1
 html[data-theme] .theme-picker-menu { background:var(--panel) !important; border-color:var(--line) !important; box-shadow:0 20px 60px rgba(25,40,60,.16) !important; }
 html[data-theme] .theme-picker-option:hover { background:var(--panel-2) !important; }
 @media (prefers-reduced-motion:reduce) { html,body,* { scroll-behavior:auto !important; animation-duration:.01ms !important; transition-duration:.01ms !important; } }
+
+/* Photos that open in the lightbox (v-lightbox) */
+.lightbox-zoomable { cursor: zoom-in; }
+html.lightbox-open, html.lightbox-open body { overflow: hidden; }

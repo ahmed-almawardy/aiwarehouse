@@ -8,7 +8,7 @@ COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.dev.yml)
 
 usage() {
   cat <<'USAGE'
-CatalogAI local Nuxt development launcher
+AI Warehouse local Nuxt development launcher
 
 Usage:
   ./scripts/dev.sh                 Start PostgreSQL, Qdrant, API and Nuxt HMR
@@ -49,7 +49,7 @@ python3 backend/scripts/configure_env.py
 
 if [[ "$MODE" == "stop" ]]; then
   "${COMPOSE[@]}" stop api qdrant postgres
-  echo "CatalogAI development services stopped. Persistent volumes were kept."
+  echo "AI Warehouse development services stopped. Persistent volumes were kept."
   exit 0
 fi
 
@@ -67,7 +67,7 @@ if [[ ! -x "node_modules/.bin/nuxt" ]]; then
 fi
 
 if [[ "$MODE" == "rebuild" ]]; then
-  echo "Rebuilding the CatalogAI API image..."
+  echo "Rebuilding the AI Warehouse API image..."
   "${COMPOSE[@]}" build api
 fi
 
@@ -114,7 +114,7 @@ fi
 
 cat <<'INFO'
 
-CatalogAI development stack is ready.
+AI Warehouse development stack is ready.
   Backend API:         http://localhost:8000
   Backend docs:        http://localhost:8000/docs
   API health:          http://localhost:8000/health

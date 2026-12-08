@@ -53,7 +53,7 @@ class ProductUpdate(BaseModel):
     merchant_id: UUID | None = None
     status: str | None = Field(
         default=None,
-        pattern="^(draft|active|inactive)$",
+        pattern="^(draft|in_stock|out_of_stock)$",
         max_length=30,
     )
 

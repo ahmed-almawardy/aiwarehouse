@@ -19,8 +19,8 @@ def test_account_token_has_exact_seven_day_expiry_and_session_id(monkeypatch):
     issued = datetime.fromtimestamp(claims["iat"], timezone.utc)
     assert timedelta(days=7) - timedelta(seconds=1) <= expiry - issued <= timedelta(days=7) + timedelta(seconds=1)
     assert before - timedelta(seconds=1) <= issued <= after
-    assert claims["iss"] == "catalogai"
-    assert claims["aud"] == "catalogai-api"
+    assert claims["iss"] == "aiwarehouse"
+    assert claims["aud"] == "aiwarehouse-api"
 
 
 def test_session_token_is_encrypted_and_round_trips(monkeypatch):

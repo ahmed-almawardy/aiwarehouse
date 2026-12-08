@@ -7,7 +7,7 @@ import { useCurrentUser } from '../../composables/useCurrentUser'
 import { useAppPreferences } from '../../composables/useAppPreferences'
 import { useAutosave } from '../../composables/useAutosave'
 
-useSeoMeta({ title: 'Merchants · CatalogAI', description: 'Manage marketplaces, the company website and external dealers receiving inventory.' })
+useSeoMeta({ title: 'Merchants · AI Warehouse', description: 'Manage marketplaces, the company website and external dealers receiving inventory.' })
 const api = useAdminApi()
 const currentUser = useCurrentUser() // shared signed-in user (useState): one request per page load
 const { t, intlLocale } = useAppPreferences()
@@ -107,15 +107,15 @@ function handleProductsChanged() {
   if (selectedMerchant.value) void viewInventory(selectedMerchant.value)
 }
 onMounted(async () => {
-  window.addEventListener('catalogai:merchants-changed', handleMerchantsChanged)
-  window.addEventListener('catalogai:products-changed', handleProductsChanged)
+  window.addEventListener('aiwarehouse:merchants-changed', handleMerchantsChanged)
+  window.addEventListener('aiwarehouse:products-changed', handleProductsChanged)
   try { user.value = await currentUser.load() } catch { user.value = null }
   if (!canManage.value) { error.value = t('accessRestricted'); loading.value = false; return }
   await load()
 })
 onBeforeUnmount(() => {
-  window.removeEventListener('catalogai:merchants-changed', handleMerchantsChanged)
-  window.removeEventListener('catalogai:products-changed', handleProductsChanged)
+  window.removeEventListener('aiwarehouse:merchants-changed', handleMerchantsChanged)
+  window.removeEventListener('aiwarehouse:products-changed', handleProductsChanged)
 })
 </script>
 

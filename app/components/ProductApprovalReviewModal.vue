@@ -163,14 +163,14 @@ function imageUrl(path: string) {
 
         <section class="approval-section">
           <h3>{{ labels.original }}</h3>
-          <div class="approval-original-image"><img :src="imageUrl(request.original_image_url)" :alt="labels.original"></div>
+          <div class="approval-original-image"><img v-lightbox="'approval'" :src="imageUrl(request.original_image_url)" :alt="labels.original"></div>
         </section>
 
         <section class="approval-section">
           <h3>{{ labels.generated }}</h3>
           <div class="approval-generated-grid">
             <figure v-for="image in request.generated_images" :key="image.variant">
-              <img :src="imageUrl(image.url)" :alt="image.variant">
+              <img v-lightbox="'approval'" :src="imageUrl(image.url)" :alt="image.variant">
               <figcaption>{{ image.variant }}</figcaption>
             </figure>
           </div>

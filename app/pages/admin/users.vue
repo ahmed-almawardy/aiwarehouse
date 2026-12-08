@@ -10,7 +10,7 @@ import type { AdminUser } from '../../types/catalog'
 import { useAppPreferences } from '../../composables/useAppPreferences'
 import { useAutosave } from '../../composables/useAutosave'
 
-useSeoMeta({ title: 'Users — CatalogAI', description: 'User directory for CatalogAI administrators and developers.' })
+useSeoMeta({ title: 'Users — AI Warehouse', description: 'User directory for AI Warehouse administrators and developers.' })
 const api = useAdminApi()
 const currentUser = useCurrentUser() // shared signed-in user (useState): one request per page load
 const realtime = useAdminNotifications()
@@ -95,8 +95,8 @@ function handleRealtimeStatus(event: Event) {
   realtimeConnected.value = Boolean((event as CustomEvent<{ connected?: boolean }>).detail?.connected)
 }
 onMounted(async () => {
-  window.addEventListener('catalogai:users-snapshot', handleUsersSnapshot)
-  window.addEventListener('catalogai:realtime-status', handleRealtimeStatus)
+  window.addEventListener('aiwarehouse:users-snapshot', handleUsersSnapshot)
+  window.addEventListener('aiwarehouse:realtime-status', handleRealtimeStatus)
   try {
     actor.value = await currentUser.load()
     if (actor.value.role === 'admin' || actor.value.role === 'dev') await loadUsers()
@@ -107,8 +107,8 @@ onMounted(async () => {
   }
 })
 onBeforeUnmount(() => {
-  window.removeEventListener('catalogai:users-snapshot', handleUsersSnapshot)
-  window.removeEventListener('catalogai:realtime-status', handleRealtimeStatus)
+  window.removeEventListener('aiwarehouse:users-snapshot', handleUsersSnapshot)
+  window.removeEventListener('aiwarehouse:realtime-status', handleRealtimeStatus)
 })
 function dateLabel(value?: string | null) {
   if (!value) return '?'

@@ -54,7 +54,7 @@ def create_civitai_source_url(source: Path) -> str:
     base_url = settings.civitai_source_image_base_url.strip().rstrip("/")
     if not base_url:
         raise CivitaiSourceUrlError(
-            "Set CIVITAI_SOURCE_IMAGE_BASE_URL to the public CatalogAI API origin "
+            "Set CIVITAI_SOURCE_IMAGE_BASE_URL to the public AI Warehouse API origin "
             "(for example https://catalog.example.com); Civitai workers cannot fetch localhost/private URLs"
         )
     parsed = urlsplit(base_url)

@@ -7,7 +7,7 @@ import json
 import os
 from decimal import Decimal
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
@@ -143,8 +143,33 @@ async def test_sku_already_used_rolls_everything_back(world):
     assert (await _post(world, _payload(_variant(world.noon.id, "DUP-1")))).status_code == 201
     before, files_before = await _counts(world), _media_files(world)
     response = await _post(world, _payload(_variant(world.amazon.id, "dup-1"), name="Galaxy S26 Ultra"))  # SKU clash, case-insensitive
-    assert response.status_code == 422 and "already assigned" in response.json()["detail"]
+    detail = response.json()["detail"]
+    assert response.status_code == 422 and "already assigned" in detail["message"]
+    # The dashboard shows the message under the SKU input of the variant holding it.
+    assert (detail["code"], detail["field"], detail["reason"], detail["values"]) == ("invalid_field", "skus", "sku_taken", ["DUP-1"])
     assert await _counts(world) == before and _media_files(world) == files_before
+
+
+@needs_db
+async def test_field_errors_name_the_input_they_are_about(world):
+    created = (await _post(world, _payload(_variant(world.noon.id, "HOLD-1", quantity=5)))).json()["product"]
+    prop_id = created["product_props"][0]["id"]
+    async with world.factory() as db:  # merchants hold 3 units: the quantity cannot go below that
+        db.add(ProductMerchantStock(product_id=UUID(created["id"]), product_prop_id=UUID(prop_id), merchant_id=world.noon.id, quantity=3, sale_price=Decimal("1500.00")))
+        await db.commit()
+    below = await world.client.patch(f"/api/v1/products/{created['id']}/props/{prop_id}", json={"quantity": 2})
+    assert below.status_code == 422
+    assert (below.json()["detail"]["field"], below.json()["detail"]["reason"]) == ("quantity", "quantity_below_allocated")
+
+    closed = await _post(world, _payload(_variant(world.closed.id, "CLOSED-1"), name="Other phone"))
+    assert closed.status_code == 422
+    assert (closed.json()["detail"]["field"], closed.json()["detail"]["reason"], closed.json()["detail"]["values"]) == ("merchant", "merchant_inactive", ["CLOSED-1"])
+
+    files = [("product_photo", ("product.jpg", _jpeg(), "image/jpeg")), ("variant_photos", ("anim.gif", b"GIF89a", "image/gif"))]
+    payload = json.dumps(_payload(_variant(world.amazon.id, "GIF-1"), name="Third phone"))
+    photo = await world.client.post("/api/v1/products/inventory", data={"payload": payload}, files=files)
+    assert photo.status_code == 422
+    assert (photo.json()["detail"]["field"], photo.json()["detail"]["reason"], photo.json()["detail"]["values"]) == ("photo", "photo_type", ["anim.gif"])
 
 
 @needs_db
@@ -293,7 +318,7 @@ async def test_opening_stock_is_the_first_stock_in_and_edits_are_logged(world):
     assert {sku: (row["receipt_type"], row["merchant_name"], row["quantity"], row["unit_price"]) for sku, row in rows.items()} == {
         "RCV-AMZ-1": ("initial", "Amazon Egypt", 40, "2232.00"), "RCV-NOON-2": ("initial", "Noon", 20, "441.00"),
     }
-    assert listing["totals"] == [{"currency": "EGP", "receipts": 2, "quantity": 60, "amount": "98100.00"}]
+    assert listing["totals"] == [{"currency": "EGP", "receipts": 2, "quantity": 60, "amount": "98100.00", "remaining": 60}]
 
     # A quantity edit on Add inventory is logged as a signed correction; product/colour edits show on every row.
     edited = await world.client.patch(f"/api/v1/products/{product_id}/props/{first_variant}", json={"quantity": 35, "color_name": "رمادي"})
@@ -405,3 +430,16 @@ async def test_dashboard_summary_follows_the_dashboard_filter(world):
     assert (await world.client.get(url, params={"start_date": today.isoformat(), "end_date": month_ago.isoformat()})).status_code == 422
     world.user.role = "moderator"  # moderators see the catalogue cards, never account counts
     assert "users" not in (await world.client.get(url, params={"start_date": month_ago.isoformat(), "end_date": today.isoformat()})).json()
+
+
+@needs_db
+async def test_product_status_is_chosen_in_edit_product(world):
+    created = (await _post(world, _payload(_variant(world.amazon.id, "ST-1", quantity=3)))).json()["product"]
+    assert created["status"] == "in_stock"  # a new product with units starts In stock
+    url = f"/api/v1/products/{created['id']}"
+    for status in ("draft", "out_of_stock", "in_stock"):
+        response = await world.client.patch(url, json={"status": status})
+        assert response.status_code == 200, response.text
+        assert response.json()["product"]["status"] == status
+    for bad in ("active", "sold", ""):
+        assert (await world.client.patch(url, json={"status": bad})).status_code == 422

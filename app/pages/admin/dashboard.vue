@@ -18,7 +18,7 @@ const HoverBarChart = defineAsyncComponent(() => import('../../components/HoverB
 import AnimatedNumber from '../../components/AnimatedNumber.vue'
 import { vReveal } from '~/utils/reveal.ts'
 
-useSeoMeta({ title: 'Dashboard — CatalogAI', description: 'Catalog and user metrics for CatalogAI administrators.' })
+useSeoMeta({ title: 'Dashboard — AI Warehouse', description: 'Warehouse and user metrics for AI Warehouse administrators.' })
 const api = useAdminApi()
 const currentUser = useCurrentUser() // shared signed-in user (useState): one request per page load
 const realtime = useAdminNotifications()
@@ -239,7 +239,7 @@ function exportAnalyticsCsv() {
   const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' }))
   const anchor = document.createElement('a')
   anchor.href = url
-  anchor.download = `catalogai-stock-analytics-${analyticsStartDate.value}-${analyticsEndDate.value}.csv`
+  anchor.download = `aiwarehouse-stock-analytics-${analyticsStartDate.value}-${analyticsEndDate.value}.csv`
   document.body.appendChild(anchor)
   anchor.click()
   anchor.remove()
@@ -277,8 +277,8 @@ function handleRealtimeStatus(event: Event) {
 onMounted(async () => {
   void merchants.load()
   void filtersDraft.ready.then(() => Promise.all([loadMetrics(), loadStockAnalytics()]))
-  window.addEventListener('catalogai:dashboard-snapshot', handleDashboardSnapshot)
-  window.addEventListener('catalogai:realtime-status', handleRealtimeStatus)
+  window.addEventListener('aiwarehouse:dashboard-snapshot', handleDashboardSnapshot)
+  window.addEventListener('aiwarehouse:realtime-status', handleRealtimeStatus)
   try {
     const user = await currentUser.load()
     canManageMerchants.value = user.role === 'admin' || user.role === 'dev'
@@ -290,8 +290,8 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => {
   clearTimeout(snapshotTimer)
-  window.removeEventListener('catalogai:dashboard-snapshot', handleDashboardSnapshot)
-  window.removeEventListener('catalogai:realtime-status', handleRealtimeStatus)
+  window.removeEventListener('aiwarehouse:dashboard-snapshot', handleDashboardSnapshot)
+  window.removeEventListener('aiwarehouse:realtime-status', handleRealtimeStatus)
 })
 </script>
 

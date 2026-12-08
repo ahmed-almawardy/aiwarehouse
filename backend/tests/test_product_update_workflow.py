@@ -173,7 +173,7 @@ def test_relative_stock_delta_validates_bounds():
 def _product(name: str, *, price: str, quantity: int) -> Product:
     """A product with one variant; price and quantity live on the variant since revision 0f1a5cedf60d."""
     now = datetime.now(timezone.utc)
-    product = Product(id=uuid4(), name=name, status="active", created_at=now, updated_at=now)
+    product = Product(id=uuid4(), name=name, status="in_stock", created_at=now, updated_at=now)
     product.images, product.barcodes = [], []
     product._seed = (Decimal(price), quantity)
     return product

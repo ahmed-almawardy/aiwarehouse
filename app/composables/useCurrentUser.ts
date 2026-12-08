@@ -9,7 +9,7 @@ import { useAdminApi, type AdminCurrentUser } from './useAdminApi'
 let inflight: Promise<AdminCurrentUser> | null = null // browser only: never share a request between SSR users
 
 export function useCurrentUser() {
-  const user = useState<AdminCurrentUser | null>('catalogai:current-user', () => null)
+  const user = useState<AdminCurrentUser | null>('aiwarehouse:current-user', () => null)
   const api = useAdminApi()
 
   /** The signed-in user; rejects like `getMe()` when nobody is signed in. */

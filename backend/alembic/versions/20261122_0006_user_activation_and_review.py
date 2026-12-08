@@ -1,4 +1,4 @@
-"""Require superadmin approval before newly registered users can access CatalogAI."""
+"""Require superadmin approval before newly registered users can access AI Warehouse."""
 from alembic import op
 import sqlalchemy as sa
 

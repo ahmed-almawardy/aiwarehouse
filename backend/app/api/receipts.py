@@ -44,10 +44,16 @@ async def stock_in_variant(
 async def admin_list_receipts(
     search: str | None = Query(default=None, max_length=160),
     merchant_id: UUID | None = Query(default=None),
+    product_id: UUID | None = Query(default=None),
+    product_prop_id: UUID | None = Query(default=None),
+    open_only: bool = Query(default=False, description="Only stock rows that still hold units"),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(require_roles("admin", "dev", "moderator")),
 ):
     """Every stock-in (opening stock, stock added, quantity corrections), newest first."""
-    return await list_receipts(db, search=search, merchant_id=merchant_id, limit=limit, offset=offset)
+    return await list_receipts(
+        db, search=search, merchant_id=merchant_id, product_id=product_id, product_prop_id=product_prop_id,
+        open_only=open_only, limit=limit, offset=offset,
+    )

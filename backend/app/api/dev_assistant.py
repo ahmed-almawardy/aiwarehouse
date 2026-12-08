@@ -69,7 +69,7 @@ async def transcribe_voice_audio(
         raise HTTPException(status_code=413, detail=f"Audio recording exceeds {settings.voice_audio_max_mb} MB.")
 
     fallback_extension = {"audio/webm": "webm", "audio/mp4": "m4a", "audio/ogg": "ogg", "audio/wav": "wav", "audio/x-wav": "wav", "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/flac": "flac"}[content_type]
-    filename = audio.filename or f"catalogai-voice.{fallback_extension}"
+    filename = audio.filename or f"aiwarehouse-voice.{fallback_extension}"
     try:
         transcript = await transcribe_dev_audio(
             raw_audio, filename=filename, content_type=content_type, language=language

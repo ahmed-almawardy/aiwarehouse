@@ -204,7 +204,7 @@ def _render_xlsx(path: Path, *, title: str, period: ActivityReportPeriod,
     workbook = Workbook()
     overview = workbook.active
     overview.title = "Summary"
-    overview.append(["CatalogAI Product Activity Report"])
+    overview.append(["AI Warehouse Product Activity Report"])
     overview.merge_cells("A1:B1")
     overview["A1"].font = Font(bold=True, size=16, color="FFFFFF")
     overview["A1"].fill = PatternFill("solid", fgColor="172A45")
@@ -282,8 +282,8 @@ def _render_pdf(path: Path, *, period: ActivityReportPeriod, summary: dict[str, 
     font_path = _font_path()
     if font_path:
         try:
-            pdfmetrics.registerFont(TTFont("CatalogAI", font_path))
-            base_font = "CatalogAI"
+            pdfmetrics.registerFont(TTFont("AI Warehouse", font_path))
+            base_font = "AI Warehouse"
         except Exception:
             base_font = "Helvetica"
     else:
@@ -304,7 +304,7 @@ def _render_pdf(path: Path, *, period: ActivityReportPeriod, summary: dict[str, 
     doc = SimpleDocTemplate(str(path), pagesize=landscape(A4), rightMargin=14*mm,
                             leftMargin=14*mm, topMargin=13*mm, bottomMargin=13*mm)
     story: list[Any] = [
-        Paragraph("CatalogAI · Product Activity Report", title_style),
+        Paragraph("AI Warehouse · Product Activity Report", title_style),
         Spacer(1, 3*mm),
         para(f"Period: {period.label} · Timezone: {period.timezone_name}"),
         para(f"Range (UTC): {period.start_at.isoformat()} to {period.end_at.isoformat()} (end exclusive)", small_style),
@@ -438,7 +438,7 @@ async def generate_product_activity_report(
     try:
         await asyncio.to_thread(_render_chart, chart_path, chart_rows, f"Product activity · {period.label}")
         await asyncio.to_thread(
-            _render_xlsx, xlsx_path, title=f"CatalogAI Product Activity · {period.label}",
+            _render_xlsx, xlsx_path, title=f"AI Warehouse Product Activity · {period.label}",
             period=period, summary=summary, chart_rows=chart_rows, events=events,
             truncated=total_events > len(events),
         )

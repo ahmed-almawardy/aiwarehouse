@@ -33,7 +33,7 @@ async def db():
 
 async def _product(db, name="Galaxy S26", quantities=(4, 6), skus=("S26-BLK", "S26-WHT")):
     merchant = Merchant(id=uuid4(), name=f"Noon {uuid4().hex[:6]}", slug=f"noon-{uuid4().hex[:6]}", merchant_type="marketplace")
-    product = Product(id=uuid4(), name=name, brand="Samsung", status="active")
+    product = Product(id=uuid4(), name=name, brand="Samsung", status="in_stock")
     db.add_all([merchant, product])
     props = []
     for quantity, sku in zip(quantities, skus):

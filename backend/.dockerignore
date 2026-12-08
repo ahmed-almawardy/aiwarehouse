@@ -25,3 +25,7 @@ app/speedups/*.c
 app/speedups/*.so
 app/speedups/*.pyd
 app/speedups/*.html
+
+# Local Redis snapshot and Celery beat schedule
+**/dump.rdb
+**/celerybeat-schedule*

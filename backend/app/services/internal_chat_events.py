@@ -17,8 +17,8 @@ from sqlalchemy.engine import make_url
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
-INTERNAL_CHAT_EVENTS_CHANNEL = "catalogai_internal_chat_events"
-CALL_EVENTS_CHANNEL = "catalogai_call_events"
+INTERNAL_CHAT_EVENTS_CHANNEL = "aiwarehouse_internal_chat_events"
+CALL_EVENTS_CHANNEL = "aiwarehouse_call_events"
 
 
 def _is_chat_message_event(event: dict[str, Any]) -> bool:
@@ -64,7 +64,7 @@ class InternalChatEventHub:
             self._subscribers.add(queue)
             self._wake.set()
             if self._task is None or self._task.done():
-                self._task = asyncio.create_task(self._run(), name=f"catalogai-listener-{self._channel}")
+                self._task = asyncio.create_task(self._run(), name=f"aiwarehouse-listener-{self._channel}")
         try:
             # Do not accept a WebSocket that cannot currently receive events.
             await asyncio.wait_for(self._connected.wait(), timeout=8)

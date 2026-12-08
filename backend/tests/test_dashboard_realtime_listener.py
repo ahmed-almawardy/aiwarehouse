@@ -36,7 +36,7 @@ async def test_dashboard_hub_uses_one_asyncpg_listener_and_fans_out_events(monke
         calls.update(dsn=dsn, timeout=timeout, count=calls.get("count", 0) + 1)
         return connection
 
-    monkeypatch.setattr(settings, "database_url", "postgresql+asyncpg://catalog:secret@db:5432/catalogai")
+    monkeypatch.setattr(settings, "database_url", "postgresql+asyncpg://catalog:secret@db:5432/aiwarehouse")
     monkeypatch.setitem(sys.modules, "asyncpg", SimpleNamespace(connect=fake_connect))
 
     hub = DashboardEventHub()
@@ -45,7 +45,7 @@ async def test_dashboard_hub_uses_one_asyncpg_listener_and_fans_out_events(monke
     subscription_a = await hub.subscribe(queue_a)
     subscription_b = await hub.subscribe(queue_b)
 
-    assert calls["dsn"].startswith("postgresql://catalog:secret@db:5432/catalogai")
+    assert calls["dsn"].startswith("postgresql://catalog:secret@db:5432/aiwarehouse")
     assert calls["timeout"] == 8
     assert calls["count"] == 1
 
@@ -68,7 +68,7 @@ async def test_dashboard_hub_discards_invalid_and_unauthorized_payloads(monkeypa
     async def fake_connect(*, dsn, timeout):
         return connection
 
-    monkeypatch.setattr(settings, "database_url", "postgresql+asyncpg://catalog:secret@db:5432/catalogai")
+    monkeypatch.setattr(settings, "database_url", "postgresql+asyncpg://catalog:secret@db:5432/aiwarehouse")
     monkeypatch.setitem(sys.modules, "asyncpg", SimpleNamespace(connect=fake_connect))
     hub = DashboardEventHub()
     queue = asyncio.Queue(maxsize=5)
@@ -90,7 +90,7 @@ async def test_dashboard_hub_coalesces_queue_overflow_without_growing_memory(mon
     async def fake_connect(*, dsn, timeout):
         return connection
 
-    monkeypatch.setattr(settings, "database_url", "postgresql+asyncpg://catalog:secret@db:5432/catalogai")
+    monkeypatch.setattr(settings, "database_url", "postgresql+asyncpg://catalog:secret@db:5432/aiwarehouse")
     monkeypatch.setitem(sys.modules, "asyncpg", SimpleNamespace(connect=fake_connect))
     hub = DashboardEventHub()
     queue = asyncio.Queue(maxsize=1)

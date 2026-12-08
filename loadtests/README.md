@@ -1,4 +1,4 @@
-# CatalogAI load tests (Locust)
+# AI Warehouse load tests (Locust)
 
 Heavy load tests for the API and the dashboard's realtime socket, judged on the **95th and 99th percentile**
 response times and the failure ratio. The run exits with code `1` when any budget is exceeded, so it can gate CI.
@@ -29,7 +29,7 @@ cd ..
 ## Run
 
 ```bash
-export LOAD_EMAIL='loadtest-{n:02d}@catalogai-load.com' LOAD_ACCOUNTS=20 LOAD_PASSWORD='choose-a-password'
+export LOAD_EMAIL='loadtest-{n:02d}@aiwarehouse-load.com' LOAD_ACCOUNTS=20 LOAD_PASSWORD='choose-a-password'
 
 # Profiles: smoke | load | stress (heavy, up to 1000 users) | spike | soak; LOAD_SCALE multiplies the user counts
 LOAD_PROFILE=stress LOAD_WRITES=1 .venv-load/bin/locust -f loadtests/locustfile.py --config loadtests/locust.conf

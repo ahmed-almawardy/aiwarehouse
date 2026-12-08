@@ -69,7 +69,7 @@ async def ensure_new_product_identity(
 ) -> None:
     """Reject a duplicate name + brand. A transaction-scoped advisory lock serialises concurrent requests for the
     same identity, so two simultaneous submits cannot both pass the check; it is released on commit/rollback."""
-    key = f"catalogai:product:{identity_text(name)}|{identity_text(brand)}"
+    key = f"aiwarehouse:product:{identity_text(name)}|{identity_text(brand)}"
     await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(key))))
     existing = await find_same_product(db, name, brand, exclude_id=exclude_id)
     if existing is not None:

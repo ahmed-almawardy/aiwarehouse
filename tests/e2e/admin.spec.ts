@@ -9,7 +9,30 @@ test('admin dashboard presents its metrics', async ({ page }) => {
   await page.goto('/admin/dashboard')
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
   await expect(page.getByText('Read-only access')).toHaveCount(0)
-  await expect(page.locator('.admin-nav-link', { hasText: 'Add inventory' })).toBeVisible()
+  // Grouped menu: Products → Products, Add inventory; Add stock → Stock In, Received; Stock out → Stock Out, Withdrawals.
+  const menu = page.locator('.admin-sidebar')
+  const addInventory = menu.locator('.admin-nav-link', { hasText: 'Add inventory' })
+  await expect(addInventory).toBeHidden()
+  await menu.getByRole('button', { name: 'Products' }).click()
+  await expect(addInventory).toBeVisible()
+  await menu.getByRole('button', { name: 'Add stock' }).click()
+  await expect(menu.getByRole('link', { name: 'Stock In' })).toBeVisible()
+  await expect(menu.getByRole('link', { name: 'Received from merchants' })).toBeVisible()
+  await menu.getByRole('button', { name: 'Stock out' }).click()
+  await expect(menu.getByRole('link', { name: 'Withdrawals' })).toBeVisible()
+  // The group holding the current page opens by itself.
+  await menu.getByRole('link', { name: 'Withdrawals' }).click()
+  await expect(page).toHaveURL(/withdrawals/)
+  await expect(menu.getByRole('button', { name: 'Stock out' })).toHaveAttribute('aria-expanded', 'true')
+  // Collapse to an icon strip and back; the choice survives a reload.
+  await menu.getByRole('button', { name: 'Collapse menu' }).click()
+  await expect(page.locator('.admin-shell')).toHaveClass(/nav-collapsed/)
+  await expect.poll(async () => (await menu.boundingBox())!.width).toBeLessThan(90) // after the slide animation
+  await page.reload()
+  await expect(page.locator('.admin-shell')).toHaveClass(/nav-collapsed/)
+  await menu.getByRole('button', { name: 'Expand menu' }).click()
+  await expect(page.locator('.admin-shell')).not.toHaveClass(/nav-collapsed/)
+  await page.goto('/admin/dashboard')
 
   // One filter, above every statistic; by default from the previous month until today (Cairo dates).
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date())

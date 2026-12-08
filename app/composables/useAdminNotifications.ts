@@ -1,6 +1,7 @@
 import { createWebSocketRpc, type WebSocketRpcConnection, type WebSocketRpcEvent } from '../utils/websocket-rpc'
 import type { AdminDashboardMetrics } from './useAdminApi'
 import type { AdminUser } from '../types/catalog'
+import { LEGACY_PREFIX } from '../utils/legacyName'
 
 
 export interface AdminNotification {
@@ -87,7 +88,7 @@ function activateSound() {
 function setSoundEnabled(enabled: boolean) {
   soundEnabled.value = enabled
   if (typeof window !== 'undefined') {
-    try { window.localStorage.setItem('catalogai-admin-sound', enabled ? 'on' : 'off') }
+    try { window.localStorage.setItem('aiwarehouse-admin-sound', enabled ? 'on' : 'off') }
     catch { /* The in-memory preference still works if storage is blocked. */ }
   }
   if (enabled) activateSound()
@@ -115,18 +116,18 @@ function handleEvent(event: WebSocketRpcEvent) {
     notifications.value = Array.isArray(result.items) ? result.items : []
     unreadCount.value = Number(result.unread_count || 0)
   } else if (event.type === 'dashboard.snapshot' && event.metrics && typeof event.metrics === 'object') {
-    dispatch('catalogai:dashboard-snapshot', event.metrics as DashboardSnapshot)
+    dispatch('aiwarehouse:dashboard-snapshot', event.metrics as DashboardSnapshot)
   } else if (event.type === 'users.snapshot' && Array.isArray(event.users)) {
-    dispatch('catalogai:users-snapshot', event.users)
+    dispatch('aiwarehouse:users-snapshot', event.users)
   } else if (event.type === 'products.changed') {
-    dispatch('catalogai:products-changed', event)
+    dispatch('aiwarehouse:products-changed', event)
   } else if (event.type === 'merchants.changed') {
-    dispatch('catalogai:merchants-changed', event)
+    dispatch('aiwarehouse:merchants-changed', event)
   } else if (event.type === 'product_approvals.changed') {
-    dispatch('catalogai:product-approvals-changed', event)
+    dispatch('aiwarehouse:product-approvals-changed', event)
   } else if (event.type === 'dashboard_changed') {
     // Compatibility signal for other UI modules; updated values arrive as WS payloads.
-    dispatch('catalogai:dashboard-refresh', event)
+    dispatch('aiwarehouse:dashboard-refresh', event)
   } else if (event.type === 'notification.updated' && event.notification && typeof event.notification === 'object') {
     const item = event.notification as AdminNotification
     const index = notifications.value.findIndex(existing => existing.id === item.id)
@@ -142,7 +143,7 @@ function ensureConnection() {
   apiBase = String(config.public.apiBase ?? '').replace(/\/$/, '')
   connection = createWebSocketRpc(apiBase, '/api/v1/realtime/ws', handleEvent, value => {
     connected.value = value
-    dispatch('catalogai:realtime-status', { connected: value })
+    dispatch('aiwarehouse:realtime-status', { connected: value })
   })
   return connection
 }
@@ -196,7 +197,10 @@ async function start() {
   if (started && startPromise) return startPromise
   started = true
   if (typeof window !== 'undefined') {
-    try { soundEnabled.value = window.localStorage.getItem('catalogai-admin-sound') !== 'off' }
+    try {
+      const saved = window.localStorage.getItem('aiwarehouse-admin-sound') ?? window.localStorage.getItem(`${LEGACY_PREFIX}-admin-sound`)
+      soundEnabled.value = saved !== 'off'
+    }
     catch { soundEnabled.value = true }
   }
   startPromise = (async () => {
@@ -217,7 +221,7 @@ function stop() {
   connection?.stop()
   connection = null
   connected.value = false
-  dispatch('catalogai:realtime-status', { connected: false })
+  dispatch('aiwarehouse:realtime-status', { connected: false })
   if (audioContext) {
     void audioContext.close()
     audioContext = null

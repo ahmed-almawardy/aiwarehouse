@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create safe local CatalogAI development env files without overwriting user values."""
+"""Create safe local AI Warehouse development env files without overwriting user values."""
 from __future__ import annotations
 import base64
 import os

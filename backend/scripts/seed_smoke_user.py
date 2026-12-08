@@ -1,6 +1,6 @@
 """Create a temporary active Dev account for the disposable CI system smoke test.
 
-This script is intentionally opt-in: it requires CATALOGAI_SMOKE_PASSWORD and
+This script is intentionally opt-in: it requires AIWAREHOUSE_SMOKE_PASSWORD and
 refuses to promote or overwrite an existing account. Never run it against a
 shared or production database.
 """
@@ -18,11 +18,11 @@ from app.models.entities import User
 
 
 async def seed_smoke_user() -> str:
-    email = os.environ.get('CATALOGAI_SMOKE_EMAIL', None).strip().lower()
+    email = os.environ.get('AIWAREHOUSE_SMOKE_EMAIL', None).strip().lower()
     dev_email = os.environ.get('DEV_USER_EMAIL', settings.dev_user_email).strip().lower()
     if not dev_email or "@" not in dev_email: raise RuntimeError("DEV_USER_EMAIL must be a valid email address")
-    password = os.environ.get("CATALOGAI_SMOKE_PASSWORD", "")
-    if len(password) < 8: raise RuntimeError("CATALOGAI_SMOKE_PASSWORD must contain at least 8 characters")
+    password = os.environ.get("AIWAREHOUSE_SMOKE_PASSWORD", "")
+    if len(password) < 8: raise RuntimeError("AIWAREHOUSE_SMOKE_PASSWORD must contain at least 8 characters")
 
     async with AsyncSessionLocal() as db:
         dev_user = await db.scalar(select(User).where(User.email == dev_email))

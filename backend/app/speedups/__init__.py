@@ -9,7 +9,7 @@ Python imports the compiled extension in preference to the `.py` source, so:
 
 Safety: if a compiled file is older than its source (someone edited the .py and did not rebuild),
 the source is loaded instead, so a stale build can never change behaviour. Set
-CATALOGAI_PURE_PYTHON=1 to force the pure-Python code (debugging).
+AIWAREHOUSE_PURE_PYTHON=1 to force the pure-Python code (debugging).
 `tests/test_speedups.py` checks that compiled and pure-Python results are identical.
 """
 from __future__ import annotations
@@ -35,7 +35,7 @@ def _load_source_instead(name: str) -> None:
 
 
 def _choose_implementations() -> None:
-    force_pure = os.environ.get("CATALOGAI_PURE_PYTHON", "").strip().lower() in {"1", "true", "yes"}
+    force_pure = os.environ.get("AIWAREHOUSE_PURE_PYTHON", "").strip().lower() in {"1", "true", "yes"}
     for name in KERNELS:
         built = [_HERE / f"{name}{suffix}" for suffix in importlib.machinery.EXTENSION_SUFFIXES]
         built = [path for path in built if path.exists()]

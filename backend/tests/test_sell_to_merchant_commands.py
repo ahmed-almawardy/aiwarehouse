@@ -45,7 +45,7 @@ class _Session:
 
 def _catalog():
     now = datetime.now(timezone.utc)
-    product = Product(id=uuid4(), name="Samsung S26", status="active", created_at=now, updated_at=now)
+    product = Product(id=uuid4(), name="Samsung S26", status="in_stock", created_at=now, updated_at=now)
     merchant = Merchant(
         id=uuid4(), name="Noon", slug="noon", merchant_type="marketplace",
         is_active=True, is_system=True,

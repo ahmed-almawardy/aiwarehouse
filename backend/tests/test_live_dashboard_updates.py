@@ -8,7 +8,7 @@ def test_users_page_is_present_and_admin_shell_gates_it_to_admin_and_dev():
     shell = (ROOT / "app/components/AdminShell.vue").read_text(encoding="utf-8")
     assert page.is_file()
     assert "const canManageUsers = computed(() => ['admin', 'dev'].includes(user.value?.role || ''))" in shell
-    assert 'v-if="canManageUsers" to="/admin/users"' in shell
+    assert "link('users', '/admin/users', t('users'), Users, canManageUsers.value)" in shell  # menu entry gated the same way
     assert "props.active === 'users' ? canManageUsers.value" in shell
 
 
@@ -80,12 +80,12 @@ def test_live_admin_pages_subscribe_to_committed_database_change_events():
     # Both catalogue pages render the shared list, which reloads on committed product changes;
     # the shared merchants store (every merchant picker) reloads on merchant changes.
     assert "<ProductCatalogList " in products
-    assert "catalogai:products-changed" in catalog
-    assert "catalogai:merchants-changed" in merchants_store
-    assert "catalogai:products-changed" in merchants
-    assert "catalogai:merchants-changed" in merchants
-    assert "catalogai:dashboard-snapshot" in dashboard
-    assert "catalogai:users-snapshot" in users
+    assert "aiwarehouse:products-changed" in catalog
+    assert "aiwarehouse:merchants-changed" in merchants_store
+    assert "aiwarehouse:products-changed" in merchants
+    assert "aiwarehouse:merchants-changed" in merchants
+    assert "aiwarehouse:dashboard-snapshot" in dashboard
+    assert "aiwarehouse:users-snapshot" in users
 
 
 def test_users_page_exposes_search_role_status_and_superadmin_review_only():

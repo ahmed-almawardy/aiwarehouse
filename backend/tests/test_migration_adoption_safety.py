@@ -1,4 +1,4 @@
-"""Regression tests for Alembic revisions adopting pre-existing CatalogAI schemas."""
+"""Regression tests for Alembic revisions adopting pre-existing AI Warehouse schemas."""
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
@@ -101,4 +101,4 @@ def test_internal_chat_revision_adopts_existing_tables_and_seeded_global_room():
     assert 'if "internal_chat_rooms" not in existing_tables' in source
     assert 'if "internal_chat_messages" not in _table_names()' in source
     assert "on_conflict_do_nothing(index_elements=[\"id\"])" in source
-    assert "DROP TRIGGER IF EXISTS trg_catalogai_internal_chat_message_created" in source
+    assert "DROP TRIGGER IF EXISTS trg_aiwarehouse_internal_chat_message_created" in source

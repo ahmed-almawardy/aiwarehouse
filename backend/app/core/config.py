@@ -39,6 +39,13 @@ class Settings(BaseSettings):
     db_max_overflow: int = 20
     db_pool_timeout: float = 30.0
 
+    # Background jobs (Celery + Redis). "celery": queue on Redis, run by the worker container.
+    # "inline": run in the API process right after the request (tests, or a machine without Redis).
+    background_jobs_mode: str = "celery"
+    celery_broker_url: str = "redis://localhost:6379/0"
+    background_job_max_retries: int = 5
+    background_job_history_days: int = 90   # older history rows are pruned daily by the worker's scheduler
+
     # Model providers are selected independently for every capability.
     # Dev voice commands are additionally restricted by app_env/provider/model.
     chat_provider: str = "groq"

@@ -1,0 +1,17 @@
+# Let's Encrypt certificates for a HOST nginx (nginx and the Nuxt frontend run on the instance, the API runs in
+# docker-compose.yml + docker-compose.dev.yml). Certbot runs in Docker, but every folder it uses is a host folder,
+# so host nginx reads the certificates directly and serves the HTTP-01 challenge files from the webroot.
+#
+# Do not call it by hand; use the two scripts:
+#   sudo ./scripts/certbot-issue.sh -d example.com -d www.example.com -m admin@example.com   # first certificate
+#   sudo ./scripts/certbot-renew.sh --install                                                  # automatic renewal
+name: aiwarehouse-certbot
+
+services:
+  certbot:
+    image: certbot/certbot:latest
+    volumes:
+      - ${LETSENCRYPT_DIR:-/etc/letsencrypt}:/etc/letsencrypt          # certificates (read by host nginx)
+      - ${CERTBOT_WORK_DIR:-/var/lib/letsencrypt}:/var/lib/letsencrypt
+      - ${CERTBOT_LOG_DIR:-/var/log/letsencrypt}:/var/log/letsencrypt
+      - ${CERTBOT_WEBROOT:-/var/www/certbot}:/var/www/certbot          # challenge files (served by host nginx)

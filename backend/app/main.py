@@ -89,6 +89,11 @@ async def lifespan(app: FastAPI):
         finally:
             await shutdown_internal_chat_event_hub()
             await shutdown_dashboard_event_hub()
+            try:  # jobs running in the API process (no Redis) get a moment to finish
+                from app.services.background_jobs import drain
+                await drain(timeout=20)
+            except Exception:
+                pass
             await engine.dispose()
 
 

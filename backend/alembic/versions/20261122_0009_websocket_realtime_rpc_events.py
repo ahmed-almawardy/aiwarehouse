@@ -14,11 +14,11 @@ depends_on = None
 
 def upgrade() -> None:
     op.execute(sa.text(r"""
-        CREATE OR REPLACE FUNCTION catalogai_publish_recipient_notification_event()
+        CREATE OR REPLACE FUNCTION aiwarehouse_publish_recipient_notification_event()
         RETURNS TRIGGER AS $$
         BEGIN
             PERFORM pg_notify(
-                'catalogai_dashboard_events',
+                'aiwarehouse_dashboard_events',
                 json_build_object(
                     'entity', 'admin_notifications',
                     'operation', TG_OP,
@@ -35,16 +35,16 @@ def upgrade() -> None:
     # asyncpg executes prepared statements and rejects multiple SQL commands
     # in one statement. Keep each DDL operation in its own op.execute call.
     op.execute(sa.text(
-        "DROP TRIGGER IF EXISTS trg_catalogai_realtime_notification_insert ON admin_notifications"
+        "DROP TRIGGER IF EXISTS trg_aiwarehouse_realtime_notification_insert ON admin_notifications"
     ))
     op.execute(sa.text("""
-        CREATE TRIGGER trg_catalogai_realtime_notification_insert
+        CREATE TRIGGER trg_aiwarehouse_realtime_notification_insert
         AFTER INSERT ON admin_notifications
-        FOR EACH ROW EXECUTE FUNCTION catalogai_publish_recipient_notification_event()
+        FOR EACH ROW EXECUTE FUNCTION aiwarehouse_publish_recipient_notification_event()
     """))
 
     op.execute(sa.text(r"""
-        CREATE OR REPLACE FUNCTION catalogai_publish_conversation_event()
+        CREATE OR REPLACE FUNCTION aiwarehouse_publish_conversation_event()
         RETURNS TRIGGER AS $$
         DECLARE
             conversation_key UUID;
@@ -63,7 +63,7 @@ def upgrade() -> None:
 
             IF owner_key IS NOT NULL THEN
                 PERFORM pg_notify(
-                    'catalogai_dashboard_events',
+                    'aiwarehouse_dashboard_events',
                     json_build_object(
                         'entity', 'conversation',
                         'operation', TG_OP,
@@ -80,26 +80,26 @@ def upgrade() -> None:
         $$ LANGUAGE plpgsql;
     """))
     op.execute(sa.text(
-        "DROP TRIGGER IF EXISTS trg_catalogai_realtime_chat_message ON chat_messages"
+        "DROP TRIGGER IF EXISTS trg_aiwarehouse_realtime_chat_message ON chat_messages"
     ))
     op.execute(sa.text("""
-        CREATE TRIGGER trg_catalogai_realtime_chat_message
+        CREATE TRIGGER trg_aiwarehouse_realtime_chat_message
         AFTER INSERT OR UPDATE OR DELETE ON chat_messages
-        FOR EACH ROW EXECUTE FUNCTION catalogai_publish_conversation_event()
+        FOR EACH ROW EXECUTE FUNCTION aiwarehouse_publish_conversation_event()
     """))
     op.execute(sa.text(
-        "DROP TRIGGER IF EXISTS trg_catalogai_realtime_conversation ON conversations"
+        "DROP TRIGGER IF EXISTS trg_aiwarehouse_realtime_conversation ON conversations"
     ))
     op.execute(sa.text("""
-        CREATE TRIGGER trg_catalogai_realtime_conversation
+        CREATE TRIGGER trg_aiwarehouse_realtime_conversation
         AFTER INSERT OR UPDATE OR DELETE ON conversations
-        FOR EACH ROW EXECUTE FUNCTION catalogai_publish_conversation_event()
+        FOR EACH ROW EXECUTE FUNCTION aiwarehouse_publish_conversation_event()
     """))
 
 
 def downgrade() -> None:
-    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_catalogai_realtime_chat_message ON chat_messages"))
-    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_catalogai_realtime_conversation ON conversations"))
-    op.execute(sa.text("DROP FUNCTION IF EXISTS catalogai_publish_conversation_event()"))
-    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_catalogai_realtime_notification_insert ON admin_notifications"))
-    op.execute(sa.text("DROP FUNCTION IF EXISTS catalogai_publish_recipient_notification_event()"))
+    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_aiwarehouse_realtime_chat_message ON chat_messages"))
+    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_aiwarehouse_realtime_conversation ON conversations"))
+    op.execute(sa.text("DROP FUNCTION IF EXISTS aiwarehouse_publish_conversation_event()"))
+    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_aiwarehouse_realtime_notification_insert ON admin_notifications"))
+    op.execute(sa.text("DROP FUNCTION IF EXISTS aiwarehouse_publish_recipient_notification_event()"))

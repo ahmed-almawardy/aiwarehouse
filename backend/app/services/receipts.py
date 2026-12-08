@@ -8,6 +8,11 @@ Every unit that enters a variant is one ``StockReceipt`` row:
                    variant price) and the merchant it came from (one of the variant's SKU merchants);
 * ``adjustment`` - a quantity correction while editing the variant (signed).
 
+Each positive row is also a *stock row*: ``remaining_quantity`` is what is still in stock from it. A withdrawal
+made from a row (Stock Out) takes from that row; every other decrease of the variant (sales, negative corrections,
+a withdrawal that names no row) takes from the oldest rows first (``take_oldest``). Rows with nothing left are
+hidden on the Stock In and Stock Out pages (``open_only``); the Received from merchants ledger keeps them all.
+
 The caller owns the transaction.
 """
 from __future__ import annotations
@@ -58,9 +63,11 @@ async def record_receipt(
         )).first()
         if first:
             sku, merchant = first
+    if quantity < 0:  # a negative correction removes units: from the oldest stock rows first
+        await take_oldest(db, prop.id, -quantity)
     row = StockReceipt(
         product_id=product.id, product_prop_id=prop.id, merchant_id=merchant.id if merchant else None,
-        receipt_type=receipt_type, quantity=quantity,
+        receipt_type=receipt_type, quantity=quantity, remaining_quantity=max(quantity, 0),
         unit_price=Decimal(unit_price if unit_price is not None else prop.price or 0), currency=prop.currency,
         product_name=product.name, merchant_name=merchant.name if merchant else None, sku=sku,
         color_name=prop.color_name, color_hex=prop.color_hex,
@@ -68,6 +75,40 @@ async def record_receipt(
         note=(note or "").strip()[:1000] or None, actor_user_id=_actor(actor_user_id),
     )
     db.add(row)
+    await db.flush()
+    return row
+
+
+async def take_oldest(db: AsyncSession, prop_id, units: int) -> None:
+    """``units`` left the variant without naming a stock row: take them from its oldest open rows.
+
+    Units that no row accounts for (stock from before the ledger) are simply not tracked here.
+    """
+    if units <= 0 or prop_id is None:
+        return
+    rows = (await db.scalars(
+        select(StockReceipt).where(StockReceipt.product_prop_id == prop_id, StockReceipt.remaining_quantity > 0)
+        .order_by(StockReceipt.created_at, StockReceipt.id).with_for_update()
+    )).all()
+    for row in rows:
+        if units <= 0:
+            break
+        taken = min(units, row.remaining_quantity)
+        row.remaining_quantity -= taken
+        units -= taken
+    await db.flush()
+
+
+async def take_from_row(db: AsyncSession, prop: ProductProp, receipt_id, units: int) -> StockReceipt:
+    """Withdraw ``units`` from one stock row of this variant (Stock Out)."""
+    row = await db.scalar(select(StockReceipt).where(
+        StockReceipt.id == _uuid(receipt_id, "stock row"), StockReceipt.product_prop_id == prop.id,
+    ).with_for_update())
+    if row is None:
+        raise LookupError("This stock row does not belong to the variant.")
+    if units > row.remaining_quantity:
+        raise ValueError(f"Only {row.remaining_quantity} unit(s) are left in this stock row; {units} were requested.")
+    row.remaining_quantity -= units
     await db.flush()
     return row
 
@@ -135,6 +176,7 @@ def receipt_dict(row: StockReceipt, *, photo_url: str | None, actor_email: str |
         "color_name": pick("color_name", row.color_name),
         "color_hex": pick("color_hex", row.color_hex),
         "description": live.get("description"),
+        "remaining_quantity": int(row.remaining_quantity or 0),
         "variant_quantity_before": row.variant_quantity_before,
         "variant_quantity_after": row.variant_quantity_after,
         "variant_quantity": live.get("variant_quantity"),
@@ -146,9 +188,13 @@ def receipt_dict(row: StockReceipt, *, photo_url: str | None, actor_email: str |
 
 
 async def list_receipts(
-    db: AsyncSession, *, search: str | None = None, merchant_id=None, limit: int = 25, offset: int = 0,
+    db: AsyncSession, *, search: str | None = None, merchant_id=None, product_id=None, product_prop_id=None,
+    open_only: bool = False, limit: int = 25, offset: int = 0,
 ) -> dict:
-    """Newest stock-ins first, with totals per currency for the same filter."""
+    """Newest stock-ins first, with totals per currency for the same filter.
+
+    ``product_prop_id`` + ``open_only``: one variant's stock rows that still hold units (Stock In / Stock Out pages).
+    """
     from app.services.withdrawals import _photo_url
 
     conditions = []
@@ -161,6 +207,12 @@ async def list_receipts(
         ))
     if merchant_id:
         conditions.append(StockReceipt.merchant_id == _uuid(merchant_id, "merchant"))
+    if product_id:  # the stock rows of one product
+        conditions.append(StockReceipt.product_id == _uuid(product_id, "product"))
+    if product_prop_id:  # the stock rows of one variant
+        conditions.append(StockReceipt.product_prop_id == _uuid(product_prop_id, "variant"))
+    if open_only:  # withdrawn or sold rows are not shown on the Stock In / Stock Out pages
+        conditions.append(StockReceipt.remaining_quantity > 0)
 
     joined = (
         select(StockReceipt.id)
@@ -177,7 +229,7 @@ async def list_receipts(
     total = int(await db.scalar(select(func.count()).select_from(joined.subquery())) or 0)
     sums = (await db.execute(
         joined.with_only_columns(StockReceipt.currency, func.count(), func.sum(StockReceipt.quantity),
-                                 func.sum(StockReceipt.unit_price * StockReceipt.quantity))
+                                 func.sum(StockReceipt.unit_price * StockReceipt.quantity), func.sum(StockReceipt.remaining_quantity))
         .group_by(StockReceipt.currency).order_by(StockReceipt.currency)
     )).all()
 
@@ -197,7 +249,8 @@ async def list_receipts(
         ],
         "total": total, "limit": limit, "offset": offset, "has_more": offset + len(rows) < total,
         "totals": [
-            {"currency": currency, "receipts": int(count), "quantity": int(quantity or 0), "amount": format(Decimal(amount or 0), ".2f")}
-            for currency, count, quantity, amount in sums
+            {"currency": currency, "receipts": int(count), "quantity": int(quantity or 0), "amount": format(Decimal(amount or 0), ".2f"),
+             "remaining": int(remaining or 0)}
+            for currency, count, quantity, amount, remaining in sums
         ],
     }

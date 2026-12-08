@@ -152,7 +152,7 @@ def _localized(language: str, key: str) -> str:
 
 
 async def _interpret_command(command: str, language: str) -> DevCommandIntent:
-    system = f"""You are CatalogAI's voice-command intent parser. The active UI language is {_language_name(language)}.
+    system = f"""You are AI Warehouse's voice-command intent parser. The active UI language is {_language_name(language)}.
 Return ONLY one JSON object with exactly these keys:
 intent, search_by, query, report_period, report_date.
 Allowed intent values: product_search, activity_report, unsupported, clarify.
@@ -204,7 +204,7 @@ def _search_statement(search_by: str, query: str):
 
 
 async def _natural_language_answer(language: str, command: str, result: dict[str, Any]) -> str:
-    system = f"""Respond in {_language_name(language)} only. You are a read-only CatalogAI voice assistant.
+    system = f"""Respond in {_language_name(language)} only. You are a read-only AI Warehouse voice assistant.
 Summarize only the supplied result data. Never claim that a product was created, updated, edited, deleted, or restocked. Do not invent products, counts, prices, or report periods. Be concise and suitable for speech output."""
     try:
         response = await get_chat_model().ainvoke([

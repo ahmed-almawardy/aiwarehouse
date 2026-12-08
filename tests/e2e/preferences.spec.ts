@@ -10,7 +10,7 @@ async function openAssistant(page: Page, locale?: 'ar' | 'en') {
   }))
   await mockRealtime(page, () => ({ items: [] }))
   if (locale) {
-    await page.context().addCookies([{ name: 'catalogai_locale', value: locale, url: test.info().project.use.baseURL || 'http://127.0.0.1:3000' }])
+    await page.context().addCookies([{ name: 'aiwarehouse_locale', value: locale, url: test.info().project.use.baseURL || 'http://127.0.0.1:3000' }])
   }
   await page.goto('/assistant')
 }

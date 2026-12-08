@@ -47,6 +47,7 @@ const relationLabel = computed(() => (props.relation || props.product.relation |
     <div class="product-image-wrap">
       <img
         v-if="images[0]"
+        v-lightbox
         :src="images[0].src"
         :alt="product.name || 'Product'"
         class="product-image"

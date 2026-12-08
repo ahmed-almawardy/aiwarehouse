@@ -25,8 +25,8 @@ x509_extensions = v3_ca
 prompt = no
 
 [root_dn]
-CN = CatalogAI Local Development Root CA
-O = CatalogAI Local Development Only
+CN = AI Warehouse Local Development Root CA
+O = AI Warehouse Local Development Only
 
 [v3_ca]
 basicConstraints = critical, CA:TRUE, pathlen:0
@@ -41,7 +41,7 @@ prompt = no
 
 [server_dn]
 CN = localhost
-O = CatalogAI Local Development Only
+O = AI Warehouse Local Development Only
 
 [v3_server]
 basicConstraints = critical, CA:FALSE
@@ -53,7 +53,7 @@ subjectAltName = @alt_names
 
 [alt_names]
 DNS.1 = localhost
-DNS.2 = catalogai.local
+DNS.2 = aiwarehouse.local
 IP.1 = 127.0.0.1
 IP.2 = ::1
 CONFIG

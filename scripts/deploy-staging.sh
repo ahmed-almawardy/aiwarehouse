@@ -7,7 +7,7 @@ COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.staging.yml)
 
 usage() {
   cat <<'USAGE'
-Build and deploy the CatalogAI staging stack.
+Build and deploy the AI Warehouse staging stack.
 
 Usage:
   ./scripts/deploy-staging.sh                 Build, migrate and deploy staging
@@ -87,7 +87,7 @@ echo "Starting staging services..."
 for service in api frontend nginx; do wait_healthy "$service"; done
 
 cat <<'INFO'
-CatalogAI staging deployment is healthy.
+AI Warehouse staging deployment is healthy.
 Check the configured staging URL and use:
   docker compose -f docker-compose.yml -f docker-compose.staging.yml ps
   docker compose -f docker-compose.yml -f docker-compose.staging.yml logs -f

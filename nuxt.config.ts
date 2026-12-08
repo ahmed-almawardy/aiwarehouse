@@ -58,7 +58,7 @@ export default defineNuxtConfig({
     pageTransition: { name: 'route-fade', mode: 'out-in' },
     layoutTransition: { name: 'route-fade', mode: 'out-in' },
     head: {
-      title: 'CatalogAI',
+      title: 'AI Warehouse',
       meta: [
         { name: 'description', content: 'Search your product catalog using photos and barcodes.' },
         { name: 'theme-color', content: '#0b0d12' }

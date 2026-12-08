@@ -9,7 +9,7 @@ export interface RealtimeCommand {
 export type RealtimeHandler = (command: RealtimeCommand) => unknown | Promise<unknown>
 export type RealtimeBroadcast = (event: Record<string, unknown>) => void
 
-/** Mock the authenticated CatalogAI RPC socket used by the Nuxt pages.
+/** Mock the authenticated AI Warehouse RPC socket used by the Nuxt pages.
  * Commands receive the FastAPI acknowledgement envelope. Tests can also
  * broadcast server-pushed database events to every connected socket.
  */
@@ -19,7 +19,7 @@ export async function mockRealtime(page: Page, handle: RealtimeHandler): Promise
   await page.routeWebSocket('**/api/v1/realtime/ws', (socket) => {
     clients.add(socket)
     socket.onClose(() => clients.delete(socket))
-    socket.send(JSON.stringify({ type: 'ready', protocol: 'catalogai.realtime.v1' }))
+    socket.send(JSON.stringify({ type: 'ready', protocol: 'aiwarehouse.realtime.v1' }))
     socket.onMessage(async (raw) => {
       let command: RealtimeCommand
       try {

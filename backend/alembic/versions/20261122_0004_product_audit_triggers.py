@@ -19,7 +19,7 @@ def upgrade() -> None:
     # not create this trigger, and databases already stamped at 0002 will not
     # replay that revision. CREATE OR REPLACE + DROP/CREATE keeps this safe on
     # both upgraded databases and fresh installs.
-    op.execute(sa.text(r"""CREATE OR REPLACE FUNCTION catalogai_notify_product_change()
+    op.execute(sa.text(r"""CREATE OR REPLACE FUNCTION aiwarehouse_notify_product_change()
         RETURNS TRIGGER AS $$
         DECLARE
             event_name VARCHAR(60);
@@ -77,11 +77,11 @@ def upgrade() -> None:
             RETURN NEW;
         END;
         $$ LANGUAGE plpgsql;"""))
-    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_catalogai_product_notifications ON products"))
-    op.execute(sa.text(r"""CREATE TRIGGER trg_catalogai_product_notifications
+    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_aiwarehouse_product_notifications ON products"))
+    op.execute(sa.text(r"""CREATE TRIGGER trg_aiwarehouse_product_notifications
         AFTER INSERT OR UPDATE OF quantity ON products
-        FOR EACH ROW EXECUTE FUNCTION catalogai_notify_product_change();"""))
-    op.execute(sa.text(r"""CREATE OR REPLACE FUNCTION catalogai_audit_product_change()
+        FOR EACH ROW EXECUTE FUNCTION aiwarehouse_notify_product_change();"""))
+    op.execute(sa.text(r"""CREATE OR REPLACE FUNCTION aiwarehouse_audit_product_change()
         RETURNS TRIGGER AS $$
         DECLARE
             audit_actor UUID;
@@ -214,11 +214,11 @@ def upgrade() -> None:
             RETURN NEW;
         END;
         $$ LANGUAGE plpgsql;"""))
-    op.execute(sa.text(r"""DROP TRIGGER IF EXISTS trg_catalogai_product_audit ON products"""))
-    op.execute(sa.text(r"""CREATE TRIGGER trg_catalogai_product_audit
+    op.execute(sa.text(r"""DROP TRIGGER IF EXISTS trg_aiwarehouse_product_audit ON products"""))
+    op.execute(sa.text(r"""CREATE TRIGGER trg_aiwarehouse_product_audit
         AFTER INSERT OR UPDATE OR DELETE
-        ON products FOR EACH ROW EXECUTE FUNCTION catalogai_audit_product_change();"""))
-    op.execute(sa.text(r"""CREATE OR REPLACE FUNCTION catalogai_audit_product_prop_change()
+        ON products FOR EACH ROW EXECUTE FUNCTION aiwarehouse_audit_product_change();"""))
+    op.execute(sa.text(r"""CREATE OR REPLACE FUNCTION aiwarehouse_audit_product_prop_change()
         RETURNS TRIGGER AS $$
         DECLARE
             parent_product products%ROWTYPE;
@@ -289,16 +289,16 @@ def upgrade() -> None:
             RETURN NEW;
         END;
         $$ LANGUAGE plpgsql;"""))
-    op.execute(sa.text(r"""DROP TRIGGER IF EXISTS trg_catalogai_product_prop_audit ON product_props"""))
-    op.execute(sa.text(r"""CREATE TRIGGER trg_catalogai_product_prop_audit
+    op.execute(sa.text(r"""DROP TRIGGER IF EXISTS trg_aiwarehouse_product_prop_audit ON product_props"""))
+    op.execute(sa.text(r"""CREATE TRIGGER trg_aiwarehouse_product_prop_audit
         AFTER INSERT OR UPDATE OF price, color_name, color_hex, currency
-        ON product_props FOR EACH ROW EXECUTE FUNCTION catalogai_audit_product_prop_change();"""))
+        ON product_props FOR EACH ROW EXECUTE FUNCTION aiwarehouse_audit_product_prop_change();"""))
 
 
 def downgrade() -> None:
-    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_catalogai_product_notifications ON products"))
-    op.execute(sa.text("DROP FUNCTION IF EXISTS catalogai_notify_product_change()"))
-    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_catalogai_product_prop_audit ON product_props"))
-    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_catalogai_product_audit ON products"))
-    op.execute(sa.text("DROP FUNCTION IF EXISTS catalogai_audit_product_prop_change()"))
-    op.execute(sa.text("DROP FUNCTION IF EXISTS catalogai_audit_product_change()"))
+    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_aiwarehouse_product_notifications ON products"))
+    op.execute(sa.text("DROP FUNCTION IF EXISTS aiwarehouse_notify_product_change()"))
+    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_aiwarehouse_product_prop_audit ON product_props"))
+    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_aiwarehouse_product_audit ON products"))
+    op.execute(sa.text("DROP FUNCTION IF EXISTS aiwarehouse_audit_product_prop_change()"))
+    op.execute(sa.text("DROP FUNCTION IF EXISTS aiwarehouse_audit_product_change()"))

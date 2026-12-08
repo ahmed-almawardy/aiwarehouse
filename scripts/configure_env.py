@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create/validate CatalogAI environment files for development or production.
+"""Create/validate AI Warehouse environment files for development or production.
 
 Existing non-placeholder secrets are preserved. Development always uses the
 explicit development runtime profile; production fails closed unless secure

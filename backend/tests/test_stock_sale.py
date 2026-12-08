@@ -176,7 +176,7 @@ async def world():
     async with factory() as db:
         merchants = {n: Merchant(id=uuid4(), name=n, slug=n.lower().replace(" ", "-"), merchant_type="marketplace")
                      for n in ("Amazon Egypt", "Noon", "Jumia")}
-        product = Product(id=uuid4(), name="Galaxy S26", status="active")
+        product = Product(id=uuid4(), name="Galaxy S26", status="in_stock")
         batches = [  # (color, hex, price, quantity) oldest first
             ("White", "#FFFFFF", "100", 10), ("Black", "#000000", "110", 5),
             ("White", "#FFFFFF", "120", 8), ("Blue", "#0000FF", "130", 0),
@@ -288,7 +288,7 @@ async def test_rule4_arabic_reply_for_arabic_request(world):
 async def _make_tv(world, quantity, price):
     """A product with one batch, like creating it from the chat: ``quantity`` units at ``price``."""
     async with world["factory"]() as db:
-        product = Product(id=uuid4(), name="Television", status="active")
+        product = Product(id=uuid4(), name="Television", status="in_stock")
         db.add(product)
         await db.flush()
         db.add(ProductProp(product_id=product.id, price=Decimal(price), quantity=quantity, color_name="Black",

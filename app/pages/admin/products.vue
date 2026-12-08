@@ -5,7 +5,7 @@ import ProductCatalogList from '~/components/ProductCatalogList.vue'
 import { useAppPreferences } from '~/composables/useAppPreferences'
 
 useSeoMeta({
-  title: 'Products — CatalogAI',
+  title: 'Products — AI Warehouse',
   description: 'Review product details, variants, merchant balances, photos and barcodes.'
 })
 

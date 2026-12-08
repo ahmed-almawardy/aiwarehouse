@@ -1,4 +1,4 @@
-# CatalogAI backend: rules specific to this folder (the repository root .gitignore covers the rest).
+# AI Warehouse backend: rules specific to this folder (the repository root .gitignore covers the rest).
 
 # Secrets: only the templates are committed
 .env

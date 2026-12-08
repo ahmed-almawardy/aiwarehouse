@@ -34,7 +34,7 @@ async def withdraw_product_batch(
     try:
         withdrawal = await withdraw_batch(
             db, product_id, prop_id, merchant_id=payload.merchant_id, quantity=payload.quantity,
-            note=payload.note, actor_user_id=str(user.id),
+            receipt_id=payload.receipt_id, note=payload.note, actor_user_id=str(user.id),
         )
         await db.commit()
     except LookupError as exc:

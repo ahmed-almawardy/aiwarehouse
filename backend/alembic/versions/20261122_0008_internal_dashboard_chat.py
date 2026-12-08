@@ -93,11 +93,11 @@ def _create_messages_table() -> None:
 
 def _create_message_trigger() -> None:
     op.execute(sa.text(r"""
-        CREATE OR REPLACE FUNCTION catalogai_publish_internal_chat_message()
+        CREATE OR REPLACE FUNCTION aiwarehouse_publish_internal_chat_message()
         RETURNS TRIGGER AS $$
         BEGIN
             PERFORM pg_notify(
-                'catalogai_internal_chat_events',
+                'aiwarehouse_internal_chat_events',
                 json_build_object(
                     'room_id', NEW.room_id,
                     'message_id', NEW.id,
@@ -109,17 +109,17 @@ def _create_message_trigger() -> None:
         END;
         $$ LANGUAGE plpgsql;
     """))
-    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_catalogai_internal_chat_message_created ON internal_chat_messages"))
+    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_aiwarehouse_internal_chat_message_created ON internal_chat_messages"))
     op.execute(sa.text("""
-        CREATE TRIGGER trg_catalogai_internal_chat_message_created
+        CREATE TRIGGER trg_aiwarehouse_internal_chat_message_created
         AFTER INSERT ON internal_chat_messages
-        FOR EACH ROW EXECUTE FUNCTION catalogai_publish_internal_chat_message()
+        FOR EACH ROW EXECUTE FUNCTION aiwarehouse_publish_internal_chat_message()
     """))
 
 
 def downgrade() -> None:
-    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_catalogai_internal_chat_message_created ON internal_chat_messages"))
-    op.execute(sa.text("DROP FUNCTION IF EXISTS catalogai_publish_internal_chat_message()"))
+    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_aiwarehouse_internal_chat_message_created ON internal_chat_messages"))
+    op.execute(sa.text("DROP FUNCTION IF EXISTS aiwarehouse_publish_internal_chat_message()"))
     op.drop_index("ix_internal_chat_messages_sender_created", table_name="internal_chat_messages")
     op.drop_index("ix_internal_chat_messages_room_created", table_name="internal_chat_messages")
     op.drop_table("internal_chat_messages")

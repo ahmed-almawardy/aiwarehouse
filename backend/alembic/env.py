@@ -32,7 +32,7 @@ def _configure_context(**kwargs):
 
 def run_migrations_offline() -> None:
     raise SystemExit(
-        "Offline Alembic SQL generation (--sql) is not supported: CatalogAI revisions inspect the live schema "
+        "Offline Alembic SQL generation (--sql) is not supported: AI Warehouse revisions inspect the live schema "
         "to adopt databases created before Alembic. Run `alembic upgrade head` against PostgreSQL instead."
     )
 

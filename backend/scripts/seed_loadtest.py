@@ -40,7 +40,7 @@ async def ensure_account(db, email: str, password: str) -> None:
 async def seed(products: int, variants: int, batch: int, accounts: int) -> None:
     if settings.app_env == "production":
         raise SystemExit("Refusing to seed load-test data in production.")
-    email = os.environ.get("LOADTEST_EMAIL", "loadtest@catalogai-load.com").strip().lower()
+    email = os.environ.get("LOADTEST_EMAIL", "loadtest@aiwarehouse-load.com").strip().lower()
     password = os.environ.get("LOADTEST_PASSWORD", "")
     if len(password) < 10:
         raise SystemExit("Set LOADTEST_PASSWORD (at least 10 characters) for the load-test account.")
@@ -48,8 +48,8 @@ async def seed(products: int, variants: int, batch: int, accounts: int) -> None:
     rng = random.Random(20261208)
     async with AsyncSessionLocal() as db:
         await ensure_account(db, email, password)
-        for number in range(1, accounts + 1):  # account pool: LOAD_EMAIL="loadtest-{n:02d}@catalogai-load.com"
-            await ensure_account(db, f"loadtest-{number:02d}@catalogai-load.com", password)
+        for number in range(1, accounts + 1):  # account pool: LOAD_EMAIL="loadtest-{n:02d}@aiwarehouse-load.com"
+            await ensure_account(db, f"loadtest-{number:02d}@aiwarehouse-load.com", password)
         merchants = (await db.scalars(select(Merchant).where(Merchant.is_active.is_(True)))).all()
         if not merchants:
             raise SystemExit("Create at least one active merchant first.")
