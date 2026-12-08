@@ -54,6 +54,16 @@ const firstField = ref<HTMLInputElement | null>(null)
 const body = ref<HTMLElement | null>(null)
 const addVariantButton = ref<HTMLButtonElement | null>(null)
 const alertBox = ref<HTMLElement | null>(null)
+/** A refused save: the wrong fields give a short nudge (the CSS animation; reduced motion turns it off). */
+const nudging = ref(false)
+let nudgeTimer: ReturnType<typeof setTimeout> | undefined
+async function nudge() {
+  nudging.value = false
+  await nextTick()
+  nudging.value = true
+  clearTimeout(nudgeTimer)
+  nudgeTimer = setTimeout(() => { nudging.value = false }, 450)
+}
 const confirmDiscard = ref(false)
 let discardTimer: ReturnType<typeof setTimeout> | undefined
 let duplicateTimer: ReturnType<typeof setTimeout> | undefined
@@ -131,7 +141,7 @@ const savedTime = computed(() => autosave.savedAt.value
 
 /** Valid: hand a copy to the page and close at once (the page saves it in the background). Not valid: show why. */
 async function submit() {
-  if (!store.validate()) return focusFirstInvalid()
+  if (!store.validate()) { void nudge(); return focusFirstInvalid() }
   const job = store.detach()
   await autosave.clear() // a failed save reopens this dialog with the job's copy, which is then saved again
   emit('submitted', job)
@@ -139,7 +149,7 @@ async function submit() {
 
 /** "Add variant" is locked until the product (and every variant so far) is complete: then it shows what is missing. */
 async function addVariant() {
-  if (!store.addVariant()) await focusFirstInvalid()
+  if (!store.addVariant()) { void nudge(); await focusFirstInvalid() }
 }
 
 async function discard() {
@@ -181,6 +191,7 @@ onMounted(async () => {
     autosave.restored.value = false
     await autosave.flush() // keep the reopened draft on this device again
     await focusFirstInvalid()
+    void nudge()
   }
 })
 
@@ -188,6 +199,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey)
   clearTimeout(discardTimer)
   clearTimeout(duplicateTimer)
+  clearTimeout(nudgeTimer)
   for (const url of previews.values()) URL.revokeObjectURL(url)
 })
 </script>
@@ -236,7 +248,7 @@ onBeforeUnmount(() => {
         <button
           ref="addVariantButton"
           type="button"
-          :class="['inv-tab', 'inv-tab-add', { locked: store.addVariantBlocker, needed: store.ui.submitKey === 'invNeedVariant' }]"
+          :class="['inv-tab', 'inv-tab-add', { locked: store.addVariantBlocker, needed: store.ui.submitKey === 'invNeedVariant', nudge: nudging && (store.addVariantBlocker || store.ui.submitKey === 'invNeedVariant') }]"
           :disabled="store.draft.variants.length >= MAX_VARIANTS"
           :aria-disabled="Boolean(store.addVariantBlocker)"
           :title="store.addVariantBlocker ? t(store.addVariantBlocker) : t('invAddVariant')"
@@ -247,7 +259,7 @@ onBeforeUnmount(() => {
       </nav>
 
       <form class="inv-form" novalidate @submit.prevent="submit">
-        <div ref="body" class="inv-body">
+        <div ref="body" :class="['inv-body', { nudge: nudging }]">
         <p v-if="autosave.restored.value" class="inv-restored" role="status">
           <RotateCcw :size="14" />{{ t('invDraftRestored') }}
         </p>

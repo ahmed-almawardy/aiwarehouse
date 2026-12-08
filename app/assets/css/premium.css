@@ -169,7 +169,7 @@ html[data-theme] .inv-modal :is(.inv-grid[role="tabpanel"], .inv-variant) { anim
 
 /* Opened product rows (Stock In, Stock Out) and their stock records */
 html[data-theme] .so-batches { animation: motion-drop .32s var(--ease-out) both; }
-html[data-theme] .si-stock { animation: motion-drop var(--dur-base) var(--ease-out) both; }
+html[data-theme] .si-stock { animation: motion-drop var(--dur-base) var(--ease-out) backwards; } /* backwards: no held transform, so moves can animate */
 html[data-theme] .si-stock:nth-child(2) { animation-delay: 40ms; }
 html[data-theme] .si-stock:nth-child(3) { animation-delay: 80ms; }
 html[data-theme] .si-stock:nth-child(n+4) { animation-delay: 110ms; }
@@ -188,6 +188,32 @@ html[data-theme] :is(.so-notice, .page-notice, .wd-error, .so-error) { animation
 .nav-group-enter-from, .nav-group-leave-to { opacity: 0; transform: translateY(-6px); }
 html[data-theme] .admin-nav-link > span { transition: opacity var(--dur-base) var(--ease-out); }
 html[data-theme] .nav-collapsed .admin-nav-link svg { animation: motion-scale var(--dur-base) var(--ease-out) both; }
+
+/* Pages of a list (a product's variants, a variant's stock rows) slide the way the pager went; Arabic mirrors it */
+.page-next-enter-active, .page-next-leave-active, .page-prev-enter-active, .page-prev-leave-active { transition: opacity .22s var(--ease-out), transform .22s var(--ease-out); }
+.page-next-enter-from, .page-prev-leave-to { opacity: 0; transform: translateX(18px); }
+.page-next-leave-to, .page-prev-enter-from { opacity: 0; transform: translateX(-18px); }
+html[dir="rtl"] :is(.page-next-enter-from, .page-prev-leave-to) { transform: translateX(-18px); }
+html[dir="rtl"] :is(.page-next-leave-to, .page-prev-enter-from) { transform: translateX(18px); }
+
+/* A stock row withdrawn to 0 slides out on a warning tint; the rows below glide up into its place */
+.stock-row-move { transition: transform .3s var(--ease-out); }
+html[data-theme] .stock-row-leave-active { position: absolute; inset-inline: 0; z-index: 1; animation: none !important; transition: opacity .3s var(--ease-out), transform .3s var(--ease-out); background: var(--warning-soft) !important; border-color: var(--warning) !important; }
+.stock-row-leave-to { opacity: 0; transform: translateX(28px) scale(.97); }
+html[dir="rtl"] .stock-row-leave-to { transform: translateX(-28px) scale(.97); }
+
+/* A quantity that just went down flashes once */
+@keyframes motion-tick { 0% { background: color-mix(in srgb, var(--warning) 38%, transparent); transform: scale(1.15); } 100% { background: transparent; transform: none; } }
+html[data-theme] .si-qty .tick { display: inline-block; border-radius: 6px; padding-inline: 4px; margin-inline: -4px; animation: motion-tick .7s var(--ease-out) both; }
+
+/* A refused save: the fields marked wrong (and a locked Add variant) give a short nudge */
+@keyframes motion-nudge { 0%, 100% { transform: none; } 25% { transform: translateX(-5px); } 50% { transform: translateX(4px); } 75% { transform: translateX(-2px); } }
+html[data-theme] .nudge :is(.inv-field.invalid > input, .inv-field.invalid > textarea, .inv-photo.invalid, .inv-color.invalid, .inv-skus.invalid),
+html[data-theme] .inv-tab-add.nudge { animation: motion-nudge .34s var(--ease-out); }
+
+/* Notices and the "Saving …" pill leave quietly */
+.notice-fade-leave-active { transition: opacity .2s var(--ease-out), transform .2s var(--ease-out); }
+.notice-fade-leave-to { opacity: 0; transform: translateY(-4px); }
 
 /* Buttons give a small press */
 html[data-theme] :is(.so-primary, .so-withdraw, .add-product-button, .product-edit-button, .inv-status-option, .admin-sidebar-toggle):active { transform: scale(.97); }

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, ImageOff, LoaderCircle, PackageMinus, RefreshCw, Search, X } from '@lucide/vue'
 import AdminShell from '../../components/AdminShell.vue'
+import AnimatedNumber from '../../components/AnimatedNumber.vue'
 import MiniPager from '../../components/common/MiniPager.vue'
 import { prefetchOnIdle } from '../../utils/prefetchOnIdle'
 import type { EntityAutocompleteItem } from '~/types/catalog'
@@ -69,6 +70,8 @@ const media = (url?: string | null) => (url ? api.apiUrl(url) : '')
 const productImage = (product: AdminProduct) => media((product.images.find(image => image.image_type === 'original') || product.images[0])?.url || product.image)
 const batchImage = (product: AdminProduct, batch: ProductPropBatch) => media(batch.photo_url) || productImage(product)
 const formatNumber = (value: number) => value.toLocaleString(intlLocale.value)
+/** Whole numbers while a count tweens to its new value. */
+const formatCount = (value: number) => formatNumber(Math.round(value))
 function shortText(text?: string | null, size = 10) {
   const letters = [...(text || '').trim()]
   return letters.length > size ? `${letters.slice(0, size).join('')}...` : letters.join('')
@@ -227,7 +230,7 @@ onBeforeUnmount(() => {
       </button>
     </section>
 
-    <p v-if="notice" class="so-notice" role="status">{{ notice }}<button type="button" :aria-label="t('cancel')" @click="notice = ''"><X :size="14" /></button></p>
+    <Transition name="notice-fade"><p v-if="notice" class="so-notice" role="status">{{ notice }}<button type="button" :aria-label="t('cancel')" @click="notice = ''"><X :size="14" /></button></p></Transition>
     <p v-if="error" class="so-error" role="alert">{{ error }}</p>
 
     <section v-if="canWithdraw" class="so-card">
@@ -272,6 +275,8 @@ onBeforeUnmount(() => {
               <span>{{ t('merchantFrom') }}</span>
               <span />
             </div>
+            <Transition :name="`page-${stock.variantDirection[product.id] ?? 'next'}`" mode="out-in">
+            <div :key="stock.variantPage[product.id] ?? 0">
             <template v-for="batch in stock.visibleVariants(product)" :key="batch.id">
             <div
               class="so-batch so-batch-grid"
@@ -286,7 +291,7 @@ onBeforeUnmount(() => {
                 <img v-if="batchImage(product, batch)" v-lightbox="`product-${product.id}`" :title="t('lightboxHint')" :src="batchImage(product, batch)" :alt="batch.color_name" loading="lazy">
                 <ImageOff v-else :size="15" />
               </span>
-              <span class="so-cell" :data-label="t('quantity')"><b>{{ formatNumber(batch.quantity) }}</b><small v-if="allocated(batch)"> · {{ formatNumber(available(batch)) }} {{ t('available') }}</small></span>
+              <span class="so-cell" :data-label="t('quantity')"><b><AnimatedNumber :value="batch.quantity" :format="formatCount" :from-zero="false" /></b><small v-if="allocated(batch)"> · {{ formatNumber(available(batch)) }} {{ t('available') }}</small></span>
               <span class="so-cell" :data-label="t('price')">{{ formatMoney(batch.price, batch.currency) }}</span>
               <span class="so-cell so-color" :data-label="t('color')"><i :style="{ backgroundColor: batch.color_hex }" /><bdi>{{ batch.color_name }}</bdi></span>
               <span class="so-cell so-muted" :data-label="t('description')" :title="batch.description || ''"><bdi>{{ shortText(batch.description) }}</bdi></span>
@@ -302,16 +307,17 @@ onBeforeUnmount(() => {
             <div v-if="!rowsOf(batch) || rowsOf(batch)!.total || rowsOf(batch)!.loading" class="si-stocks" :aria-label="`${t('stockRecords')}: ${batch.color_name}`">
               <p class="si-stocks-title">
                 <strong>{{ t('stockRecords') }} ({{ formatNumber(rowsOf(batch)?.total ?? 0) }})</strong>
-                <span v-if="rowsOf(batch)?.total">{{ t('rowsInStock') }}: {{ formatNumber(rowsOf(batch)!.remaining) }}</span>
+                <span v-if="rowsOf(batch)?.total">{{ t('rowsInStock') }}: <AnimatedNumber :value="rowsOf(batch)!.remaining" :format="formatCount" :from-zero="false" /></span>
                 <MiniPager class="so-pager-inline" :page="rowsOf(batch)?.page ?? 0" :pages="stock.pages(batch.id)" :label="t('stockRecords')" @update:page="stock.load(batch.id, $event)" />
               </p>
               <p v-if="!rowsOf(batch) || (rowsOf(batch)!.loading && !rowsOf(batch)!.items.length)" class="so-muted si-stock-empty"><LoaderCircle class="spin" :size="13" /> {{ t('loading') }}</p>
-              <ol v-else :class="{ busy: rowsOf(batch)!.loading }">
+              <Transition v-else :name="`page-${rowsOf(batch)!.direction}`" mode="out-in">
+              <TransitionGroup :key="rowsOf(batch)!.page" tag="ol" name="stock-row" :class="{ busy: rowsOf(batch)!.loading }">
                 <li v-for="row in rowsOf(batch)!.items" :key="row.id" class="si-stock">
                   <span class="si-stock-date"><time :datetime="row.received_at || undefined">{{ formatDate(row.received_at) }}</time><small v-if="row.received_by" dir="ltr">{{ row.received_by }}</small></span>
                   <small class="si-type" :class="row.receipt_type">{{ t(typeLabel[row.receipt_type]) }}</small>
                   <span class="si-stock-merchant"><bdi>{{ row.merchant_name || '—' }}</bdi><code v-if="row.sku" dir="ltr">{{ row.sku }}</code></span>
-                  <span class="si-qty"><b>{{ formatNumber(row.remaining_quantity) }}</b><small v-if="row.remaining_quantity < row.quantity">{{ t('rowOfReceived').replace('{count}', formatNumber(row.quantity)) }}</small></span>
+                  <span class="si-qty"><b :class="{ tick: rowsOf(batch)!.changed.includes(row.id) }">{{ formatNumber(row.remaining_quantity) }}</b><small v-if="row.remaining_quantity < row.quantity">{{ t('rowOfReceived').replace('{count}', formatNumber(row.quantity)) }}</small></span>
                   <span>× {{ formatMoney(row.unit_price, row.currency) }}</span>
                   <span class="so-action">
                     <button type="button" class="so-withdraw small" :disabled="withdrawable({ product, batch, row }) === 0" :title="withdrawable({ product, batch, row }) === 0 ? t('nothingToWithdraw') : t('withdrawRow')" @click.stop="openWithdraw(product, batch, row)">
@@ -319,9 +325,12 @@ onBeforeUnmount(() => {
                     </button>
                   </span>
                 </li>
-              </ol>
+              </TransitionGroup>
+              </Transition>
             </div>
             </template>
+            </div>
+            </Transition>
           </template>
         </div>
       </article>

@@ -197,6 +197,10 @@ onBeforeUnmount(() => {
 })
 /** A product's variants are shown a page at a time. */
 const variantPager = useStockRows()
+function showVariants(product: { id: string }, page: number) {
+  variantPager.variantDirection[product.id] = page < (variantPager.variantPage[product.id] ?? 0) ? 'prev' : 'next'
+  variantPager.variantPage[product.id] = page
+}
 </script>
 
 <template>
@@ -390,8 +394,9 @@ const variantPager = useStockRows()
             </header>
 
             <div v-show="batchesExpanded" :id="`product-batches-${product.id}`">
-              <MiniPager class="product-variant-pager" :page="variantPager.variantPage[product.id] ?? 0" :pages="variantPager.variantPages(product)" :label="t('variants')" @update:page="variantPager.variantPage[product.id] = $event" />
-              <div v-if="product.product_props?.length" class="product-batch-list">
+              <MiniPager class="product-variant-pager" :page="variantPager.variantPage[product.id] ?? 0" :pages="variantPager.variantPages(product)" :label="t('variants')" @update:page="showVariants(product, $event)" />
+              <Transition :name="`page-${variantPager.variantDirection[product.id] ?? 'next'}`" mode="out-in">
+              <div v-if="product.product_props?.length" :key="variantPager.variantPage[product.id] ?? 0" class="product-batch-list">
                 <article v-for="batch in variantPager.visibleVariants(product)" :key="batch.id" class="product-batch-card">
                   <div class="product-batch-top">
                     <span class="color-dot" :style="{ backgroundColor: batch.color_hex || 'var(--muted-2)' }" />
@@ -442,6 +447,7 @@ const variantPager = useStockRows()
                 </article>
               </div>
               <p v-else class="inventory-empty">{{ t('noProductBatches') }}</p>
+              </Transition>
             </div>
           </section>
 

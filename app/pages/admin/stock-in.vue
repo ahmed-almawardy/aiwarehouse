@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, ImageOff, LoaderCircle, Lock, PackageOpen, RefreshCw, Search, X } from '@lucide/vue'
 import AdminShell from '../../components/AdminShell.vue'
+import AnimatedNumber from '../../components/AnimatedNumber.vue'
 import MiniPager from '../../components/common/MiniPager.vue'
 import { useAdminApi, type AdminCurrentUser, type AdminProduct, type MerchantSku, type ProductPropBatch } from '../../composables/useAdminApi'
 import { useStockRows } from '../../composables/useStockRows'
@@ -50,6 +51,8 @@ const productImage = (product: AdminProduct) => media((product.images.find(image
 const variantImage = (product: AdminProduct, batch: ProductPropBatch) => media(batch.photo_url) || productImage(product)
 const productUnits = (product: AdminProduct) => product.product_props.reduce((sum, batch) => sum + batch.quantity, 0)
 const formatNumber = (value: number) => value.toLocaleString(intlLocale.value)
+/** Whole numbers while a count tweens to its new value. */
+const formatCount = (value: number) => formatNumber(Math.round(value))
 /** The variant's merchants a stock-in can come from (active ones, one entry per merchant). */
 function variantMerchants(batch: ProductPropBatch): MerchantSku[] {
   const seen = new Set<string>()
@@ -214,7 +217,7 @@ onBeforeUnmount(() => {
       </button>
     </section>
 
-    <p v-if="notice" class="so-notice" role="status">{{ notice }}<button type="button" :aria-label="t('cancel')" @click="notice = ''"><X :size="14" /></button></p>
+    <Transition name="notice-fade"><p v-if="notice" class="so-notice" role="status">{{ notice }}<button type="button" :aria-label="t('cancel')" @click="notice = ''"><X :size="14" /></button></p></Transition>
     <p v-if="error" class="so-error" role="alert">{{ error }}</p>
 
     <section v-if="canStockIn" class="so-card">
@@ -238,7 +241,7 @@ onBeforeUnmount(() => {
             </span>
             <span class="so-title"><strong dir="auto">{{ product.name }}</strong><small dir="auto">{{ product.brand || '—' }}</small></span>
             <span class="so-cell" :data-label="t('variants')">{{ formatNumber(product.product_props.length) }}</span>
-            <span class="so-cell so-strong" :data-label="t('quantity')">{{ formatNumber(productUnits(product)) }}</span>
+            <span class="so-cell so-strong" :data-label="t('quantity')"><AnimatedNumber :value="productUnits(product)" :format="formatCount" :from-zero="false" /></span>
             <ChevronDown class="so-chevron" :size="18" />
           </button>
 
@@ -258,6 +261,8 @@ onBeforeUnmount(() => {
                 <span>{{ t('variantMerchants') }}</span>
                 <span />
               </div>
+              <Transition :name="`page-${stock.variantDirection[product.id] ?? 'next'}`" mode="out-in">
+              <div :key="stock.variantPage[product.id] ?? 0">
               <template v-for="batch in stock.visibleVariants(product)" :key="batch.id">
               <div
                 class="so-batch si-variant si-variant-grid"
@@ -272,7 +277,7 @@ onBeforeUnmount(() => {
                   <img v-if="variantImage(product, batch)" v-lightbox="`product-${product.id}`" :title="t('lightboxHint')" :src="variantImage(product, batch)" :alt="batch.color_name" loading="lazy">
                   <ImageOff v-else :size="15" />
                 </span>
-                <span class="so-cell so-strong" :data-label="t('quantity')">{{ formatNumber(batch.quantity) }}</span>
+                <span class="so-cell so-strong" :data-label="t('quantity')"><AnimatedNumber :value="batch.quantity" :format="formatCount" :from-zero="false" /></span>
                 <span class="so-cell" :data-label="t('price')">{{ formatMoney(batch.price, batch.currency) }}</span>
                 <span class="so-cell so-color" :data-label="t('color')"><i :style="{ backgroundColor: batch.color_hex }" /><bdi>{{ batch.color_name }}</bdi></span>
                 <span class="so-cell so-muted" :data-label="t('description')" :title="batch.description || ''"><bdi>{{ shortText(batch.description) }}</bdi></span>
@@ -290,23 +295,27 @@ onBeforeUnmount(() => {
               <div class="si-stocks" :aria-label="`${t('stockRecords')}: ${batch.color_name}`">
                 <p class="si-stocks-title">
                   <strong>{{ t('stockRecords') }} ({{ formatNumber(rowsOf(batch)?.total ?? 0) }})</strong>
-                  <span v-if="rowsOf(batch)?.total">{{ t('rowsInStock') }}: {{ formatNumber(rowsOf(batch)!.remaining) }}</span>
+                  <span v-if="rowsOf(batch)?.total">{{ t('rowsInStock') }}: <AnimatedNumber :value="rowsOf(batch)!.remaining" :format="formatCount" :from-zero="false" /></span>
                   <MiniPager class="so-pager-inline" :page="rowsOf(batch)?.page ?? 0" :pages="stock.pages(batch.id)" :label="t('stockRecords')" @update:page="stock.load(batch.id, $event)" />
                 </p>
                 <p v-if="!rowsOf(batch) || (rowsOf(batch)!.loading && !rowsOf(batch)!.items.length)" class="so-muted si-stock-empty"><LoaderCircle class="spin" :size="13" /> {{ t('loading') }}</p>
                 <p v-else-if="!rowsOf(batch)!.items.length" class="so-muted si-stock-empty">{{ t('noOpenStockRows') }}</p>
-                <ol v-else :class="{ busy: rowsOf(batch)!.loading }">
+                <Transition v-else :name="`page-${rowsOf(batch)!.direction}`" mode="out-in">
+                <TransitionGroup :key="rowsOf(batch)!.page" tag="ol" name="stock-row" :class="{ busy: rowsOf(batch)!.loading }">
                   <li v-for="row in rowsOf(batch)!.items" :key="row.id" class="si-stock" :class="{ fresh: row.id === newRowId }">
                     <span class="si-stock-date"><time :datetime="row.received_at || undefined">{{ formatDate(row.received_at) }}</time><small v-if="row.received_by" dir="ltr">{{ row.received_by }}</small></span>
                     <small class="si-type" :class="row.receipt_type">{{ t(typeLabel[row.receipt_type]) }}</small>
                     <span class="si-stock-merchant"><bdi>{{ row.merchant_name || '—' }}</bdi><code v-if="row.sku" dir="ltr">{{ row.sku }}</code></span>
-                    <span class="si-qty"><b dir="ltr">{{ signed(row.quantity) }}</b><small v-if="row.remaining_quantity < row.quantity">{{ t('rowLeft').replace('{count}', formatNumber(row.remaining_quantity)) }}</small></span>
+                    <span class="si-qty"><b dir="ltr">{{ signed(row.quantity) }}</b><small v-if="row.remaining_quantity < row.quantity" :class="{ tick: rowsOf(batch)!.changed.includes(row.id) }">{{ t('rowLeft').replace('{count}', formatNumber(row.remaining_quantity)) }}</small></span>
                     <span>× {{ formatMoney(row.unit_price, row.currency) }}</span>
                     <strong>{{ formatMoney(row.total, row.currency) }}</strong>
                   </li>
-                </ol>
+                </TransitionGroup>
+                </Transition>
               </div>
               </template>
+              </div>
+              </Transition>
             </template>
           </div>
         </article>

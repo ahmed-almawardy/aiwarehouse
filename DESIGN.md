@@ -101,6 +101,12 @@ Page-specific styles go in the component's `<style scoped>`.
 - Entrances: `premium-rise` (sections and cards) and `premium-pop` (menus and small items). Stagger them in 70–80ms steps.
 - KPI values count up with `<AnimatedNumber :value :format>`. Blocks below the fold use `v-reveal`.
 - Hover effects: 2–3px lift, accent border, a small scale on icons. Avoid bounce, spin (except loaders) or anything over 1s.
+- Paged lists slide in the direction of the pager (`page-next` / `page-prev` transitions; Arabic mirrors them).
+- A list row that goes away leaves through a `TransitionGroup` (`stock-row`): it slides out on a warning tint and the rows below glide up.
+  Row entrance animations use `backwards` fill so moves can animate.
+- A number that changes in place flashes once (`.tick`). Counts tween with `<AnimatedNumber :from-zero="false">`, rounded while they move.
+- A refused save gives the wrong fields a short nudge (`.nudge`, 0.34s).
+- Notices leave with `notice-fade`.
 - `prefers-reduced-motion` must turn every animation off. The global rule in `premium.css` does this, so don't
   bypass it with JavaScript timers that animate visible layout.
 

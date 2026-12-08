@@ -110,7 +110,8 @@ html[dir="rtl"] .so-facts dt { text-transform: none; font-size: 12.5px; }
 .si-stocks { margin: -2px 0 10px; padding: 8px 12px 10px; margin-inline-start: 56px; border-inline-start: 2px solid var(--accent-border); background: var(--panel-2); border-radius: 0 0 var(--radius-sm) var(--radius-sm); font-size: 12.5px; }
 .si-stocks-title { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 6px; color: var(--muted); }
 .si-stocks-title strong { color: var(--text); font-size: 12.5px; }
-.si-stocks ol { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.si-stocks ol { position: relative; display: block; margin: 0; padding: 0; list-style: none; } /* block: a leaving row keeps its place */
+.si-stocks ol > li + li { margin-top: 4px; }
 .si-stock { display: grid; grid-template-columns: minmax(130px, 1.1fr) auto minmax(0, 1.4fr) 56px minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: center; padding: 6px 8px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); }
 .si-stock.fresh { border-color: var(--success); background: var(--success-soft); animation: premium-pop var(--dur-base) var(--ease-out); }
 .si-stock-date { display: grid; gap: 1px; min-width: 0; }

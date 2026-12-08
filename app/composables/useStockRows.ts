@@ -8,22 +8,34 @@ import { useAdminApi, type MerchantReceipt, type ProductPropBatch } from './useA
 export const VARIANTS_PER_PAGE = 5
 export const STOCK_ROWS_PER_PAGE = 5
 
-export interface StockRowsPage { items: MerchantReceipt[]; total: number; remaining: number; page: number; loading: boolean; failed: boolean }
+export interface StockRowsPage {
+  items: MerchantReceipt[]; total: number; remaining: number; page: number; loading: boolean; failed: boolean
+  /** Which way the last page change went (the list slides that way). */
+  direction: 'next' | 'prev'
+  /** Rows whose remaining quantity just went down (their number flashes). */
+  changed: string[]
+}
 
 export function useStockRows() {
   const api = useAdminApi()
   const rows = reactive<Record<string, StockRowsPage>>({})
   const variantPage = reactive<Record<string, number>>({})
+  const variantDirection = reactive<Record<string, 'next' | 'prev'>>({})
 
-  /** Load one page of a variant's open stock rows (default: the page shown now). */
+  /** Load one page of a variant's open stock rows (default: the page shown now). The shown page changes only
+   *  once its rows are here, so the list slides from one full page to the next. */
   async function load(propId: string, page = rows[propId]?.page ?? 0): Promise<void> {
-    rows[propId] = { items: [], total: 0, remaining: 0, ...rows[propId], page, loading: true, failed: false }
+    const before = rows[propId]
+    rows[propId] = { items: [], total: 0, remaining: 0, page, direction: 'next', changed: [], ...before, loading: true, failed: false }
     try {
       const result = await api.getReceipts({ productPropId: propId, openOnly: true, limit: STOCK_ROWS_PER_PAGE, offset: page * STOCK_ROWS_PER_PAGE })
       if (!result.items.length && page > 0) return load(propId, page - 1) // the last row of this page was withdrawn
+      const shown = new Map((before?.page === page ? before.items : []).map(row => [row.id, row.remaining_quantity]))
       rows[propId] = {
         items: result.items, total: result.total, page, loading: false, failed: false,
         remaining: result.totals.reduce((sum, item) => sum + (item.remaining || 0), 0),
+        direction: before && page < before.page ? 'prev' : 'next',
+        changed: result.items.filter(row => (shown.get(row.id) ?? row.remaining_quantity) > row.remaining_quantity).map(row => row.id),
       }
     } catch {
       rows[propId] = { ...rows[propId]!, loading: false, failed: true }
@@ -44,9 +56,10 @@ export function useStockRows() {
     Promise.all(visibleVariants(product).map(batch => load(batch.id)))
 
   async function showVariantPage(product: { id: string; product_props: ProductPropBatch[] }, page: number) {
+    variantDirection[product.id] = page < (variantPage[product.id] ?? 0) ? 'prev' : 'next'
     variantPage[product.id] = page
     await loadVisible(product)
   }
 
-  return { rows, load, pages, variantPage, visibleVariants, variantPages, loadVisible, showVariantPage }
+  return { rows, load, pages, variantPage, variantDirection, visibleVariants, variantPages, loadVisible, showVariantPage }
 }

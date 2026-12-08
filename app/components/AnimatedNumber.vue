@@ -1,12 +1,13 @@
 <script setup lang="ts">
 /**
  * Counts up to `value` (and tweens between later live updates), formatted by `format`.
+ * `from-zero=false`: shows the value at once and only tweens later changes (quantities in lists).
  * Presentation only: screen readers and reduced-motion users always get the final value.
  */
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-const props = withDefaults(defineProps<{ value: number; format?: (value: number) => string; duration?: number }>(), {
-  format: (value: number) => String(Math.round(value)), duration: 900,
+const props = withDefaults(defineProps<{ value: number; format?: (value: number) => string; duration?: number; fromZero?: boolean }>(), {
+  format: (value: number) => String(Math.round(value)), duration: 900, fromZero: true,
 })
 const shown = ref(props.value)
 let frame = 0
@@ -24,7 +25,7 @@ function animate(from: number, to: number) {
   frame = requestAnimationFrame(step)
 }
 
-onMounted(() => animate(0, props.value))
+onMounted(() => { if (props.fromZero) animate(0, props.value) })
 watch(() => props.value, (to, from) => animate(Number.isFinite(from) ? shown.value : 0, to))
 onBeforeUnmount(() => cancelAnimationFrame(frame))
 </script>

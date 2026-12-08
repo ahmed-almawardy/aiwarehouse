@@ -78,10 +78,10 @@ onMounted(() => { currentUser.load().catch(() => undefined) })
 
 <template>
   <AdminShell active="add-inventory" :title="t('addInventory')" :subtitle="t('addInventorySubtitle')">
-    <p v-if="saving.length" class="page-saving" role="status">
-      <LoaderCircle :size="14" class="page-spin" />{{ savingText }}
-    </p>
-    <p v-if="notice" class="page-notice" role="status">{{ notice }}</p>
+    <Transition name="notice-fade">
+      <p v-if="saving.length" class="page-saving" role="status"><LoaderCircle :size="14" class="page-spin" />{{ savingText }}</p>
+    </Transition>
+    <Transition name="notice-fade"><p v-if="notice" class="page-notice" role="status">{{ notice }}</p></Transition>
     <p v-if="pageError" class="page-error" role="alert">{{ pageError }}</p>
 
     <ProductCatalogList ref="list" draft-key="addInventory.filters" :hint="t('addInventoryHint')">

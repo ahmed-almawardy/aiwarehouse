@@ -87,7 +87,7 @@ assert.doesNotMatch(inventoryModal, /\{\{ store\.ui\.(skuErrors|photoErrors)[^}]
 assert.match(inventoryModal, /useAutosave\(store\.draftKey, \(\) => store\.draft,/, 'the add-product form is auto-saved')
 // Save: checks run in the browser first (wrong field red + focused, message under it); a valid draft closes the dialog at
 // once and is saved in the background; a failed save reopens the dialog with the data and the server's errors.
-assert.match(inventoryModal, /if \(!store\.validate\(\)\) return focusFirstInvalid\(\)\s*\n\s*const job = store\.detach\(\)\s*\n\s*await autosave\.clear\(\)[^\n]*\n\s*emit\('submitted', job\)/)
+assert.match(inventoryModal, /if \(!store\.validate\(\)\) \{ void nudge\(\); return focusFirstInvalid\(\) \}\s*\n\s*const job = store\.detach\(\)\s*\n\s*await autosave\.clear\(\)[^\n]*\n\s*emit\('submitted', job\)/)
 assert.match(inventoryModal, /querySelector<HTMLElement>\('\[aria-invalid="true"\], \[data-invalid="true"\]'\)/, 'the first wrong field gets the focus')
 assert.match(inventoryModal, /const resumed = store\.takeResumed\(\)\s*\nif \(!resumed\) store\.start/, 'a reopened dialog keeps the failed draft')
 assert.match(inventoryModal, /:aria-disabled="Boolean\(store\.addVariantBlocker\)"/, 'Add variant is locked while the product is incomplete')
@@ -98,6 +98,11 @@ const pageSource = read('app/pages/admin/addInventory.vue')
 assert.match(pageSource, /closePanel\(\)\s*\n\s*inventory\.track\(job\)\s*\n\s*try \{\s*\n\s*const \{ product, created \} = await productDraft\.runSave\(job\)/, 'the dialog closes before the save')
 assert.match(pageSource, /inventory\.fail\(job, cause\)/)
 assert.match(read('app/stores/inventory.ts'), /useProductDraftStore\(\)\.resume\(next\.job, next\.cause\)/)
+// Motion: a withdrawn stock row leaves through a TransitionGroup; pages slide the way the pager went.
+for (const page of ['stock-in', 'stock-out']) {
+  assert.match(read(`app/pages/admin/${page}.vue`), /<TransitionGroup :key="rowsOf\(batch\)!\.page" tag="ol" name="stock-row"/)
+}
+assert.match(read('app/assets/css/premium.css'), /\.stock-row-leave-active \{ position: absolute;/)
 assert.match(read('app/composables/useCurrentUser.ts'), /useState<AdminCurrentUser \| null>\('aiwarehouse:current-user'/, 'the signed-in user is shared through useState')
 
 const draftLogic = await import('../app/utils/inventoryDraft.ts')
