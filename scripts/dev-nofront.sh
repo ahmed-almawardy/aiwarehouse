@@ -78,8 +78,8 @@ echo "Starting PostgreSQL first..."
 # Synchronize the aiw role with the current root .env password before the API/migrations start.
 python3 scripts/sync_postgres_password.py
 
-echo "Starting Qdrant and FastAPI..."
-"${COMPOSE[@]}" up -d qdrant api --remove-orphans --renew-anon-volumes --force-recreate
+echo "Starting Qdrant Celery Redis and FastAPI..."
+"${COMPOSE[@]}" up -d qdrant api worker redis --remove-orphans --renew-anon-volumes --force-recreate
 
 echo "Waiting for FastAPI health endpoint at http://127.0.0.1:8000/health ..."
 if ! python3 <<'PY'
