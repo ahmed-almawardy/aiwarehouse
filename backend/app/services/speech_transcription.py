@@ -85,10 +85,13 @@ async def transcribe_dev_audio(
                 timeout=120.0,
                 max_retries=2,
             )
+            # gpt-transcribe takes a list of possible languages that replaces the singular field (never send both);
+            # whisper-1 / gpt-4o-*-transcribe still use ``language``.
+            language_args = {"languages": [language]} if model.startswith("gpt-transcribe") else {"language": language}
             response = await client.audio.transcriptions.create(
                 model=model,
                 file=(filename, audio, content_type),
-                language=language,
+                **(language_args if language else {}),
                 prompt=prompt,
                 response_format="json",
                 temperature=0.0,

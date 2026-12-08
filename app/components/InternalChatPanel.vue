@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { AudioLines, FilePlus2, Image as ImageIcon, MessageCircle, Mic, Paperclip, Search, Send, Smile, Square, Users, Video, X } from '@lucide/vue'
 import CallRoomsPanel from './CallRoomsPanel.vue'
 import { useAppPreferences } from '../composables/useAppPreferences'
+import { useAutosave } from '../composables/useAutosave'
 import { useInternalChat, type InternalChatConnection, type InternalChatContact, type InternalChatMessage, type InternalChatRoom } from '../composables/useInternalChat'
 
 const props = defineProps<{ open: boolean; currentUserId: string }>()
@@ -16,6 +17,11 @@ const activeRoomId = ref('')
 const activeTab = ref<'chats' | 'people' | 'calls'>('chats')
 const search = ref('')
 const draft = ref('')
+// An unsent message and the contact search survive a page refresh (auto-save); sending clears the draft.
+useAutosave('internalChat.composer', () => ({ draft: draft.value, search: search.value }), saved => {
+  draft.value = typeof saved.draft === 'string' ? saved.draft : ''
+  search.value = typeof saved.search === 'string' ? saved.search : ''
+})
 const selectedFile = ref<File | null>(null)
 const loading = ref(false)
 const loadingOlder = ref(false)

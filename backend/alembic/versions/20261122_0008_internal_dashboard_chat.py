@@ -24,15 +24,36 @@ _internal_chat_rooms_seed = sa.table(
 
 def _seed_global_room(connection) -> None:
     connection.execute(
-        sa.insert(_internal_chat_rooms_seed).values(
-            id=GLOBAL_CHAT_ROOM_ID,
-            kind="all",
-            title="Everyone",
-        )
+        postgresql.insert(_internal_chat_rooms_seed)
+        .values(id=GLOBAL_CHAT_ROOM_ID, kind="all", title="Everyone")
+        .on_conflict_do_nothing(index_elements=["id"])
     )
 
 
+def _table_names() -> set[str]:
+    return set(sa.inspect(op.get_bind()).get_table_names())
+
+
 def upgrade() -> None:
+    # Databases created before Alembic may already contain these tables and the seeded room: adopt them.
+    existing_tables = _table_names()
+    if "internal_chat_rooms" not in existing_tables:
+        _create_rooms_table()
+    op.create_index("ix_internal_chat_rooms_low_user", "internal_chat_rooms", ["user_low_id", "updated_at"], if_not_exists=True)
+    op.create_index("ix_internal_chat_rooms_high_user", "internal_chat_rooms", ["user_high_id", "updated_at"], if_not_exists=True)
+
+    if "internal_chat_messages" not in _table_names():
+        _create_messages_table()
+    op.create_index("ix_internal_chat_messages_room_created", "internal_chat_messages", ["room_id", "created_at"], if_not_exists=True)
+    op.create_index("ix_internal_chat_messages_sender_created", "internal_chat_messages", ["sender_user_id", "created_at"], if_not_exists=True)
+
+    # A stable global room means all active users join the same room without
+    # copying membership rows or exposing a separate public chat URL.
+    _seed_global_room(op.get_bind())
+    _create_message_trigger()
+
+
+def _create_rooms_table() -> None:
     op.create_table(
         "internal_chat_rooms",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, nullable=False),
@@ -51,9 +72,9 @@ def upgrade() -> None:
         ),
         sa.UniqueConstraint("user_low_id", "user_high_id", name="uq_internal_chat_rooms_direct_pair"),
     )
-    op.create_index("ix_internal_chat_rooms_low_user", "internal_chat_rooms", ["user_low_id", "updated_at"])
-    op.create_index("ix_internal_chat_rooms_high_user", "internal_chat_rooms", ["user_high_id", "updated_at"])
 
+
+def _create_messages_table() -> None:
     op.create_table(
         "internal_chat_messages",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, nullable=False),
@@ -68,13 +89,9 @@ def upgrade() -> None:
         sa.CheckConstraint("length(content) <= 10000", name="ck_internal_chat_messages_content_length"),
         sa.CheckConstraint("content <> '' OR attachment_path IS NOT NULL", name="ck_internal_chat_messages_content_or_attachment"),
     )
-    op.create_index("ix_internal_chat_messages_room_created", "internal_chat_messages", ["room_id", "created_at"])
-    op.create_index("ix_internal_chat_messages_sender_created", "internal_chat_messages", ["sender_user_id", "created_at"])
 
-    # A stable global room means all active users join the same room without
-    # copying membership rows or exposing a separate public chat URL.
-    _seed_global_room(op.get_bind())
 
+def _create_message_trigger() -> None:
     op.execute(sa.text(r"""
         CREATE OR REPLACE FUNCTION catalogai_publish_internal_chat_message()
         RETURNS TRIGGER AS $$
@@ -92,6 +109,7 @@ def upgrade() -> None:
         END;
         $$ LANGUAGE plpgsql;
     """))
+    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_catalogai_internal_chat_message_created ON internal_chat_messages"))
     op.execute(sa.text("""
         CREATE TRIGGER trg_catalogai_internal_chat_message_created
         AFTER INSERT ON internal_chat_messages

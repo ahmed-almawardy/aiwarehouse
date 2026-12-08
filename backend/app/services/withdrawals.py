@@ -2,7 +2,7 @@
 
 A withdrawal permanently removes units from our stock and hands them to a merchant:
 
-* ``ProductProp.quantity`` and ``Product.quantity`` go down by the withdrawn units;
+* ``ProductProp.quantity`` (and so the derived product total) goes down by the withdrawn units;
 * one ``StockMovement`` (``withdrawal``, negative delta, batch before/after) is appended to the ledger;
 * one ``MerchantStockMovement`` keeps a readable snapshot of what was sent, to whom and at what price.
 
@@ -18,8 +18,11 @@ from uuid import UUID
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import Merchant, MerchantStockMovement, Product, ProductMerchantStock, ProductProp, StockMovement, User
+from app.models.entities import (
+    Merchant, MerchantStockMovement, Product, ProductMerchantStock, ProductProp, ProductPropsMerchantsSku, StockMovement, User,
+)
 from app.services.inventory import resolve_active_merchant
+from app.services.product_aggregates import product_total_quantity
 
 WITHDRAWAL = "withdrawal"
 _MAX_INT = 2_147_483_647
@@ -60,7 +63,7 @@ async def withdraw_batch(
         .where(ProductMerchantStock.product_prop_id == prop.id)
     ) or 0)
     batch_before = int(prop.quantity or 0)
-    product_before = int(product.quantity or 0)
+    product_before = await product_total_quantity(db, product.id)
     available = max(batch_before - allocated, 0)
     if quantity is None:
         quantity = available
@@ -74,7 +77,12 @@ async def withdraw_batch(
         raise ValueError(f"The product total is {product_before}; {quantity} unit(s) cannot be withdrawn.")
 
     prop.quantity = batch_before - quantity
-    product.quantity = product_before - quantity
+    product_after = product_before - quantity
+    # The merchant's own SKU for this variant (fallback: any SKU of the variant) for the readable snapshot.
+    sku = await db.scalar(
+        select(ProductPropsMerchantsSku.sku).where(ProductPropsMerchantsSku.prop_id == prop.id)
+        .order_by((ProductPropsMerchantsSku.merchant_id != merchant.id), ProductPropsMerchantsSku.created_at).limit(1)
+    )
     try:  # same tolerance as the other inventory operations: an unknown actor is simply not recorded
         actor = UUID(str(actor_user_id)) if actor_user_id else None
     except (TypeError, ValueError):
@@ -92,9 +100,9 @@ async def withdraw_batch(
     record = MerchantStockMovement(
         stock_movement_id=ledger.id, product_id=product.id, product_prop_id=prop.id, merchant_id=merchant.id,
         movement_type=WITHDRAWAL, quantity=quantity, unit_price=price, currency=prop.currency,
-        product_name=product.name, product_sku=product.sku, color_name=prop.color_name, color_hex=prop.color_hex,
+        product_name=product.name, product_sku=sku, color_name=prop.color_name, color_hex=prop.color_hex,
         batch_quantity_before=batch_before, batch_quantity_after=prop.quantity,
-        product_quantity_before=product_before, product_quantity_after=product.quantity,
+        product_quantity_before=product_before, product_quantity_after=product_after,
         note=text, actor_user_id=actor,
     )
     db.add(record)

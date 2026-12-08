@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { Check, LoaderCircle, Mail, Phone, ShieldCheck, UserRound, X } from '@lucide/vue'
 import { useAdminApi } from '../composables/useAdminApi'
 import type { AdminUser } from '../types/catalog'
+import { useAutosave } from '../composables/useAutosave'
 
 const props = defineProps<{ userId: string | null }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
@@ -17,6 +18,23 @@ const error = ref('')
 const success = ref('')
 const showSuperadmin = computed(() => role.value === 'admin')
 
+// Access choices not yet saved survive a page refresh (auto-save) for the same registration.
+type Choices = { userId: string | null; role: 'normal' | 'moderator' | 'admin'; isActive: boolean; isSuperadmin: boolean }
+let savedChoices: Choices | null = null
+useAutosave('registration.review', (): Choices => ({
+  userId: props.userId, role: role.value, isActive: isActive.value, isSuperadmin: isSuperadmin.value,
+}), saved => {
+  savedChoices = saved
+  if (saved.userId && saved.userId === props.userId && user.value) resumeChoices(saved.userId)
+})
+function resumeChoices(id: string) {
+  if (savedChoices?.userId !== id) return
+  role.value = ['normal', 'moderator', 'admin'].includes(savedChoices.role) ? savedChoices.role : role.value
+  isActive.value = Boolean(savedChoices.isActive)
+  isSuperadmin.value = role.value === 'admin' && Boolean(savedChoices.isSuperadmin)
+  savedChoices = null
+}
+
 watch(() => props.userId, async id => {
   user.value = null
   error.value = ''
@@ -28,6 +46,7 @@ watch(() => props.userId, async id => {
     role.value = user.value.role === 'admin' || user.value.role === 'moderator' ? user.value.role : 'normal'
     isActive.value = user.value.is_active
     isSuperadmin.value = user.value.is_superadmin
+    resumeChoices(id)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'Could not load this registration.'
   } finally {

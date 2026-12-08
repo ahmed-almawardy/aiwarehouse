@@ -6,6 +6,7 @@
 export const ASSISTANT_PATH = '/assistant'
 export const DASHBOARD_PATH = '/admin/dashboard'
 export const PRODUCTS_PATH = '/admin/products'
+export const ADD_INVENTORY_PATH = '/admin/addInventory'
 
 const STAFF_ROLES = ['admin', 'dev', 'moderator']
 
@@ -13,5 +14,7 @@ const STAFF_ROLES = ['admin', 'dev', 'moderator']
 export const canUseAssistant = (role?: string | null) => STAFF_ROLES.includes(role || '')
 /** Dashboard metrics: Admin, Dev and Moderator. */
 export const canViewDashboard = (role?: string | null) => STAFF_ROLES.includes(role || '')
+/** Add inventory (create, edit, restock, stock and delete products): Admin and Dev. */
+export const canManageInventory = (role?: string | null) => ['admin', 'dev'].includes(role || '')
 /** Default landing page: the dashboard, or the read-only catalog for roles without it. */
 export const landingPathFor = (role?: string | null) => (canViewDashboard(role) ? DASHBOARD_PATH : PRODUCTS_PATH)

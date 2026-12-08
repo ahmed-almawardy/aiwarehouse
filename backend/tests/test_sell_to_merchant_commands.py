@@ -45,10 +45,7 @@ class _Session:
 
 def _catalog():
     now = datetime.now(timezone.utc)
-    product = Product(
-        id=uuid4(), name="Samsung S26", sku="SAM-S26", price=Decimal("100.00"),
-        quantity=55, status="active", created_at=now, updated_at=now,
-    )
+    product = Product(id=uuid4(), name="Samsung S26", status="active", created_at=now, updated_at=now)
     merchant = Merchant(
         id=uuid4(), name="Noon", slug="noon", merchant_type="marketplace",
         is_active=True, is_system=True,
@@ -125,7 +122,7 @@ async def test_sell_without_quantity_or_colour_moves_only_oldest_available_batch
     assert len(balances) == len(movements) == 1
     assert balances[0].product_prop_id == props[0].id
     assert balances[0].quantity == 10
-    assert product.quantity == 55
+    assert sum(prop.quantity for prop in props) == 55  # selling to a merchant moves units, it never removes them
     assert props[0].quantity == 10
 
 
@@ -258,4 +255,4 @@ async def test_sell_quantity_uses_only_unassigned_stock_after_other_merchant_all
     assert result["quantity_moved"] == 21
     assert [row.quantity for row in balances] == [4, 15, 2]
     assert [row.product_prop_id for row in balances] == [prop.id for prop in props]
-    assert product.quantity == 55
+    assert sum(prop.quantity for prop in props) == 55  # selling to a merchant moves units, it never removes them

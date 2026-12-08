@@ -3,8 +3,8 @@
 A barcode identifies one Product. Every distinct price/color/currency batch
 is represented by ProductProp. ProductProp.quantity stores the batch's total
 units, whether unassigned or allocated. Merchant balances and stock movements
-reference a ProductProp only after an explicit stock allocation. Product.quantity
-is the aggregate across all ProductProp quantities, not just merchant balances.
+reference a ProductProp only after an explicit stock allocation. A Product's total
+quantity is derived (SUM of its variants, see product_aggregates); it is never stored.
 """
 from __future__ import annotations
 
@@ -13,13 +13,16 @@ from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.db.repo import get_product_merchant_stock_forupdate
 from app.models.entities import (
-    Merchant, Product, ProductProp, ProductMerchantStock, StockMovement,
+    Merchant, Product, ProductProp, ProductMerchantStock, ProductPropsMerchantsSku, StockMovement,
+)
+from app.services.color_matching import color_matches
+from app.services.product_aggregates import (
+    add_merchant_skus, check_quantity_range, product_total_quantity, validate_merchant_skus,
 )
 from app.services.product_command_rules import resolve_color_hex
 
@@ -196,7 +199,7 @@ async def _apply_single_batch_delta(
             f"Cannot remove {-quantity_delta} unit(s) from batch {prop.id} at {merchant.name}; only {before} are allocated there."
         )
     prop_after = int(prop.quantity or 0) + quantity_delta
-    product_after = int(product.quantity or 0) + quantity_delta
+    product_after = await product_total_quantity(db, product.id) + quantity_delta
     if prop_after < 0 or product_after < 0 or product_after > 2_147_483_647:
         raise ValueError("The resulting batch or product quantity is outside the supported range.")
 
@@ -207,27 +210,15 @@ async def _apply_single_batch_delta(
             product_id=product.id,
             product_prop_id=prop.id,
             merchant_id=merchant.id,
-            quantity=before,
+            quantity=after,
             sale_price=merchant_price
         )
         db.add(balance)
     else:
-        balance.quantity = before
+        balance.quantity = after
         balance.sale_price = merchant_price
 
     prop.quantity = prop_after
-    product.quantity = product_after
-    # Legacy fields are a summary of the newest batch. Query explicitly rather
-    # than touching a possibly-unloaded async relationship (which would lazy-load
-    # outside SQLAlchemy's async greenlet context).
-    newest_id = await db.scalar(
-        select(ProductProp.id).where(ProductProp.product_id == product.id)
-        .order_by(ProductProp.created_at.desc(), ProductProp.id.desc()).limit(1)
-    )
-    if newest_id == prop.id:
-        product.price = prop.price # to remove
-        product.color_name = prop.color_name
-        product.color_hex = prop.color_hex
 
     actor_uuid = UUID(str(actor_user_id)) if actor_user_id else None
     movement = StockMovement(
@@ -275,12 +266,15 @@ async def create_product_prop_batch(
     note: str | None = None,
     movement_type: str = "batch_received",
     description: str | None = None,
+    merchant_skus: list[tuple[UUID | str, str]] | None = None,
+    photo_path: str | None = None,
 ) -> ProductProp:
-    """Create a batch without a merchant by default.
+    """Create a batch (variant) without a merchant by default.
 
     Product/product-batch creation leaves its quantity unassigned. Only an
     explicit stock-receipt caller passes merchant_identifier to allocate the
-    new batch directly to the receiving merchant.
+    new batch directly to the receiving merchant. ``merchant_skus`` are the
+    (merchant_id, sku) codes each merchant uses for this variant.
     """
     amount = validate_price(price)
     quantity = int(quantity)
@@ -288,6 +282,7 @@ async def create_product_prop_batch(
         raise ValueError("Batch quantity must be a non-negative whole number.")
     name, color = validate_color(color_name, color_hex)
     currency_code = validate_currency(currency)
+    sku_entries = await validate_merchant_skus(db, merchant_skus or [])
     # Product/batch creation is not a merchant stocking operation. Without a
     # merchant, the entered quantity remains unallocated and can be assigned
     # later from the dedicated stock workflow. When a merchant is supplied,
@@ -300,12 +295,12 @@ async def create_product_prop_batch(
         color_hex=color,
         currency=currency_code,
         description=(description.strip() or None) if description else None,
+        photo_path=photo_path,
     )
     db.add(prop)
     await db.flush()
-    product.price = amount
-    product.color_name = name
-    product.color_hex = color
+    add_merchant_skus(db, prop, sku_entries)
+    await db.flush()
     if quantity > 0 and merchant_identifier:
         # Explicit stock receipt: the newly created batch is allocated directly
         # to the receiving merchant and increases the catalog aggregate.
@@ -322,11 +317,14 @@ async def create_product_prop_batch(
     elif quantity > 0:
         # Catalog creation/batch metadata entry: keep the quantity on the batch
         # but do not assign it to a merchant until the user performs stocking.
-        product_after = int(product.quantity or 0) + quantity
-        if product_after > 2_147_483_647:
-            raise ValueError("The resulting product quantity is outside the supported range.")
+        check_quantity_range(await product_total_quantity(db, product.id) + quantity)
         prop.quantity = quantity
-        product.quantity = product_after
+    if quantity > 0:  # the opening stock is the variant's first stock-in (Received from merchants)
+        from app.services.receipts import INITIAL, record_receipt
+        first_merchant, first_sku = sku_entries[0] if sku_entries else (None, None)
+        await record_receipt(db, product, prop, receipt_type=INITIAL, quantity=quantity, before=0, merchant=first_merchant,
+                             sku=first_sku, actor_user_id=actor_user_id, find_merchant=False)  # `note` is a system note
+    await db.flush()
     return prop
 
 
@@ -342,8 +340,8 @@ async def allocate_unassigned_stock(
 ) -> dict:
     """Allocate already-recorded, unassigned batch quantity to a merchant.
 
-    This operation changes merchant balances only. ProductProp.quantity and
-    Product.quantity remain unchanged because the units were recorded when
+    This operation changes merchant balances only. ProductProp.quantity (and so
+    the product total) remains unchanged because the units were recorded when
     the product/batch was created. FIFO applies across oldest batches unless
     a specific ProductProp is selected.
     """
@@ -393,6 +391,7 @@ async def allocate_unassigned_stock(
             f"{quantity} were requested. Create a new batch when receiving new stock."
         )
 
+    product_quantity = await product_total_quantity(db, product.id)
     items: list[dict] = []
     for prop, take in plan:
         balance = await db.scalar(
@@ -433,7 +432,7 @@ async def allocate_unassigned_stock(
             "color_hex": prop.color_hex, "currency": prop.currency,
             "quantity_before": before, "quantity_after": after,
             "quantity_delta": take, "batch_quantity": int(prop.quantity or 0),
-            "product_quantity": int(product.quantity or 0),
+            "product_quantity": product_quantity,
             "unassigned_quantity_after": int(prop.quantity or 0) - (int(allocated or 0) + take),
             "movement_id": str(movement.id),
         })
@@ -442,7 +441,7 @@ async def allocate_unassigned_stock(
     return {
         "product_id": str(product.id), "merchant_id": str(merchant.id),
         "merchant_name": merchant.name, "quantity_delta": quantity,
-        "product_quantity": int(product.quantity or 0),
+        "product_quantity": product_quantity,
         "fifo_applied": product_prop_id is None, "items": items,
         **(items[0] if len(items) == 1 else {}),
     }
@@ -525,26 +524,13 @@ async def sell_unassigned_stock_to_merchant(
             available_colors.setdefault(key, label)
 
     def matches_color(prop: ProductProp) -> bool:
-        prop_name = " ".join(
-            (prop.color_name or "").strip().casefold().split()
-        ) or None
-
-        prop_hex = (
-                str(prop.color_hex or "").strip().upper() or None
-        )
-
-        # An explicitly requested color name takes priority.
-        # This prevents an incorrectly extracted HEX value from
-        # rejecting a batch whose color name matches exactly.
+        # An explicitly requested colour name takes priority, so an incorrectly extracted HEX value
+        # cannot reject a batch whose name matches. Same rules as chat sales (Arabic, whole words).
         if wanted_color:
-            return prop_name == wanted_color
-
-        # Use HEX only when the command has no color name.
+            return color_matches(prop, wanted_color, None)
         if wanted_hex:
-            return prop_hex == wanted_hex
-
+            return (prop.color_hex or "").strip().upper() == wanted_hex
         return True
-
 
     matching = [(prop, free) for prop, free in inventory if matches_color(prop)]
     color_label = color_name or color_hex
@@ -583,15 +569,12 @@ async def sell_unassigned_stock_to_merchant(
     if not plan or total_to_move <= 0:
         raise ValueError("No unassigned stock is available to move to this merchant.")
 
-    newest_prop_id = props[-1].id
     unassigned_by_prop = {prop.id: free for prop, free in inventory}
     items: list[dict] = []
     for prop, take in plan:
         if requested_price is not None:
             prop.price = requested_price
             prop.currency = requested_currency
-            if prop.id == newest_prop_id:
-                locked_product.price = requested_price
 
         balance = await db.scalar(
             select(ProductMerchantStock).where(
@@ -736,7 +719,7 @@ async def apply_merchant_stock_delta(
         "merchant_id": str(merchant.id),
         "merchant_name": merchant.name,
         "quantity_delta": quantity_delta,
-        "product_quantity": int(product.quantity or 0),
+        "product_quantity": await product_total_quantity(db, product.id),
         "fifo_applied": product_prop_id is None and quantity_delta < 0,
         "items": items,
         **(items[0] if len(items) == 1 else {}),
@@ -777,7 +760,7 @@ async def set_merchant_stock_balance(
             "merchant_id": str(merchant.id), "merchant_name": merchant.name,
             "quantity_before": current, "quantity_after": current,
             "quantity_delta": 0, "batch_quantity": int(prop.quantity or 0),
-            "product_quantity": int(product.quantity or 0), "movement_id": None,
+            "product_quantity": await product_total_quantity(db, product.id), "movement_id": None,
         }
     if delta > 0:
         return await allocate_unassigned_stock(
@@ -802,10 +785,17 @@ async def update_product_prop_fields(
     currency: str | None = None,
     quantity: int | None = None,
     description: str | None = None,
+    merchant_skus: list[tuple[UUID | str, str]] | None = None,
+    actor_user_id: str | UUID | None = None,
 ) -> ProductProp:
+    """Edit one variant. ``merchant_skus`` (when given) replaces the variant's merchant SKU codes.
+
+    A quantity change is logged as a signed ``adjustment`` stock receipt.
+    """
     prop = await get_product_prop(db, product.id, prop_id, for_update=True)
     if prop is None:
         raise ValueError("ProductProp batch not found for this product.")
+    quantity_before = int(prop.quantity or 0)
     if quantity is not None:
         # The product total follows the batch; units held by merchant balances cannot be removed here.
         allocated = int(await db.scalar(
@@ -814,11 +804,12 @@ async def update_product_prop_fields(
         ) or 0)
         if quantity < allocated:
             raise ValueError(f"This batch has {allocated} unit(s) allocated to merchants; its quantity cannot go below that.")
-        product_after = int(product.quantity or 0) + quantity - int(prop.quantity or 0)
-        if not 0 <= product_after <= 2_147_483_647:
-            raise ValueError("The resulting product quantity is outside the supported range.")
+        check_quantity_range(await product_total_quantity(db, product.id) + quantity - int(prop.quantity or 0))
         prop.quantity = quantity
-        product.quantity = product_after
+    if merchant_skus is not None:
+        entries = await validate_merchant_skus(db, merchant_skus, exclude_prop_id=prop.id)
+        await db.execute(delete(ProductPropsMerchantsSku).where(ProductPropsMerchantsSku.prop_id == prop.id))
+        add_merchant_skus(db, prop, entries)
     if description is not None:
         prop.description = description.strip() or None
     if price is not None:
@@ -831,14 +822,11 @@ async def update_product_prop_fields(
     if currency is not None:
         prop.currency = validate_currency(currency)
     prop.updated_at = datetime.now(timezone.utc)
-    newest = await db.scalar(select(ProductProp).where(
-        ProductProp.product_id == product.id
-    ).order_by(ProductProp.created_at.desc(), ProductProp.id.desc()).limit(1))
-    if newest and newest.id == prop.id:
-        product.price = prop.price
-        product.color_name = prop.color_name
-        product.color_hex = prop.color_hex
     await db.flush()
+    if quantity is not None and quantity != quantity_before:
+        from app.services.receipts import ADJUSTMENT, record_receipt
+        await record_receipt(db, product, prop, receipt_type=ADJUSTMENT, quantity=quantity - quantity_before,
+                             before=quantity_before, actor_user_id=actor_user_id)
     return prop
 
 

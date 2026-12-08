@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useAppPreferences } from '../../composables/useAppPreferences'
 
 export interface EntityAutocompleteItem {
   id: string
@@ -18,6 +19,8 @@ const props = withDefaults(defineProps<{
   allowCreate?: boolean
   createOption?: CreateOptionHandler
   maxlength?: number
+  /** Label of the create option; `{name}` is replaced by the typed text. */
+  createLabel?: string
 }>(), {
   items: () => [],
   placeholder: 'Search or enter a new value...',
@@ -39,6 +42,7 @@ const selectedId = defineModel<string | null>('selectedId', {
   default: null
 })
 
+const { t } = useAppPreferences()
 const creating = ref(false)
 const createError = ref('')
 
@@ -165,7 +169,7 @@ async function handleCreate(value: string) {
 
     createError.value = cause instanceof Error
       ? cause.message
-      : 'Could not create this item.'
+      : t('autocompleteCreateFailed')
   } finally {
     creating.value = false
   }
@@ -193,15 +197,11 @@ async function handleCreate(value: string) {
       @create="handleCreate"
     >
       <template #empty="{ searchTerm }">
-        {{
-          searchTerm
-            ? 'No matching items found.'
-            : 'No items available.'
-        }}
+        {{ searchTerm ? t('autocompleteNoMatches') : t('autocompleteEmpty') }}
       </template>
 
       <template #create-item-label="{ item }">
-        "{{ item }}" Not found, Create "{{ item }}" ?
+        {{ (createLabel || t('autocompleteCreate')).replace('{name}', String(item)) }}
       </template>
     </UInputMenu>
 
@@ -210,7 +210,7 @@ async function handleCreate(value: string) {
       class="entity-autocomplete-status"
       role="status"
     >
-      Creating...
+      {{ t('autocompleteCreating') }}
     </small>
 
     <small

@@ -31,13 +31,10 @@ def _configure_context(**kwargs):
 
 
 def run_migrations_offline() -> None:
-    _configure_context(
-        url=settings.database_url,
-        literal_binds=True,
-        dialect_opts={"paramstyle": "named"},
+    raise SystemExit(
+        "Offline Alembic SQL generation (--sql) is not supported: CatalogAI revisions inspect the live schema "
+        "to adopt databases created before Alembic. Run `alembic upgrade head` against PostgreSQL instead."
     )
-    with context.begin_transaction():
-        context.run_migrations()
 
 
 def _run_sync_migrations(connection) -> None:

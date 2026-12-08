@@ -15,9 +15,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.base import Base
 from app.models.entities import (
-    Merchant, MerchantStockMovement, Product, ProductMerchantStock, ProductProp, StockMovement,
+    Merchant, MerchantStockMovement, Product, ProductMerchantStock, ProductProp, ProductPropsMerchantsSku, StockMovement,
 )
-from app.schemas.auth import BatchWithdrawRequest, ProductPropUpdate
+from app.schemas import BatchWithdrawRequest, ProductPropUpdate
 from app.services.dashboard_stock_analytics import get_dashboard_stock_analytics
 from app.services.inventory import update_product_prop_fields
 from app.services.withdrawals import list_withdrawals, withdraw_batch
@@ -47,8 +47,8 @@ async def world():
         noon = Merchant(id=uuid4(), name="Noon", slug="noon", merchant_type="marketplace")
         jumia = Merchant(id=uuid4(), name="Jumia", slug="jumia", merchant_type="marketplace")
         closed = Merchant(id=uuid4(), name="Closed Shop", slug="closed", merchant_type="dealer", is_active=False)
-        product = Product(id=uuid4(), name="Galaxy S26", sku="GS26", price=Decimal("100"), quantity=15, status="active")
-        other = Product(id=uuid4(), name="Pixel 11", price=Decimal("50"), quantity=3, status="active")
+        product = Product(id=uuid4(), name="Galaxy S26", status="active")
+        other = Product(id=uuid4(), name="Pixel 11", status="active")
         db.add_all([noon, jumia, closed, product, other])
         await db.flush()
         white = ProductProp(id=uuid4(), product_id=product.id, price=Decimal("100"), quantity=10, color_name="White",
@@ -59,6 +59,8 @@ async def world():
                             color_hex="#808080", currency="EGP", created_at=t0)
         db.add_all([white, black, pixel])
         await db.flush()
+        # Merchant SKUs live per variant: Noon sells the white variant as GS26.
+        db.add(ProductPropsMerchantsSku(prop_id=white.id, product_id=product.id, merchant_id=noon.id, sku="GS26"))
         # 2 black units are already held by Jumia's balance: they are not withdrawable.
         db.add(ProductMerchantStock(product_id=product.id, product_prop_id=black.id, merchant_id=jumia.id,
                                     quantity=2, sale_price=Decimal("110")))
@@ -70,13 +72,12 @@ async def world():
 
 async def _state(world):
     async with world["factory"]() as db:
-        product = await db.get(Product, world["product"].id, populate_existing=True)
         white = await db.get(ProductProp, world["white"].id, populate_existing=True)
         black = await db.get(ProductProp, world["black"].id, populate_existing=True)
         moves = (await db.scalars(select(StockMovement).order_by(StockMovement.created_at))).all()
         records = (await db.scalars(select(MerchantStockMovement).order_by(MerchantStockMovement.created_at))).all()
         stocks = (await db.scalars(select(ProductMerchantStock))).all()
-        return product.quantity, white.quantity, black.quantity, moves, records, stocks
+        return white.quantity + black.quantity, white.quantity, black.quantity, moves, records, stocks
 
 
 @needs_db
@@ -197,7 +198,9 @@ async def test_withdraw_endpoint_returns_the_refreshed_product_and_maps_errors(w
         body = await withdraw_product_batch(world["product"].id, world["white"].id,
                                             BatchWithdrawRequest(merchant_id=world["noon"].id, quantity=6), db=db, user=actor)
     white = next(p for p in body["product"]["product_props"] if p["id"] == str(world["white"].id))
-    assert body["withdrawal"]["quantity"] == 6 and body["product"]["quantity"] == 9 and white["quantity"] == 4
+    assert body["withdrawal"]["quantity"] == 6 and white["quantity"] == 4
+    # quantity = units still in the warehouse; the 2 black units Jumia holds count in total_quantity only.
+    assert (body["product"]["total_quantity"], body["product"]["quantity"]) == (9, 7)
     async with world["factory"]() as db:
         with pytest.raises(HTTPException) as too_many:
             await withdraw_product_batch(world["product"].id, world["white"].id,

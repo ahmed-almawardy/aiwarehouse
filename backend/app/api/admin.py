@@ -10,19 +10,20 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import and_, func, or_, select, update, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.api.dependencies import get_current_user, require_admin_or_dev, require_roles, require_superadmin
 from app.core.config import settings
 from app.core.fast_json import dumps_text, json_response
+from app.core.origins import reject_cross_site_websocket
 from app.db.session import AsyncSessionLocal, get_db
-from app.models.entities import AdminNotification, GeneratedReport, Product, ProductProp, ProductBarcode, ProductImage, User, Merchant, ProductMerchantStock, AccountSession, ProductCreationRequest, ChatMessage, Conversation
-from app.schemas.auth import UserRoleUpdate, UserSuperadminUpdate, UserAccessUpdate, ProductApprovalDecline, UserView, MerchantCreate, MerchantUpdate
+from app.models.entities import AdminNotification, GeneratedReport, Product, ProductProp, ProductBarcode, ProductImage, User, Merchant, ProductMerchantStock, ProductPropsMerchantsSku, AccountSession, ProductCreationRequest, ChatMessage, Conversation
+from app.schemas import UserRoleUpdate, UserSuperadminUpdate, UserAccessUpdate, ProductApprovalDecline, UserView, MerchantCreate, MerchantUpdate
 from app.services.barcodes import write_code128_svg
-from app.services.catalog import serialize_product, create_draft_product, index_product_images
+from app.services.catalog import serialize_product, create_draft_product, index_product_images, product_load_options
+from app.services.product_aggregates import product_quantity_sql, sku_search_condition
 from app.services.product_approvals import serialize_approval_request
 from app.services.inventory import merchant_dict, list_product_inventory, serialize_inventory_value_totals
-from app.services.dashboard_metrics import get_user_role_counts
+from app.services.dashboard_metrics import get_dashboard_summary, get_user_role_counts
 from app.services.dashboard_stock_analytics import get_dashboard_stock_analytics
 from app.services.dashboard_realtime import subscribe_dashboard_events
 from app.core.security import decode_access_claims
@@ -355,15 +356,21 @@ async def dashboard_metrics(
     now = datetime.now(timezone.utc)
     period_start = now - timedelta(days=30)
 
-    # One pass over products for the four quantity totals (same definitions as before).
-    quantity_sum = func.sum(Product.quantity)
+    # Product counts: a product is in stock when the units of all its variants add up to more than zero.
+    # (Each product is aggregated once; joining products to variants without a key multiplied every total.)
+    per_product = (
+        select(Product.created_at, func.coalesce(func.sum(ProductProp.quantity), 0).label("units"))
+        .outerjoin(ProductProp, ProductProp.product_id == Product.id)
+        .group_by(Product.id)
+        .subquery()
+    )
     total_products, in_stock, sold_out, new_products = (int(value or 0) for value in (await db.execute(
         select(
-            func.coalesce(quantity_sum, 0),
-            func.coalesce(quantity_sum.filter(Product.quantity > 0), 0),
-            func.coalesce(quantity_sum.filter(Product.quantity == 0), 0),
-            func.coalesce(quantity_sum.filter(Product.created_at >= period_start), 0),
-        )
+            func.count(),
+            func.count().filter(per_product.c.units > 0),
+            func.count().filter(per_product.c.units == 0),
+            func.count().filter(per_product.c.created_at >= period_start),
+        ).select_from(per_product)
     )).one())
 
     # Current on-hand inventory value is price × remaining batch quantity.
@@ -396,6 +403,24 @@ async def dashboard_metrics(
     if user_counts is not None:
         response["users"] = user_counts
     return response
+
+
+@router.get("/dashboard/summary")
+async def dashboard_summary(
+    start_date: date = Query(..., description="First reporting date in Africa/Cairo"),
+    end_date: date = Query(..., description="Last reporting date in Africa/Cairo"),
+    merchant_id: UUID | None = Query(None),
+    product_id: UUID | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+    actor: User = Depends(require_roles("admin", "dev", "moderator")),
+):
+    """Every dashboard card for the dashboard filter (user counts only for Admin/Dev)."""
+    try:
+        return await get_dashboard_summary(
+            db, actor.role, start_date=start_date, end_date=end_date, merchant_id=merchant_id, product_id=product_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/dashboard/stock-analytics")
@@ -440,18 +465,15 @@ async def admin_list_products(
         conditions.append(or_(
             Product.name.ilike(term),
             Product.brand.ilike(term),
-            Product.sku.ilike(term),
+            sku_search_condition(term),
             Product.description.ilike(term),
         ))
     if stock_status == "in_stock":
-        conditions.append(Product.quantity > 0)
+        conditions.append(product_quantity_sql() > 0)
     elif stock_status == "sold_out":
-        conditions.append(Product.quantity == 0)
+        conditions.append(product_quantity_sql() == 0)
 
-    statement = select(Product).options(
-        selectinload(Product.images), selectinload(Product.barcodes), selectinload(Product.merchant_from),
-        selectinload(Product.product_props).selectinload(ProductProp.merchant_stocks).selectinload(ProductMerchantStock.merchant),
-    )
+    statement = select(Product).options(*product_load_options())
     count_statement = select(func.count(Product.id))
     if conditions:
         statement = statement.where(*conditions)
@@ -580,7 +602,7 @@ async def product_inventory(
     product = await db.get(Product, product_id)
     if product is None: raise HTTPException(status_code=404, detail="Product not found")
     items = await list_product_inventory(db, product_id)
-    return {"product_id": str(product_id), "total_quantity": int(product.quantity or 0), "items": items}
+    return {"product_id": str(product_id), "total_quantity": 0, "items": items}
 
 
 @router.get("/merchants/{merchant_id}/inventory")
@@ -602,13 +624,25 @@ async def merchant_inventory(
         .order_by(Product.name.asc(), ProductProp.created_at.asc(), ProductProp.id.asc())
         .offset(offset).limit(limit)
     )).all()
+    product_ids = {product.id for _stock, product, _prop in rows}
+    prop_ids = [prop.id for _stock, _product, prop in rows]
+    totals = dict((await db.execute(
+        select(ProductProp.product_id, func.coalesce(func.sum(ProductProp.quantity), 0))
+        .where(ProductProp.product_id.in_(product_ids)).group_by(ProductProp.product_id)
+    )).all()) if product_ids else {}
+    # This merchant's own SKU for each variant.
+    skus = dict((await db.execute(
+        select(ProductPropsMerchantsSku.prop_id, func.min(ProductPropsMerchantsSku.sku))
+        .where(ProductPropsMerchantsSku.prop_id.in_(prop_ids), ProductPropsMerchantsSku.merchant_id == merchant_id)
+        .group_by(ProductPropsMerchantsSku.prop_id)
+    )).all()) if prop_ids else {}
     return {
         "merchant": merchant_dict(merchant),
-        "items": [{"product_id": str(product.id), "product_prop_id": str(prop.id), "name": product.name, "sku": product.sku,
+        "items": [{"product_id": str(product.id), "product_prop_id": str(prop.id), "name": product.name, "sku": skus.get(prop.id),
                    "brand": product.brand, "price": format(prop.price, ".2f"), "currency": prop.currency,
                    "color_name": prop.color_name, "color_hex": prop.color_hex,
                    "batch_created_at": prop.created_at.isoformat() if prop.created_at else None,
-                   "product_quantity": int(product.quantity or 0), "batch_quantity": int(prop.quantity or 0),
+                   "product_quantity": totals.get(product.id, 0), "batch_quantity": int(prop.quantity or 0),
                    "merchant_quantity": int(stock.quantity)}
                   for stock, product, prop in rows],
         "limit": limit, "offset": offset,
@@ -832,12 +866,8 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
     PostgreSQL NOTIFY events push committed changes; there is no periodic data
     polling and no client HTTP GET round-trip after a WebSocket event.
     """
-    origin = websocket.headers.get("origin")
-    print(f'{origin=}')
-    print(f'{[item.rstrip("/") for item in settings.origins]}')
-    # if origin and origin.rstrip("/") not in {item.rstrip("/") for item in settings.origins}:
-    #     await websocket.close(code=4403)
-    #     return
+    if await reject_cross_site_websocket(websocket):
+        return
 
     token = websocket.cookies.get("aiw_session")
     if not token:
@@ -876,9 +906,10 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
         await websocket.close(code=1013)
         return
 
-    async def send_command_error(command_id: str | None, message: str) -> None:
+    async def send_command_error(command_id: str | None, message: str, detail: dict | None = None) -> None:
         await websocket.send_json({
             "type": "command_error", "command_id": command_id, "message": message,
+            **({"code": detail.get("code"), "detail": detail} if detail else {}),
         })
 
     async def execute_command(payload: dict) -> None:
@@ -903,6 +934,16 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                     if actor.role not in {"admin", "dev", "moderator"}:
                         raise HTTPException(status_code=403, detail="Dashboard access is restricted to Admin, Dev and Moderator accounts")
                     result = await dashboard_metrics(db, actor)
+                elif command_type == "dashboard.summary":
+                    if actor.role not in {"admin", "dev", "moderator"}:
+                        raise HTTPException(status_code=403, detail="Dashboard access is restricted to Admin, Dev and Moderator accounts")
+                    result = await dashboard_summary(
+                        start_date=date.fromisoformat(str(payload.get("start_date", ""))),
+                        end_date=date.fromisoformat(str(payload.get("end_date", ""))),
+                        merchant_id=UUID(str(payload["merchant_id"])) if payload.get("merchant_id") else None,
+                        product_id=UUID(str(payload["product_id"])) if payload.get("product_id") else None,
+                        db=db, actor=actor,
+                    )
                 elif command_type == "users.list":
                     if actor.role not in {"admin", "dev"}:
                         raise HTTPException(status_code=403, detail="Users directory is restricted to Admin and Dev accounts")
@@ -929,7 +970,7 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                     # authenticated WebSocket RPC channel. Binary uploads and
                     # downloads intentionally remain HTTP streams.
                     from app.api import products as products_api
-                    from app.schemas.auth import (
+                    from app.schemas import (
                         MerchantCreate, MerchantUpdate, ProductApprovalDecline,
                         ProductCreate, ProductPropCreate, ProductPropUpdate,
                         ProductStockReceive, ProductUpdate, UserAccessUpdate,
@@ -991,7 +1032,7 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                     elif command_type == "products.copy_batches":
                         require_admin_dev()
                         from app.api.batch_copies import copy_product_batches
-                        from app.schemas.auth import BatchCopyRequest
+                        from app.schemas import BatchCopyRequest
                         result = await copy_product_batches(
                             UUID(str(payload.get("product_id", ""))),
                             BatchCopyRequest.model_validate({"items": payload.get("items")}), db=db, user=actor,
@@ -999,11 +1040,31 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                     elif command_type == "products.withdraw_batch":
                         require_admin_dev()
                         from app.api.withdrawals import withdraw_product_batch
-                        from app.schemas.auth import BatchWithdrawRequest
+                        from app.schemas import BatchWithdrawRequest
                         model = BatchWithdrawRequest.model_validate({key: payload.get(key) for key in ("merchant_id", "quantity", "note") if payload.get(key) is not None})
                         result = await withdraw_product_batch(
                             UUID(str(payload.get("product_id", ""))), UUID(str(payload.get("product_prop_id", ""))),
                             model, db=db, user=actor,
+                        )
+                    elif command_type == "products.stock_in":
+                        require_admin_dev()
+                        from app.api.receipts import stock_in_variant
+                        from app.schemas import StockInRequest
+                        model = StockInRequest.model_validate({key: payload.get(key) for key in ("merchant_id", "quantity", "unit_price", "note") if payload.get(key) not in (None, "")})
+                        result = await stock_in_variant(
+                            UUID(str(payload.get("product_id", ""))), UUID(str(payload.get("product_prop_id", ""))),
+                            model, db=db, user=actor,
+                        )
+                    elif command_type == "products.receipts":
+                        if actor.role not in {"admin", "dev", "moderator"}:
+                            raise HTTPException(status_code=403, detail="Received from merchants is restricted to Admin, Dev and Moderator accounts")
+                        from app.api.receipts import admin_list_receipts
+                        merchant_value = str(payload.get("merchant_id") or "")
+                        result = await admin_list_receipts(
+                            search=str(payload.get("search") or "")[:160] or None,
+                            merchant_id=UUID(merchant_value) if merchant_value else None,
+                            limit=max(1, min(int(payload.get("limit", 25)), 100)),
+                            offset=max(0, int(payload.get("offset", 0))), db=db, actor=actor,
                         )
                     elif command_type == "products.withdrawals":
                         if actor.role not in {"admin", "dev", "moderator"}:
@@ -1048,7 +1109,7 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                         result = await update_user_access(user_id_value, model, db=db, actor=actor)
                     elif command_type == "users.update_role":
                         require_admin_dev()
-                        from app.schemas.auth import UserRoleUpdate
+                        from app.schemas import UserRoleUpdate
                         user_id_value = UUID(str(payload.get("user_id", "")))
                         model = UserRoleUpdate.model_validate({"role": payload.get("role")})
                         result = await update_user_role(user_id_value, model, db=db, actor=actor)
@@ -1078,7 +1139,7 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                     # request/response operations and use the same authenticated
                     # realtime command channel as the chat workspace.
                     from app.api import memory as memory_api
-                    from app.schemas.auth import MemorySettingsPatch
+                    from app.schemas import MemorySettingsPatch
 
                     if command_type == "memory.settings.get":
                         result = await memory_api.get_memory_settings(db=db, user=actor)
@@ -1162,11 +1223,13 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
             if exc.status_code == 401:
                 await websocket.close(code=4401)
                 raise WebSocketDisconnect(code=4401)
-            await send_command_error(command_id, str(exc.detail))
+            if isinstance(exc.detail, dict):
+                await send_command_error(command_id, str(exc.detail.get("message") or exc.detail), exc.detail)
+            else:
+                await send_command_error(command_id, str(exc.detail))
         except (ValueError, TypeError) as exc:
             await send_command_error(command_id, f"Invalid command payload: {exc}")
-        except Exception as _e:
-            print(f'{_e=}')
+        except Exception:
             logger.exception("Realtime WebSocket command failed: %s", command_type)
             await send_command_error(command_id, "The realtime command could not be completed")
 
@@ -1250,9 +1313,10 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                     )
                 ]
 
-                for _event in recipient_events:
-                    # The trigger carries only recipient identity and entity;
-                    # notification body is fetched server-side for this user.
+                if recipient_events:
+                    # The trigger carries only recipient identity and entity; the bodies are fetched server-side.
+                    # One query returns every notification after the cursor, so a burst of N events costs one
+                    # query per socket instead of N (under load each socket repeated it and commands queued behind).
                     async with AsyncSessionLocal() as db:
                         statement = (
                             select(AdminNotification)

@@ -3,10 +3,13 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Building2, Check, ChevronDown, LoaderCircle, Package, Plus, RefreshCw, ShieldCheck, Store, X } from '@lucide/vue'
 import AdminShell from '../../components/AdminShell.vue'
 import { useAdminApi, type AdminCurrentUser, type AdminMerchant } from '../../composables/useAdminApi'
+import { useCurrentUser } from '../../composables/useCurrentUser'
 import { useAppPreferences } from '../../composables/useAppPreferences'
+import { useAutosave } from '../../composables/useAutosave'
 
 useSeoMeta({ title: 'Merchants · CatalogAI', description: 'Manage marketplaces, the company website and external dealers receiving inventory.' })
 const api = useAdminApi()
+const currentUser = useCurrentUser() // shared signed-in user (useState): one request per page load
 const { t, intlLocale } = useAppPreferences()
 const user = ref<AdminCurrentUser | null>(null)
 const merchants = ref<AdminMerchant[]>([])
@@ -20,6 +23,12 @@ const selectedMerchant = ref<AdminMerchant | null>(null)
 const inventoryLoading = ref(false)
 const inventory = ref<Array<{ product_id: string; name: string; sku: string | null; color_name: string | null; color_hex: string | null; merchant_quantity: number }>>([])
 const canManage = computed(() => ['admin', 'dev'].includes(user.value?.role || ''))
+
+// An open "add merchant" form and its fields survive a page refresh until it is saved or closed.
+useAutosave('merchants.create', () => form.value, saved => {
+  form.value = { ...form.value, ...saved }
+  modalOpen.value = true
+}, { active: () => modalOpen.value })
 
 async function load() {
   loading.value = true
@@ -100,7 +109,7 @@ function handleProductsChanged() {
 onMounted(async () => {
   window.addEventListener('catalogai:merchants-changed', handleMerchantsChanged)
   window.addEventListener('catalogai:products-changed', handleProductsChanged)
-  try { user.value = await api.getMe() } catch { user.value = null }
+  try { user.value = await currentUser.load() } catch { user.value = null }
   if (!canManage.value) { error.value = t('accessRestricted'); loading.value = false; return }
   await load()
 })

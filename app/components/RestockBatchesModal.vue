@@ -2,6 +2,7 @@
 /**
  * Restock: pick existing batches of one product and create new batches that copy them
  * (colour, currency, description, photo) with a new quantity and price.
+ * The rows are auto-saved until they are confirmed or the modal is cancelled.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ImageOff, LoaderCircle, PackagePlus, Trash2, X } from '@lucide/vue'
@@ -9,6 +10,7 @@ import EntityAutocomplete from './common/EntityAutocomplete.vue'
 import type { EntityAutocompleteItem } from '~/types/catalog'
 import { useAdminApi, type AdminProduct, type ProductPropBatch } from '../composables/useAdminApi'
 import { useAppPreferences } from '../composables/useAppPreferences'
+import { useAutosave } from '../composables/useAutosave'
 
 const props = defineProps<{ product: AdminProduct }>()
 const emit = defineEmits<{ close: []; restocked: [product: AdminProduct, count: number] }>()
@@ -42,6 +44,18 @@ const options = computed<EntityAutocompleteItem[]>(() => batches.value
     description: [`${batch.quantity.toLocaleString(intlLocale.value)} ${t('units')}`, batch.description].filter(Boolean).join(' · '),
   })))
 
+// Unsaved rows survive a page refresh (auto-save); they are written only by "confirm".
+const draft = useAutosave(
+  `restock.${props.product.id}`,
+  () => rows.value.map(row => ({ sourceId: row.source.id, quantity: row.quantity, price: row.price })),
+  saved => {
+    rows.value = saved.flatMap(item => {
+      const source = batches.value.find(batch => batch.id === item.sourceId)
+      return source ? [{ key: ++nextKey, source, quantity: String(item.quantity ?? ''), price: String(item.price ?? '') }] : []
+    })
+  },
+)
+
 // Picking a batch adds a row and clears the picker for the next one.
 watch(selectedId, id => {
   const source = id ? batches.value.find(batch => batch.id === id) : undefined
@@ -69,6 +83,7 @@ async function confirm() {
     const result = await api.copyBatches(props.product.id, rows.value.map(row => ({
       source_product_prop_id: row.source.id, quantity: Number(row.quantity), price: String(row.price),
     })))
+    await draft.clear()
     emit('restocked', result.product, result.created_batch_ids.length)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : t('restockFailed')
@@ -77,17 +92,23 @@ async function confirm() {
   }
 }
 
-function onKey(event: KeyboardEvent) { if (event.key === 'Escape' && !saving.value) emit('close') }
+async function close() {
+  if (saving.value) return
+  await draft.clear()
+  emit('close')
+}
+
+function onKey(event: KeyboardEvent) { if (event.key === 'Escape') void close() }
 onMounted(() => window.addEventListener('keydown', onKey))
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>
-  <div class="rs-backdrop" role="presentation" @click.self="!saving && emit('close')">
+  <div class="rs-backdrop" role="presentation" @click.self="close">
     <section class="rs-modal" role="dialog" aria-modal="true" aria-labelledby="rs-title">
       <header>
         <div><p>{{ product.name }}</p><h2 id="rs-title">{{ t('restockTitle') }}</h2></div>
-        <button type="button" class="rs-icon" :aria-label="t('cancel')" :disabled="saving" @click="emit('close')"><X :size="18" /></button>
+        <button type="button" class="rs-icon" :aria-label="t('cancel')" :title="t('cancel')" :disabled="saving" @click="close"><X :size="18" /></button>
       </header>
 
       <form @submit.prevent="confirm">
@@ -116,7 +137,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                 <strong><i :style="{ backgroundColor: row.source.color_hex }" /><bdi>{{ labelOf(row.source) }}</bdi></strong>
                 <small dir="auto">{{ row.source.description || t('restockNoDescription') }}</small>
               </span>
-              <button type="button" class="rs-icon danger" :aria-label="t('removeBatch')" :disabled="saving" @click="rows.splice(index, 1)"><Trash2 :size="15" /></button>
+              <button type="button" class="rs-icon danger" :aria-label="t('removeBatch')" :title="t('removeBatch')" :disabled="saving" @click="rows.splice(index, 1)"><Trash2 :size="15" /></button>
             </div>
             <div class="rs-inputs">
               <label><span>{{ t('batchQuantity') }} *</span><input v-model="row.quantity" type="number" min="1" step="1" required placeholder="0"></label>
@@ -129,7 +150,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <p v-if="error" class="rs-error" role="alert">{{ error }}</p>
         <footer>
           <span v-if="rows.length" class="rs-summary">{{ rows.length }} {{ t('batchesCount') }} · {{ totalUnits.toLocaleString(intlLocale) }} {{ t('units') }}</span>
-          <button type="button" class="rs-secondary" :disabled="saving" @click="emit('close')">{{ t('cancel') }}</button>
+          <button type="button" class="rs-secondary" :disabled="saving" @click="close">{{ t('cancel') }}</button>
           <button type="submit" class="rs-primary" :disabled="!valid || saving">
             <LoaderCircle v-if="saving" class="spin" :size="15" /><PackagePlus v-else :size="15" />{{ t('restockConfirm') }}
           </button>

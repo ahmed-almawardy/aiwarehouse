@@ -3,24 +3,21 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 from sqlalchemy import select
 
 from app.api.dependencies import require_admin_or_dev, require_roles
 from app.db.session import get_db
-from app.models.entities import Product, ProductMerchantStock, ProductProp, User
-from app.schemas.auth import BatchWithdrawRequest
-from app.services.catalog import serialize_product, set_audit_actor
+from app.models.entities import Product, User
+from app.schemas import BatchWithdrawRequest
+from app.services.catalog import product_load_options, serialize_product, set_audit_actor
 from app.services.withdrawals import list_withdrawals, withdraw_batch
 
 router = APIRouter(tags=["Withdrawals"])
 
 
 async def _serialized_product(db: AsyncSession, product_id: UUID) -> dict | None:
-    product = await db.scalar(select(Product).where(Product.id == product_id).options(
-        selectinload(Product.images), selectinload(Product.barcodes), selectinload(Product.merchant_from),
-        selectinload(Product.product_props).selectinload(ProductProp.merchant_stocks).selectinload(ProductMerchantStock.merchant),
-    ).execution_options(populate_existing=True))
+    product = await db.scalar(select(Product).where(Product.id == product_id).options(*product_load_options())
+                              .execution_options(populate_existing=True))
     return serialize_product(product) if product else None
 
 

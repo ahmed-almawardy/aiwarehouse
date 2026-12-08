@@ -12,16 +12,15 @@ import re
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import or_, select
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import or_, select  # noqa: F401  (pinned by tests/test_dev_assistant_policy.py)
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.ai.factory import get_chat_model
-from app.core.config import settings
 from app.models.entities import Product, ProductBarcode
-from app.services.catalog import serialize_product
+from app.services.catalog import product_load_options, serialize_product
+from app.services.product_aggregates import product_by_sku_statement
 from app.services.product_activity_reports import (
     generate_product_activity_report,
     parse_activity_report_request,
@@ -180,7 +179,7 @@ def _search_statement(search_by: str, query: str):
     value = query.strip()
     if not value:
         raise ValueError("Search value is required.")
-    options = [selectinload(Product.images), selectinload(Product.barcodes)]
+    options = list(product_load_options())
     if search_by == "id":
         try:
             product_id = UUID(value)
@@ -196,7 +195,7 @@ def _search_statement(search_by: str, query: str):
             .distinct()
         )
     if search_by == "sku":
-        return select(Product).where(Product.sku == value).options(*options)
+        return product_by_sku_statement(value).options(*options).distinct()
     if search_by == "brand":
         return select(Product).where(Product.brand.ilike(f"%{value}%")).options(*options)
     if search_by == "name":

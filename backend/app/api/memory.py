@@ -6,7 +6,7 @@ from app.api.dependencies import require_chatbot_access
 
 from app.db.session import get_db
 from app.models.entities import User, UserMemorySetting
-from app.schemas.auth import MemorySettingsPatch
+from app.schemas import MemorySettingsPatch
 
 router = APIRouter(prefix="/api/v1/me", tags=["Personalization memory"])
 

@@ -1,3 +1,4 @@
+import { ApiError } from './apiError'
 export interface WebSocketRpcEvent {
   type: string
   [key: string]: unknown
@@ -86,7 +87,7 @@ export function createWebSocketRpc(
           clearTimeout(command.timer)
           pending.delete(commandId)
           if (event.type === 'command_error') {
-            command.reject(new Error(typeof event.message === 'string' ? event.message : 'WebSocket command failed'))
+            command.reject(new ApiError(typeof event.message === 'string' ? event.message : 'WebSocket command failed', { detail: event.detail }))
           } else {
             command.resolve(event.type === 'command_result' ? event.result : event)
           }

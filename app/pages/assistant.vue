@@ -48,6 +48,8 @@ import AppPreferencesControl from '../components/AppPreferencesControl.vue'
 import { useAppPreferences } from '../composables/useAppPreferences'
 import type { WebSocketRpcEvent } from '../utils/websocket-rpc'
 import { canUseAssistant, canViewDashboard, landingPathFor } from '../utils/access'
+import { clearUserDrafts, useAutosave } from '../composables/useAutosave'
+import { useCurrentUser } from '../composables/useCurrentUser'
 
 useSeoMeta({
   title: 'Product assistant — CatalogAI',
@@ -87,6 +89,11 @@ const selectedFile = ref<File | null>(null)
 const previewUrl = ref<string | undefined>()
 const barcode = ref('')
 const note = ref('')
+// What is typed in the composer (message and barcode) survives a page refresh (auto-save); sending clears it.
+useAutosave('assistant.composer', () => ({ note: note.value, barcode: barcode.value }), saved => {
+  note.value = typeof saved.note === 'string' ? saved.note : ''
+  barcode.value = typeof saved.barcode === 'string' ? saved.barcode : ''
+})
 const isSubmitting = ref(false)
 const editingMessageId = ref<string | null>(null)
 const editingMessageText = ref('')
@@ -112,6 +119,7 @@ const memoryLoading = ref(false)
 const memorySaving = ref(false)
 const memoryError = ref('')
 const currentUser = ref<CurrentUser | null>(null)
+const sharedUser = useCurrentUser() // the dashboard's shared session state, cleared on sign-out
 const userRole = computed(() => currentUser.value?.role || 'normal')
 const canManageUsers = computed(() => ['admin', 'dev'].includes(userRole.value))
 const canAccessChatbot = computed(() => canUseAssistant(userRole.value))
@@ -640,6 +648,8 @@ async function loadCurrentUser() {
 }
 
 async function signOut() {
+  await clearUserDrafts(currentUser.value?.id) // unsaved form drafts never outlive the session on this device
+  sharedUser.clear()
   const serverLogoutConfirmed = await logout()
   currentUser.value = null
   await navigateTo(
@@ -921,54 +931,6 @@ async function startVoiceCommand() {
     activeRecorder = null
   }
 }
-
-
-
-// onMounted(() => {
-//   chatRealtimeConnection = api.connectRealtime(handleChatRealtimeEvent, () => {
-//     // The server replays committed conversation changes after reconnect; no polling timer is needed.
-//   })
-//   void refreshConversations().then(async () => {
-//     const requestedConversationId = typeof route.query.conversation_id === 'string'
-//       ? route.query.conversation_id : ''
-//     if (!requestedConversationId) return
-//     const summary = conversations.value.find(item => item.id === requestedConversationId)
-//     if (summary) await openConversation(summary)
-//   })
-//   void loadMemoryStatus()
-//   void loadCurrentUser()
-// })
-// onMounted(async () => {
-//   await loadCurrentUser()
-//   accessChecked.value = true
-//
-//   if (!canAccessChatbot.value) {
-//     await navigateTo('/admin/products', { replace: true })
-//     return
-//   }
-//
-//   await refreshConversations()
-//
-//   const requestedConversationId = typeof route.query.conversation_id === 'string'
-//     ? route.query.conversation_id
-//     : ''
-//
-//   if (requestedConversationId) {
-//     const summary = conversations.value.find(
-//       item => item.id === requestedConversationId
-//     )
-//
-//     if (summary) {
-//       await openConversation(summary)
-//     }
-//   }
-//
-//   void loadMemoryStatus()
-//
-//   conversationSyncTimer = setInterval(() => {
-//     void syncActiveConversation()
-//   }, 3500)
-// })
 
 
 onMounted(async () => {

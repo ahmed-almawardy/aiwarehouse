@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from uuid import UUID, uuid4
@@ -17,6 +18,22 @@ def hash_password(password: str) -> str:
 
 def verify_password(password: str, hashed: str) -> bool:
     return password_hash.verify(password, hashed)
+
+
+# Argon2 costs ~150 ms of CPU. In async handlers run it in a worker thread (argon2 releases the GIL), so one
+# sign-in never freezes every other request on the event loop.
+_DUMMY_HASH = password_hash.hash("catalogai-timing-equaliser")
+
+
+async def hash_password_async(password: str) -> str:
+    return await asyncio.to_thread(hash_password, password)
+
+
+async def verify_password_async(password: str, hashed: str | None) -> bool:
+    """Verify off the event loop. Unknown accounts are checked against a dummy hash so the response time
+    does not reveal which emails are registered."""
+    ok = await asyncio.to_thread(verify_password, password, hashed or _DUMMY_HASH)
+    return ok and hashed is not None
 
 def _fernet() -> Fernet:
     configured = settings.session_encryption_key.strip()

@@ -6,13 +6,14 @@ LightGlue local-feature matching. Cloudflare AI Search is not used.
 from functools import lru_cache
 
 from app.core.config import settings
-from app.ai.providers.qdrant_search import QdrantImageSearch
 
 
 @lru_cache(maxsize=1)
 def get_search_provider():
     backend = settings.image_search_backend.lower()
     if backend in {"local_dino_disk_lightglue", "qdrant_dino", "qdrant"}:
+        # Imported on first use: the provider loads torch/DINOv2, which the rest of the API does not need.
+        from app.ai.providers.qdrant_search import QdrantImageSearch
         return QdrantImageSearch()
     raise ValueError(
         f"Unsupported IMAGE_SEARCH_BACKEND: {settings.image_search_backend}. "

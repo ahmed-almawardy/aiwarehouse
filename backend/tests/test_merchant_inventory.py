@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.models.entities import Merchant, Product, ProductProp, ProductMerchantStock, StockMovement
-from app.schemas.auth import MerchantCreate, ProductCreate, ProductPropCreate, ProductStockReceive
+from app.schemas import MerchantCreate, ProductCreate, ProductPropCreate, ProductStockReceive
 from app.services.inventory import apply_merchant_stock_delta, merchant_dict, serialize_inventory_value_totals
 
 
@@ -16,15 +16,20 @@ class _Rows:
 
 
 class FakeSession:
-    def __init__(self, scalar_results=(), row_results=()):
+    """Queued query results. The product total (SUM of variant quantities) is computed from ``props``."""
+
+    def __init__(self, scalar_results=(), row_results=(), props=()):
         self.scalar_results = list(scalar_results)
         self.row_results = list(row_results)
+        self.props = props
         self.added = []
         self.flush_count = 0
         self.statements = []
 
     async def scalar(self, statement):
         self.statements.append(statement)
+        if "sum(product_props.quantity)" in str(statement).lower():
+            return sum(int(prop.quantity or 0) for prop in self.props)
         if not self.scalar_results:
             raise AssertionError(f"Unexpected scalar query: {statement}")
         return self.scalar_results.pop(0)
@@ -44,13 +49,14 @@ class FakeSession:
                 item.id = uuid4()
 
 
+def _total(product):
+    """Derived product quantity: the sum of its variants."""
+    return sum(int(prop.quantity or 0) for prop in product.product_props)
+
+
 def _product(quantity=12):
     now = datetime.now(timezone.utc)
-    product = Product(
-        id=uuid4(), name="Desk Lamp", sku="LAMP-01", price=Decimal("350.00"),
-        quantity=quantity, color_name="Matte Black", color_hex="#171717",
-        status="active", created_at=now, updated_at=now,
-    )
+    product = Product(id=uuid4(), name="Desk Lamp", status="active", created_at=now, updated_at=now)
     product.images = []
     product.barcodes = []
     prop = ProductProp(
@@ -79,7 +85,7 @@ async def test_stock_receipt_increases_selected_merchant_and_aggregate_only():
         id=uuid4(), product_id=product.id, product_prop_id=prop.id, merchant_id=merchant.id, quantity=4,
     )
     prop.quantity = 12
-    session = FakeSession([merchant, prop, balance, prop.id])
+    session = FakeSession([merchant, prop, balance], props=product.product_props)
 
     result = await apply_merchant_stock_delta(
         session, product, merchant_identifier=merchant.id, quantity_delta=8,
@@ -87,7 +93,7 @@ async def test_stock_receipt_increases_selected_merchant_and_aggregate_only():
     )
 
     assert balance.quantity == 12
-    assert product.quantity == 20
+    assert _total(product) == 20
     assert result["merchant_name"] == "Amazon Egypt"
     assert result["quantity_before"] == 4
     assert result["quantity_after"] == 12
@@ -105,7 +111,7 @@ async def test_stock_receipt_creates_new_merchant_balance():
     product = _product(quantity=0)
     merchant = _merchant("Noon", "noon")
     prop = product.product_props[0]
-    session = FakeSession([merchant, prop, None, prop.id])
+    session = FakeSession([merchant, prop, None], props=product.product_props)
 
     result = await apply_merchant_stock_delta(
         session, product, merchant_identifier="noon", quantity_delta=6,
@@ -116,7 +122,7 @@ async def test_stock_receipt_creates_new_merchant_balance():
     assert new_balance.quantity == 6
     assert new_balance.product_id == product.id
     assert new_balance.merchant_id == merchant.id
-    assert product.quantity == 6
+    assert _total(product) == 6
     assert result["quantity_after"] == 6
 
 
@@ -128,7 +134,7 @@ async def test_stock_cannot_be_removed_from_a_merchant_that_does_not_have_enough
     balance = ProductMerchantStock(
         id=uuid4(), product_id=product.id, product_prop_id=prop.id, merchant_id=merchant.id, quantity=4,
     )
-    session = FakeSession([merchant], [[balance], [prop]])
+    session = FakeSession([merchant], [[balance], [prop]], props=product.product_props)
 
     with pytest.raises(ValueError, match="only 4 are available"):
         await apply_merchant_stock_delta(
@@ -137,7 +143,7 @@ async def test_stock_cannot_be_removed_from_a_merchant_that_does_not_have_enough
         )
 
     assert balance.quantity == 4
-    assert product.quantity == 12
+    assert _total(product) == 12
     assert session.added == []
 
 
@@ -152,7 +158,7 @@ async def test_inactive_or_missing_merchant_is_rejected_before_stock_changes():
             actor_user_id=None,
         )
 
-    assert product.quantity == 12
+    assert _total(product) == 12
     assert session.added == []
 
 
@@ -182,7 +188,8 @@ def test_product_and_product_prop_creation_do_not_require_merchant():
     batch = ProductPropCreate(
         price="550.00", quantity=4, color_name="White", color_hex="#FFFFFF", currency="EGP",
     )
-    assert "merchant_id" not in product.model_dump()
+    # ProductCreate.merchant_id is only the optional supplier (Product.merchant_from), never a stock allocation.
+    assert product.model_dump()["merchant_id"] is None
     assert "merchant_id" not in batch.model_dump()
     assert product.quantity == 3
     assert batch.quantity == 4
@@ -193,7 +200,7 @@ async def test_create_product_prop_batch_keeps_quantity_unassigned_without_merch
     from app.services.inventory import create_product_prop_batch
 
     product = _product(quantity=0)
-    session = FakeSession()
+    session = FakeSession(props=product.product_props)
     prop = await create_product_prop_batch(
         session, product, price="850.00", quantity=3,
         color_name="White", color_hex="#FFFFFF", currency="EGP",
@@ -202,8 +209,11 @@ async def test_create_product_prop_batch_keeps_quantity_unassigned_without_merch
     )
     assert prop.quantity == 3
     assert prop.description == "White painted wood finish."
-    assert product.quantity == 3
+    assert _total(product) + prop.quantity == 3  # the new variant carries the product's new units
     assert not any(isinstance(item, (ProductMerchantStock, StockMovement)) for item in session.added)
+    from app.models.entities import StockReceipt  # ...but the opening quantity is the variant's first stock-in
+    [receipt] = [item for item in session.added if isinstance(item, StockReceipt)]
+    assert (receipt.receipt_type, receipt.quantity, receipt.variant_quantity_after, receipt.merchant_id) == ("initial", 3, 3, None)
 
 
 def test_merchant_directory_accepts_future_dealers():
@@ -213,8 +223,9 @@ def test_merchant_directory_accepts_future_dealers():
 
 
 def test_product_color_and_merchant_stock_are_normalized_database_models():
-    assert Product.__table__.c.color_name.nullable is True  # nullable for legacy rows
-    assert Product.__table__.c.color_hex.nullable is True
+    # Colour, price and quantity live on the variant only (revision 0f1a5cedf60d).
+    assert not {"color_name", "color_hex", "price", "quantity", "sku"} & set(Product.__table__.c.keys())
+    assert {"color_name", "color_hex", "price", "quantity"} <= set(ProductProp.__table__.c.keys())
     assert ProductMerchantStock.__table__.c.product_id.foreign_keys
     assert ProductMerchantStock.__table__.c.merchant_id.foreign_keys
     assert StockMovement.__table__.c.merchant_id.foreign_keys
@@ -308,7 +319,7 @@ async def test_unspecified_positive_stock_receipt_uses_oldest_product_prop_fifo(
     newest.merchant_stocks = []
     product.product_props.append(newest)
 
-    session = FakeSession([merchant, oldest, None, oldest.id])
+    session = FakeSession([merchant, oldest, None], props=product.product_props)
     result = await apply_merchant_stock_delta(
         session, product, merchant_identifier=merchant.id, quantity_delta=4,
         actor_user_id=None,
@@ -321,7 +332,7 @@ async def test_unspecified_positive_stock_receipt_uses_oldest_product_prop_fifo(
     assert result["product_prop_id"] == str(oldest.id)
     assert oldest.quantity == 4
     assert newest.quantity == 0
-    assert product.quantity == 4
+    assert _total(product) == 4
 
 
 def test_stock_receive_schema_supports_fifo_selected_and_new_batch_modes():
@@ -456,7 +467,7 @@ async def test_allocate_unassigned_stock_requires_merchant_and_does_not_double_c
     merchant = _merchant("Amazon Egypt", "amazon-egypt")
     # resolve merchant -> FIFO ProductProp rows -> allocated quantity ->
     # existing merchant balance. The batch already owns three unassigned units.
-    session = FakeSession([merchant, 0, None], [[prop]])
+    session = FakeSession([merchant, 0, None], [[prop]], props=product.product_props)
 
     result = await allocate_unassigned_stock(
         session, product, merchant_identifier=merchant.id, quantity=2,
@@ -470,7 +481,7 @@ async def test_allocate_unassigned_stock_requires_merchant_and_does_not_double_c
     assert movement.movement_type == "stock_allocation"
     assert movement.quantity_delta == 2
     assert prop.quantity == 3
-    assert product.quantity == 3
+    assert _total(product) == 3
     assert result["items"][0]["unassigned_quantity_after"] == 1
 
 
@@ -481,7 +492,7 @@ async def test_allocate_unassigned_stock_rejects_over_allocation_without_mutatin
     product = _product(quantity=3)
     prop = product.product_props[0]
     merchant = _merchant()
-    session = FakeSession([merchant, 0], [[prop]])
+    session = FakeSession([merchant, 0], [[prop]], props=product.product_props)
 
     with pytest.raises(ValueError, match=r"Only 3 unassigned unit\(s\) are available"):
         await allocate_unassigned_stock(
@@ -490,5 +501,5 @@ async def test_allocate_unassigned_stock_rejects_over_allocation_without_mutatin
         )
 
     assert prop.quantity == 3
-    assert product.quantity == 3
+    assert _total(product) == 3
     assert session.added == []

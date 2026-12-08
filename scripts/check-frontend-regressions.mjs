@@ -38,7 +38,7 @@ assert.match(chatApi, /async function logout\(\): Promise<boolean>/)
 const adminShell = read('app/components/AdminShell.vue')
 assert.match(adminShell, /query: \{ logout_pending: '1' \}/)
 
-const workspace = read('app/pages/index.vue')
+const workspace = read('app/pages/assistant.vue') // the assistant workspace moved from / to /assistant
 assert.match(workspace, /query: \{ logout_pending: '1' \}/)
 
 const login = read('app/pages/login.vue')
@@ -60,27 +60,115 @@ assert.match(adminNotifications, /ensureConnection\(\)\.request<T>\(type, payloa
 assert.match(internalChat, /const firstRoom = general \?\? rooms\.value\[0\][\s\S]*?if \(firstRoom\) activeRoomId\.value = firstRoom\.id/, 'room selection must handle an empty room list')
 assert.match(internalChat, /const firstMessage = messages\.value\[0\][\s\S]*?if \(!firstMessage\) return[\s\S]*?const firstMessageId = firstMessage\.id/, 'pagination must guard an empty message list')
 
+// Products is view-only for every role; adding and managing products lives on /admin/addInventory.
 const productsPage = read('app/pages/admin/products.vue')
-assert.match(productsPage, /v-if="canStock" class="add-product-button"/, 'new-product creation must be Admin/Dev only')
-assert.match(productsPage, /function addProductBatch\(\)[\s\S]*?if \(!canStock\.value\) return[\s\S]*?batchDrafts\.value\.push/, 'only Admin/Dev may add batch rows')
-assert.match(productsPage, /watch\(\(\) => productForm\.value\.price[\s\S]*?if \(!batch\.priceManuallySet\) batch\.price = normalizeBatchDraftValue\(price\)/, 'main price must auto-fill batch prices unless manually overridden')
-assert.match(productsPage, /:key="batch\.key" class="product-batch-draft"/, 'batch form rows must keep stable identity when rows are removed')
-assert.match(productsPage, /:placeholder="t\('batchPriceAutoFromMain'\)"/, 'batch price autofill hint must be localized')
-assert.match(productsPage, /v-model="batch\.quantity" type="number"[^>]*required/, 'each batch quantity must be required')
-assert.match(productsPage, /function normalizeBatchDraftValue\(value: unknown\): string \{[\s\S]*?String\(value\)\.trim\(\)/, 'numeric v-model values must be normalized before string operations')
-assert.doesNotMatch(productsPage, /batch\.(?:quantity|price)\.trim\(\)/, 'batch quantity/price may be numbers at runtime; do not call trim directly')
-const normalizerBody = productsPage.match(/function normalizeBatchDraftValue\(value: unknown\): string \{([\s\S]*?)\n\}/)?.[1]
-assert.ok(normalizerBody, 'batch draft value normalizer must be present')
-const normalizeBatchDraftValue = new Function('value', normalizerBody)
-assert.equal(normalizeBatchDraftValue(12), '12')
-assert.equal(normalizeBatchDraftValue(0), '0')
-assert.equal(normalizeBatchDraftValue('  4.50  '), '4.50')
-assert.equal(normalizeBatchDraftValue(null), '')
-assert.equal(normalizeBatchDraftValue(undefined), '')
-assert.match(productsPage, /v-model="batch\.colorName" required/, 'each batch color must be required')
-assert.match(productsPage, /onBatchPhotoSelected\(index, \$event\)/, 'batch photo must be attached to the corresponding row')
-assert.match(productsPage, /api\.uploadProductBatchImage\(productId, batchId, photo\)/, 'batch photos must be persisted against their batch IDs')
-const adminApiComposable = read('app/composables/useAdminApi.ts')
-assert.match(adminApiComposable, /uploadProductBatchImage\(productId: string, batchId: string, file: File\)/, 'batch photo upload API helper is required')
+assert.match(productsPage, /<ProductCatalogList /, 'the products page renders the shared read-only catalogue')
+assert.doesNotMatch(productsPage, /add-product-button|ProductInventoryModal|MerchantStockModal|RestockBatchesModal|api\.(create|update|delete|stock|copy)/, 'the products page must not add or edit anything')
+const catalogList = read('app/components/ProductCatalogList.vue')
+assert.doesNotMatch(catalogList, /api\.(create|update|delete|stock|copy|upload|withdraw)\w*\(/, 'the shared catalogue list never writes')
 
-console.log('Frontend regression checks passed: type exports, API/logout behavior, internal-chat guards, batch numeric normalization, and batch creation behavior.')
+const addInventory = read('app/pages/admin/addInventory.vue')
+assert.match(addInventory, /v-if="canManage" type="button" class="add-product-button"/, 'adding products is Admin/Dev only')
+assert.match(addInventory, /canManageInventory\(currentUser\.role\.value\)/, 'role rules come from utils/access.ts, the role from the shared useState user')
+const access = read('app/utils/access.ts')
+assert.match(access, /export const canManageInventory = \(role\?: string \| null\) => \['admin', 'dev'\]\.includes/)
+
+// Add/Edit product: rules are pure functions (utils/inventoryDraft.ts) behind a Pinia store (stores/productDraft.ts).
+const inventoryModal = read('app/components/ProductInventoryModal.vue')
+const draftStore = read('app/stores/productDraft.ts')
+assert.match(read('nuxt.config.ts'), /modules: \[[^\]]*'@pinia\/nuxt'/, 'Pinia is registered as a Nuxt module')
+assert.match(draftStore, /defineStore\('productDraft'/)
+assert.match(draftStore, /const draft = reactive<Draft>\(initialDraft\(null\)\)/, 'the draft is reactive state in the store')
+assert.match(draftStore, /variant\.colorName = arabicColorName\(hex\)/, 'the picked colour is saved with its Arabic name')
+assert.match(draftStore, /api\.createInventoryProduct\(createPayload\(draft\), draft\.product\.photo!, draft\.variants\.map\(v => v\.photo!\)\)/, 'variant photos are sent in variant order')
+assert.match(draftStore, /cause instanceof ApiError && cause\.code === 'duplicate_product'/, 'a product added twice is reported as such')
+assert.match(inventoryModal, /useProductDraftStore\(\)/)
+assert.doesNotMatch(inventoryModal, /\{\{ store\.ui\.(skuErrors|photoErrors)[^}]*\|\|/, 'store error keys are translated before they are shown')
+assert.match(inventoryModal, /useAutosave\(store\.draftKey, \(\) => store\.draft,/, 'the add-product form is auto-saved')
+assert.match(inventoryModal, /await autosave\.clear\(\)\s*\n\s*emit\('saved'/, 'the draft is removed only after a successful submit')
+assert.match(read('app/composables/useCurrentUser.ts'), /useState<AdminCurrentUser \| null>\('catalogai:current-user'/, 'the signed-in user is shared through useState')
+
+const draftLogic = await import('../app/utils/inventoryDraft.ts')
+const fresh = draftLogic.initialDraft(null)
+assert.deepEqual(draftLogic.productErrors(fresh.product), { name: 'invRequired', brand: 'invRequired', description: 'invRequired', photo: 'invRequired' })
+const variant = draftLogic.newVariant(1)
+assert.deepEqual(Object.keys(draftLogic.variantErrors(variant)).sort(), ['color', 'description', 'photo', 'price', 'quantity', 'skus'])
+Object.assign(variant, {
+  price: '1499.5', quantity: '3', colorHex: '#000000', colorName: 'أسود', description: '128 GB', photoUrl: '/media/x.jpg',
+  skus: [{ key: 2, sku: 'S26-BLK', merchantId: 'm1', merchantName: 'Noon' }], pending: null,
+})
+assert.deepEqual(draftLogic.variantErrors(variant), {})
+assert.equal(draftLogic.variantErrors({ ...variant, price: '12.345' }).price, 'invPriceInvalid')
+assert.equal(draftLogic.variantErrors({ ...variant, quantity: '1', allocated: 2 }).quantity, 'invQuantityAllocated')
+assert.equal(draftLogic.variantErrors({ ...variant, pending: { sku: 'typed', merchantText: '', merchantId: null } }).skus, 'invSkuPending')
+fresh.variants.push(variant)
+assert.equal(draftLogic.skuProblem(fresh, { sku: ' s26-blk ', merchantText: 'Noon', merchantId: 'm1' }, true), 'invSkuDuplicate', 'SKUs are unique in the draft, case-insensitively')
+assert.equal(draftLogic.skuProblem(fresh, { sku: 'NEW-1', merchantText: 'No', merchantId: null }, false), 'invMerchantRequired')
+assert.equal(draftLogic.skuProblem(fresh, { sku: 'NEW  1', merchantText: 'Noon', merchantId: 'm1' }, true), '')
+assert.deepEqual(draftLogic.createPayload({ ...fresh, product: { ...fresh.product, name: ' Galaxy ', brand: 'Samsung', description: 'Phone' } }), {
+  name: 'Galaxy', brand: 'Samsung', description: 'Phone',
+  variants: [{ price: '1499.50', quantity: 3, color_name: 'أسود', color_hex: '#000000', currency: 'EGP', description: '128 GB', merchant_skus: [{ merchant_id: 'm1', sku: 'S26-BLK' }] }],
+})
+variant.original = draftLogic.variantValues(variant)
+assert.deepEqual(draftLogic.variantChanges(variant), {}, 'an untouched variant sends nothing')
+variant.quantity = '5'
+assert.deepEqual(draftLogic.variantChanges(variant), { quantity: 5 })
+assert.equal(draftLogic.isDraft({ nope: true }), false)
+assert.equal(draftLogic.photoProblem({ type: 'image/gif', size: 1 }), 'invPhotoType')
+
+// A merchant missing from the variant SKU picker can be created there; the picker's texts are translated.
+assert.match(read('app/components/ProductInventoryModal.vue'), /allow-create\s+:create-option="createMerchant"/)
+assert.match(read('app/stores/merchants.ts'), /async function create\(name: string\)/)
+assert.doesNotMatch(read('app/components/common/EntityAutocomplete.vue'), /No matching items found|Not found, Create/, 'picker texts go through t()')
+// Dashboard: one filter above every statistic drives all of them; default = previous month → today.
+const dashboardPage = read('app/pages/admin/dashboard.vue')
+assert.ok(dashboardPage.indexOf('class="dashboard-filter"') < dashboardPage.indexOf("t('productOverview')"), 'the filter comes first')
+assert.match(dashboardPage, /api\.getDashboardSummary\(/)
+assert.match(dashboardPage, /analyticsStartDate\.value = monthBefore\(initialAnalyticsEnd\)/)
+assert.doesNotMatch(dashboardPage, /new_last_30_days|getDashboardSnapshot\(\)/, 'no unfiltered statistic left')
+// Top bar: one row at every width.
+assert.match(read('app/components/AdminShell.vue'), /\.admin-topbar-actions \.app-preferences-control\{flex-wrap:nowrap\}/)
+// Received from merchants: the stock-in ledger, Withdrawals layout (shared ledger stylesheet).
+const receivedPage = read('app/pages/admin/receivedFromMerchants.vue')
+assert.match(receivedPage, /api\.getReceipts\(/)
+assert.match(receivedPage, /receipt_type/, 'each row says whether it is opening stock, a stock-in or a correction')
+// Stock In: Stock Out's layout (shared stylesheet); variants are read-only, Add stock opens a form whose colour is
+// fixed, price and quantity default to the variant's, and the merchant is one of the variant's SKU merchants.
+const stockInPage = read('app/pages/admin/stock-in.vue')
+assert.match(stockInPage, /api\.stockInVariant\(/)
+assert.match(stockInPage, /quantity: String\(batch\.quantity \|\| ''\), price: batch\.price/)
+assert.match(stockInPage, /batch\.merchant_skus/)
+assert.doesNotMatch(stockInPage, /color_hex"? *v-model|v-model="form\.color/, 'the colour cannot be changed on a stock-in')
+assert.doesNotMatch(stockInPage, /updateProductProp|createProductProp/, 'Stock In never edits or creates variants')
+for (const page of ['stock-in', 'stock-out']) {
+  assert.match(read(`app/pages/admin/${page}.vue`), /<style scoped src="\.\.\/\.\.\/assets\/css\/stock-browser\.css"><\/style>/)
+}
+assert.match(read('app/components/AdminShell.vue'), /to="\/admin\/stock-in"/)
+assert.match(receivedPage, /catalogai:products-changed/, 'edits made elsewhere refresh the page')
+assert.match(receivedPage, /<style scoped src="\.\.\/\.\.\/assets\/css\/ledger\.css"><\/style>/)
+assert.match(read('app/pages/admin/withdrawals.vue'), /<style scoped src="\.\.\/\.\.\/assets\/css\/ledger\.css"><\/style>/)
+assert.match(read('app/components/AdminShell.vue'), /to="\/admin\/receivedFromMerchants"/)
+const adminApiComposable = read('app/composables/useAdminApi.ts')
+assert.match(adminApiComposable, /form\.append\('variant_photos', photo\)/, 'variant photos are posted as repeated variant_photos parts')
+assert.match(adminApiComposable, /'\/api\/v1\/products\/inventory', \{ method: 'POST', body: form \}/)
+assert.match(adminApiComposable, /uploadProductBatchImage\(productId: string, batchId: string, file: File\)/, 'batch photo upload API helper is required')
+assert.doesNotMatch(adminApiComposable, /console\.log/, 'no debug logging in the API client')
+
+const { arabicColorName } = await import('../app/utils/arabicColors.ts')
+assert.equal(arabicColorName('#000000'), 'أسود')
+assert.equal(arabicColorName('#FFFFFF'), 'أبيض')
+assert.equal(arabicColorName('#FF0000'), 'أحمر')
+assert.equal(arabicColorName('#1A237E'), 'كحلي')
+assert.equal(arabicColorName('not a colour'), '')
+
+const { toStorable } = await import('../app/utils/draftStore.ts')
+const photo = new File(['x'], 'x.jpg', { type: 'image/jpeg' })
+const stored = toStorable({ a: 1, nested: [{ photo, skip: () => 1 }], when: new Date(0) })
+assert.equal(stored.nested[0].photo, photo, 'drafts keep File objects (photos survive a refresh)')
+assert.equal('skip' in stored.nested[0], false, 'functions are not stored')
+assert.ok(stored.when instanceof Date)
+const autosaveSource = read('app/composables/useAutosave.ts')
+assert.match(autosaveSource, /deleteDraftsWithPrefix\(`\$\{PREFIX\}\$\{userId\}:`\)/, 'sign-out removes every draft of the user')
+assert.doesNotMatch(read('app/components/CallRoomsPanel.vue'), /useAutosave\([^)]*password/, 'passwords are never auto-saved')
+
+console.log('Frontend regression checks passed: type exports, API/logout behavior, internal-chat guards, read-only products, Add inventory rules (Pinia + pure logic), colour names and auto-save.')

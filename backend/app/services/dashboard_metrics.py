@@ -25,3 +25,84 @@ async def get_user_role_counts(db: AsyncSession, actor_role: str) -> dict[str, i
         "moderators": counts.get("moderator", 0),
         "normal": counts.get("normal", 0),
     }
+
+
+async def get_dashboard_summary(
+    db: AsyncSession, actor_role: str, *, start_date, end_date, merchant_id=None, product_id=None,
+) -> dict:
+    """Every dashboard card for one filter (Africa/Cairo dates, optional merchant and product).
+
+    * products: ``total`` = created up to the end date, ``new_in_period`` = created inside the range,
+      ``in_stock``/``sold_out`` = of those products, how many hold stock now;
+    * ``inventory_value_by_currency`` = on-hand value (price × quantity) of those products' variants now;
+    * ``received_value_by_currency`` = stock received inside the range (Received from merchants ledger);
+    * users (Admin/Dev only) = accounts registered up to the end date, by role, and how many inside the range.
+    A merchant matches a product through its source merchant or any variant SKU of that merchant.
+    """
+    from sqlalchemy import exists, or_
+
+    from app.models.entities import Product, ProductProp, ProductPropsMerchantsSku, StockReceipt
+    from app.services.dashboard_stock_analytics import _local_bounds
+    from app.services.inventory import serialize_inventory_value_totals
+
+    if end_date < start_date:
+        raise ValueError("end_date must be on or after start_date")
+    if (end_date - start_date).days > 3660:
+        raise ValueError("The selected date range cannot exceed 10 years")
+    start_at, end_exclusive = _local_bounds(start_date, end_date)
+
+    product_filter = [Product.created_at < end_exclusive]
+    if product_id is not None:
+        product_filter.append(Product.id == product_id)
+    if merchant_id is not None:
+        product_filter.append(or_(Product.merchant_id == merchant_id, exists().where(
+            ProductPropsMerchantsSku.merchant_id == merchant_id, ProductProp.id == ProductPropsMerchantsSku.prop_id,
+            ProductProp.product_id == Product.id,
+        )))
+
+    per_product = (
+        select(Product.created_at, func.coalesce(func.sum(ProductProp.quantity), 0).label("units"))
+        .outerjoin(ProductProp, ProductProp.product_id == Product.id)
+        .where(*product_filter).group_by(Product.id).subquery()
+    )
+    total, in_stock, sold_out, new_in_period = (int(value or 0) for value in (await db.execute(
+        select(
+            func.count(), func.count().filter(per_product.c.units > 0), func.count().filter(per_product.c.units == 0),
+            func.count().filter(per_product.c.created_at >= start_at),
+        ).select_from(per_product)
+    )).one())
+
+    on_hand = (await db.execute(
+        select(ProductProp.currency, func.sum(ProductProp.price * ProductProp.quantity))
+        .join(Product, Product.id == ProductProp.product_id).where(*product_filter)
+        .group_by(ProductProp.currency).order_by(ProductProp.currency)
+    )).all()
+
+    receipt_filter = [StockReceipt.created_at >= start_at, StockReceipt.created_at < end_exclusive]
+    if product_id is not None:
+        receipt_filter.append(StockReceipt.product_id == product_id)
+    if merchant_id is not None:
+        receipt_filter.append(StockReceipt.merchant_id == merchant_id)
+    received = (await db.execute(
+        select(StockReceipt.currency, func.sum(StockReceipt.unit_price * StockReceipt.quantity))
+        .where(*receipt_filter).group_by(StockReceipt.currency).order_by(StockReceipt.currency)
+    )).all()
+
+    response = {
+        "range": {"start_date": start_date.isoformat(), "end_date": end_date.isoformat()},
+        "products": {"total": total, "new_in_period": new_in_period, "in_stock": in_stock, "sold_out": sold_out},
+        "inventory_value_by_currency": serialize_inventory_value_totals(on_hand),
+        "received_value_by_currency": serialize_inventory_value_totals(received),
+    }
+    if actor_role in {"admin", "dev"}:
+        rows = (await db.execute(
+            select(User.role, func.count(User.id), func.count(User.id).filter(User.created_at >= start_at))
+            .where(or_(User.created_at.is_(None), User.created_at < end_exclusive)).group_by(User.role)
+        )).all()
+        counts = {str(role): int(count) for role, count, _ in rows}
+        response["users"] = {
+            "total": sum(counts.values()), "new_in_period": sum(int(new) for _, _, new in rows),
+            "admins": counts.get("admin", 0), "developers": counts.get("dev", 0),
+            "moderators": counts.get("moderator", 0), "normal": counts.get("normal", 0),
+        }
+    return response

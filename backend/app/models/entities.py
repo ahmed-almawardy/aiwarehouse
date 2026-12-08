@@ -155,25 +155,43 @@ class ProductCreationRequest(Base):
     product: Mapped["Product | None"] = relationship()
 
 
+class ProductPropsMerchantsSku(Base):
+    __tablename__ = 'prop_merchant_sku'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    prop_id: Mapped[PyUUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("product_props.id", ondelete="CASCADE"), index=True
+    )
+    merchant_id: Mapped[PyUUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey('merchants.id', ondelete='CASCADE'), index=True
+    )
+    product_id: Mapped[PyUUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey('products.id', ondelete='CASCADE'), index=True
+    )
+    sku: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
+
+    # Relations
+    merchant: Mapped['Merchant'] = relationship(back_populates='sku_rel')
+    product: Mapped["Product"] = relationship(back_populates='sku_rel')
+    prop: Mapped['ProductProp'] = relationship(back_populates='sku_rel')
+
+
 class Product(Base):
     __tablename__ = "products"
     __table_args__ = (
-        CheckConstraint("quantity >= 0", name="ck_products_quantity_nonnegative"),
-        CheckConstraint("price >= 0", name="ck_products_price_nonnegative"),
         # Product lists are ordered newest first (created_at DESC, id DESC).
         Index("ix_products_created_id", "created_at", "id"),
     )
 
     id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
-    sku: Mapped[str | None] = mapped_column(String(100), unique=True, nullable=True, index=True)
     name: Mapped[str] = mapped_column(String(255))
     brand: Mapped[str | None] = mapped_column(String(160), nullable=True, index=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    color_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
-    color_hex: Mapped[str | None] = mapped_column(String(7), nullable=True)
+    # color_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # color_hex: Mapped[str | None] = mapped_column(String(7), nullable=True)
     # No application defaults: all product creation paths must supply both values.
-    price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    # price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    # quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -183,6 +201,9 @@ class Product(Base):
     stock_movements: Mapped[list["StockMovement"]] = relationship(back_populates="product", cascade="all, delete-orphan")
     product_props: Mapped[list["ProductProp"]] = relationship(
         back_populates="product", cascade="all, delete-orphan", order_by="ProductProp.created_at"
+    )
+    sku_rel: Mapped[list["ProductPropsMerchantsSku"]] = relationship(
+        back_populates="product", cascade="all, delete-orphan", order_by="ProductPropsMerchantsSku.created_at"
     )
     merchant_id: Mapped[PyUUID | None] = mapped_column(
         PGUUID(as_uuid=True),
@@ -224,12 +245,14 @@ class ProductProp(Base):
     photo_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=func.now(), nullable=False)
-
     product: Mapped[Product] = relationship(back_populates="product_props")
     merchant_stocks: Mapped[list["ProductMerchantStock"]] = relationship(
         back_populates="product_prop", cascade="all, delete-orphan"
     )
     stock_movements: Mapped[list["StockMovement"]] = relationship(back_populates="product_prop")
+    sku_rel: Mapped[list["ProductPropsMerchantsSku"]] = relationship(
+        back_populates="prop", cascade="all, delete-orphan", order_by="ProductPropsMerchantsSku.created_at"
+    )
 
 
 class Merchant(Base):
@@ -257,6 +280,10 @@ class Merchant(Base):
     source_products: Mapped[list["Product"]] = relationship( # the products that we GOT from him
         back_populates="merchant_from"
     )
+    sku_rel: Mapped[list["ProductPropsMerchantsSku"]] = relationship(
+        back_populates="merchant", cascade="all, delete-orphan", order_by="ProductPropsMerchantsSku.created_at"
+    )
+
 
 class ProductMerchantStock(Base):
     """Current stock balance for one commercial batch at one merchant."""
@@ -272,7 +299,7 @@ class ProductMerchantStock(Base):
     product_prop_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("product_props.id", ondelete="CASCADE"), nullable=False, index=True)
     merchant_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("merchants.id", ondelete="RESTRICT"), nullable=False, index=True)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    sale_price: Mapped[Decimal]
+    sale_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
     product: Mapped[Product] = relationship(back_populates="merchant_stocks")
@@ -340,6 +367,43 @@ class MerchantStockMovement(Base):
     actor_user_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False, index=True)
     merchant: Mapped[Merchant] = relationship()
+
+
+class StockReceipt(Base):
+    """One stock-in: units of one variant received from a merchant (Received from merchants ledger).
+
+    ``initial`` is the quantity a variant was created with, ``stock_in`` is stock added later from the
+    Stock In page (its unit price may differ from the variant price), ``adjustment`` is a quantity
+    correction made while editing the variant (signed). Snapshots keep the row readable after the
+    variant, product or merchant is deleted.
+    """
+    __tablename__ = "stock_receipts"
+    __table_args__ = (
+        CheckConstraint("quantity <> 0", name="ck_stock_receipts_nonzero_quantity"),
+        CheckConstraint("unit_price >= 0", name="ck_stock_receipts_price_nonnegative"),
+        CheckConstraint("receipt_type IN ('initial', 'stock_in', 'adjustment')", name="ck_stock_receipts_type_allowed"),
+        Index("ix_stock_receipts_created_id", "created_at", "id"),
+        Index("ix_stock_receipts_prop_created", "product_prop_id", "created_at"),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    product_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("products.id", ondelete="SET NULL"), nullable=True, index=True)
+    product_prop_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("product_props.id", ondelete="SET NULL"), nullable=True)
+    merchant_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("merchants.id", ondelete="SET NULL"), nullable=True, index=True)
+    receipt_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    product_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    merchant_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    sku: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    color_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    color_hex: Mapped[str | None] = mapped_column(String(7), nullable=True)
+    variant_quantity_before: Mapped[int] = mapped_column(Integer, nullable=False)
+    variant_quantity_after: Mapped[int] = mapped_column(Integer, nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    actor_user_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
 
 
 class ProductBarcode(Base):

@@ -9,7 +9,14 @@ from pydantic import ValidationError
 from app.api import auth
 from app.api.dependencies import require_admin_or_dev
 from app.models.entities import User
-from app.schemas.auth import RegistrationRequest
+from app.schemas import RegistrationRequest
+
+
+def _async(function):
+    """Password hashing runs in a worker thread (async helpers); stub them with a coroutine."""
+    async def wrapper(*args):
+        return function(*args)
+    return wrapper
 
 
 def test_registration_requires_phone_email_and_password_and_normalizes_phone():
@@ -72,7 +79,7 @@ def test_registration_creates_inactive_normal_account_and_notifies_active_supera
         async def rollback(self):
             return None
 
-    monkeypatch.setattr(auth, "hash_password", lambda value: f"hashed:{value}")
+    monkeypatch.setattr(auth, "hash_password_async", _async(lambda value: f"hashed:{value}"))
     db = FakeDb()
     response = Response()
     payload = RegistrationRequest(
@@ -211,7 +218,7 @@ def test_user_model_has_inactive_by_default_and_registration_migration_preserves
 
 
 def test_inactive_user_login_is_rejected_before_session_creation(monkeypatch):
-    from app.schemas.auth import Credentials
+    from app.schemas import Credentials
 
     inactive = User(
         id=uuid4(), email="pending@example.com", password_hash="hashed",
@@ -222,7 +229,7 @@ def test_inactive_user_login_is_rejected_before_session_creation(monkeypatch):
         async def scalar(self, statement):
             return inactive
 
-    monkeypatch.setattr(auth, "verify_password", lambda password, stored: True)
+    monkeypatch.setattr(auth, "verify_password_async", _async(lambda password, stored: True))
     with pytest.raises(HTTPException) as error:
         asyncio.run(auth.login(Credentials(email="pending@example.com", password="secure-password-123"), Response(), FakeDb()))
     assert error.value.status_code == 403
@@ -230,7 +237,7 @@ def test_inactive_user_login_is_rejected_before_session_creation(monkeypatch):
 
 
 def test_user_review_update_schema_only_allows_normal_moderator_admin_roles():
-    from app.schemas.auth import UserAccessUpdate
+    from app.schemas import UserAccessUpdate
 
     valid = UserAccessUpdate(role="admin", is_active=True, is_superadmin=True)
     assert valid.role == "admin" and valid.is_active and valid.is_superadmin
@@ -282,7 +289,7 @@ def test_registration_fails_closed_when_no_active_superadmin_can_review(monkeypa
         async def rollback(self):
             self.rolled_back = True
 
-    monkeypatch.setattr(auth, "hash_password", lambda value: "hashed")
+    monkeypatch.setattr(auth, "hash_password_async", _async(lambda value: "hashed"))
     db = FakeDb()
     request = RegistrationRequest(phone="+201001234567", email="pending@example.com", password="secure-password-123")
     with pytest.raises(HTTPException) as error:

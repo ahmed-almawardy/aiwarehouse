@@ -6,7 +6,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.models.entities import AccountSession, User
-from app.schemas.auth import UserAccessUpdate
+from app.schemas import UserAccessUpdate
 
 
 class _Rows:

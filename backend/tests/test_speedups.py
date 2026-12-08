@@ -43,14 +43,15 @@ def _rows(seed: int):
     rng = random.Random(seed)
     uid = lambda n: UUID(int=n)  # noqa: E731
     merchants = [(uid(900 + i), f"Merchant {i}") for i in range(4)] + [(None, None)]
-    batches = [(uid(1 + p), f"Product {p}", f"SKU-{p}" if p % 3 else None, uid(100 + p * 10 + b), b) for p in range(25) for b in range(3)]
+    batches = [(uid(1 + p), f"Product {p}", uid(100 + p * 10 + b), b) for p in range(25) for b in range(3)]
     start = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
-    def head(product_id, name, sku, prop_id, b):
+    # Same column order as the analytics queries (no SKU column since SKUs moved to prop_merchant_sku).
+    def head(product_id, name, prop_id, b):
         merchant_id, merchant_name = rng.choice(merchants)
         period = start + timedelta(days=rng.randint(0, 60))
         created = None if b == 2 and rng.random() < .3 else start + timedelta(hours=b)
-        return [period if rng.random() < .5 else period.date(), product_id, name, sku, prop_id,
+        return [period if rng.random() < .5 else period.date(), product_id, name, prop_id,
                 ["Black", "Red", "أسود"][b], ["#000000", "#FF0000", "#111111"][b], created, merchant_id, merchant_name]
 
     initial = [tuple(head(*rng.choice(batches)) + [rng.choice([None, 0, -2, 1, 5, 40])]) for _ in range(300)]

@@ -1,7 +1,8 @@
 
 export default defineNuxtConfig({
   // Tailwind v4 comes from tailwindcss + @nuxt/ui (do not add the v3-based @nuxtjs/tailwindcss module).
-  modules: ['@nuxt/ui', 'nuxt-charts'],
+  // Pinia holds shared client state (stores/*): the product draft, merchants and the open inventory modal.
+  modules: ['@nuxt/ui', 'nuxt-charts', '@pinia/nuxt'],
   // Register only the chart types the app uses, and per page (not globally),
   // so the chart library is downloaded only by pages that draw charts.
   nuxtCharts: { global: false, include: ['BarChart', 'DonutChart'] },

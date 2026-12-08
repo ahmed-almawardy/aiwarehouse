@@ -1,135 +1,37 @@
+# CatalogAI backend: rules specific to this folder (the repository root .gitignore covers the rest).
+
+# Secrets: only the templates are committed
 .env
-.venv/
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.data/
-data/media/**
-data/private_uploads/**
-data/barcodes/**
-!data/imports/products.example.csv
-
-
-
-node_modules/
-.nuxt/
-.output/
-.dist/
-.env.local
-.DS_Store
-*.log
-
-backend/.env
-backend/.venv/
-backend/data/media/**
-backend/data/private_uploads/**
-backend/data/barcodes/**
-
-# Local catalog data, model/vector caches, uploads, and test output
-backend/data/**
-!backend/data/.gitkeep
-playwright-report/
-test-results/
-newman-results.xml
-
-# TLS private keys and generated local certificates (never commit credentials).
-deploy/nginx/certs/local/*
-!deploy/nginx/certs/local/README.md
-!deploy/nginx/certs/local/.gitkeep
-
-
-# ==========================================
-# Environment variables and secrets
-# ==========================================
 .env.*
 !.env.example
-!.env.template
+!.env.*.example
 
-# ==========================================
-# Frontend - Nuxt / Vue / Node
-# ==========================================
-dist/
-.nitro/
-.cache/
-.vite/
-coverage/
-.nyc_output/
-
-# Package manager logs
-npm-debug.log*
-yarn-debug.log*
-pnpm-debug.log*
-lerna-debug.log*
-
-# TypeScript
-*.tsbuildinfo
-
-# ==========================================
-# Backend - Python / FastAPI
-# ==========================================
-*$py.class
-
-# Virtual environments
+# Python
+__pycache__/
+*.py[cod]
+.venv/
 venv/
-env/
-ENV/
-
-# Python packaging
-build/
 *.egg-info/
-.eggs/
-wheels/
-pip-wheel-metadata/
 
-# Testing and coverage
+# Tests, coverage, linters
+.pytest_cache/
 .coverage
 .coverage.*
 htmlcov/
-.tox/
-.nox/
-
-# Type checking and linting
 .mypy_cache/
-.dmypy.json
-.pyre/
 .ruff_cache/
 
-# ==========================================
-# Database and local data
-# ==========================================
-*.sqlite
-*.sqlite3
-*.db
+# Cython speedups: compiled from app/speedups/*.py by setup_speedups.py (inside the Docker image)
+build/
+app/speedups/*.c
+app/speedups/*.so
+app/speedups/*.pyd
+app/speedups/*.html
 
-# Uploads and generated media
-uploads/
-media/
-storage/
-generated/
-
-# ==========================================
-# IDEs and operating systems
-# ==========================================
-.idea/
-.vscode/
-.jbeval/
-*.swp
-*.swo
-*~
-Thumbs.db
-
-# ==========================================
-# Docker / local development
-# ==========================================
-docker-compose.override.yml
-logs/
-tmp/
-temp/
-
-
-# Local application data
+# Runtime data: uploads, product media, barcodes, model and feature caches.
+# Keep the folder itself and the example import file.
 data/*
 !data/.gitkeep
-
-# Preserve example import data
 !data/imports/
+data/imports/*
+!data/imports/*.example.csv

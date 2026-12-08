@@ -1,8 +1,9 @@
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +22,8 @@ from app.services.product_activity_reports import parse_activity_report_request
 from app.services.product_command_rules import is_explicit_product_update_request
 from app.services.unstock_command import is_sell_command_text
 from app.services.storage import save_upload
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/chat", tags=["Chat"])
 
@@ -451,9 +454,7 @@ async def send_message(
             "result": result,
         }
     except Exception as exc:
-        print('**************************'*97)
-        print(f'{exc=}')
-        print('**************************'*97)
+        logger.exception("Chat request failed")
         await db.rollback()
         # Keep an error message visible without exposing internal exception details.
         failed_assistant = ChatMessage(

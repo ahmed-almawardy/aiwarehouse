@@ -11,7 +11,7 @@ from app.api.dependencies import require_admin_or_dev
 from app.api.withdrawals import _serialized_product
 from app.db.session import get_db
 from app.models.entities import Product, User
-from app.schemas.auth import BatchCopyRequest
+from app.schemas import BatchCopyRequest
 from app.services.batch_copies import copy_batches
 from app.services.catalog import set_audit_actor
 

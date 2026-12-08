@@ -5,13 +5,16 @@ import AdminShell from '../../components/AdminShell.vue'
 import { prefetchOnIdle } from '../../utils/prefetchOnIdle'
 import type { EntityAutocompleteItem } from '~/types/catalog'
 import { useAdminApi, type AdminCurrentUser, type AdminMerchant, type AdminProduct, type ProductPropBatch } from '../../composables/useAdminApi'
+import { useCurrentUser } from '../../composables/useCurrentUser'
 import { useAppPreferences } from '../../composables/useAppPreferences'
+import { useAutosave } from '../../composables/useAutosave'
 
 useSeoMeta({ title: 'Stock Out · CatalogAI', description: 'Open product batches and withdraw them to merchants.' })
 
 type BatchRef = { product: AdminProduct; batch: ProductPropBatch }
 
 const api = useAdminApi()
+const currentUser = useCurrentUser() // shared signed-in user (useState): one request per page load
 const { t, intlLocale } = useAppPreferences()
 const pageSize = 20
 
@@ -84,7 +87,30 @@ async function loadMerchants() {
   try { merchants.value = (await api.getMerchants(false)).items } catch { merchants.value = [] }
 }
 
+// The search and an open withdraw form survive a page refresh (auto-save) until the withdrawal is confirmed.
+let draftReady = false
+let restoredForm: typeof form.value | null = null
+const pageDraft = useAutosave('stockOut.page', () => ({ search: search.value, target: target.value, form: form.value }), saved => {
+  search.value = typeof saved.search === 'string' ? saved.search : ''
+  if (saved.target?.product?.id && saved.target.batch?.id) {
+    target.value = saved.target
+    restoredForm = { ...form.value, ...saved.form } // applied once merchants are loaded (the picker matches by name)
+  }
+})
+
+/** After a restore: use the freshly loaded batch and re-apply the saved merchant/quantity. */
+function resumeRestoredWithdraw() {
+  if (!target.value) return
+  const { product, batch } = target.value
+  const freshProduct = products.value.find(item => item.id === product.id)
+  const freshBatch = freshProduct?.product_props.find(item => item.id === batch.id)
+  if (freshProduct && freshBatch) target.value = { product: freshProduct, batch: freshBatch }
+  if (restoredForm) form.value = restoredForm
+  restoredForm = null
+}
+
 watch(search, () => {
+  if (!draftReady) return
   clearTimeout(searchTimer)
   searchTimer = setTimeout(() => { page.value = 0; void loadProducts() }, 300)
 })
@@ -149,9 +175,12 @@ onMounted(async () => {
   window.addEventListener('catalogai:merchants-changed', handleMerchantsChanged)
   // The merchant picker (and its UI library) is only needed in the withdraw form.
   prefetchOnIdle(() => import('../../components/common/EntityAutocomplete.vue'))
-  try { user.value = await api.getMe() } catch { user.value = null }
+  try { user.value = await currentUser.load() } catch { user.value = null }
   if (!canWithdraw.value) { error.value = t('withdrawAdminDevOnly'); loading.value = false; return }
+  await pageDraft.ready
+  draftReady = true
   await Promise.all([loadProducts(), loadMerchants()])
+  resumeRestoredWithdraw()
 })
 onBeforeUnmount(() => {
   clearTimeout(searchTimer)
@@ -196,10 +225,9 @@ onBeforeUnmount(() => {
             <img v-if="productImage(product)" :src="productImage(product)" :alt="product.name" loading="lazy">
             <ImageOff v-else :size="18" />
           </span>
-          <span class="so-title"><strong dir="auto">{{ product.name }}</strong><small>{{ [product.sku, product.brand].filter(Boolean).join(' · ') || '—' }}</small></span>
+          <span class="so-title"><strong dir="auto">{{ product.name }}</strong><small>{{ [ product.brand].filter(Boolean).join(' · ') || '—' }}</small></span>
           <span class="so-cell" :data-label="t('merchantFrom')">{{ product.merchant_from || '' }}</span>
           <span class="so-cell" :data-label="t('batchesCount')">{{ formatNumber(product.product_props.length) }}</span>
-          <span class="so-cell so-strong" :data-label="t('quantity')">{{ formatNumber(product.quantity) }}</span>
           <ChevronDown class="so-chevron" :size="18" />
         </button>
 
@@ -271,7 +299,6 @@ onBeforeUnmount(() => {
             </figure>
             <dl class="so-facts">
               <div><dt>{{ t('product') }}</dt><dd>{{ detail.product.name }}</dd></div>
-              <div><dt>{{ t('sku') }}</dt><dd>{{ detail.product.sku || '—' }}</dd></div>
               <div><dt>{{ t('color') }}</dt><dd class="so-color"><i :style="{ backgroundColor: detail.batch.color_hex }" />{{ detail.batch.color_name }} <code>{{ detail.batch.color_hex }}</code></dd></div>
               <div><dt>{{ t('quantity') }}</dt><dd>{{ formatNumber(detail.batch.quantity) }} {{ t('units') }}</dd></div>
               <div><dt>{{ t('available') }}</dt><dd>{{ formatNumber(available(detail.batch)) }}</dd></div>
@@ -325,111 +352,4 @@ onBeforeUnmount(() => {
   </AdminShell>
 </template>
 
-<style scoped>
-.so-toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; }
-.so-search { flex: 1; display: flex; align-items: center; gap: 9px; height: 42px; padding-inline: 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--input-bg); color: var(--muted); }
-.so-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; box-shadow: none !important; }
-.so-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
-.so-icon-button { display: inline-grid; place-items: center; width: 38px; height: 38px; flex: none; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--muted); cursor: pointer; }
-.so-icon-button:hover:not(:disabled) { color: var(--text); border-color: var(--line-strong); }
-.so-icon-button:disabled { opacity: .45; cursor: not-allowed; }
-.so-notice, .so-error { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 14px; padding: 10px 14px; border-radius: var(--radius-sm); font-size: 13.5px; }
-.so-notice { color: var(--success); background: var(--success-soft); border: 1px solid color-mix(in srgb, var(--success) 30%, transparent); }
-.so-notice button { border: 0; background: transparent; color: inherit; cursor: pointer; display: inline-grid; }
-.so-error { color: var(--danger); background: var(--danger-soft); border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent); }
-
-.so-card { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden; }
-.so-product-grid { display: grid; grid-template-columns: 52px minmax(0, 2.2fr) minmax(0, 1.2fr) 90px 100px 24px; gap: 14px; align-items: center; }
-.so-batch-grid { display: grid; grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.1fr) auto; gap: 12px; align-items: center; }
-.so-head { padding: 11px 18px; font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted-2); border-bottom: 1px solid var(--line); background: var(--panel-2); }
-html[dir="rtl"] .so-head { text-transform: none; font-size: 12.5px; }
-.so-state { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 46px 16px; color: var(--muted); }
-.so-state.small { padding: 18px; }
-
-.so-product { border-bottom: 1px solid var(--line); }
-.so-product:last-of-type { border-bottom: 0; }
-.so-product-row { width: 100%; padding: 12px 18px; border: 0; background: transparent; color: var(--text); font: inherit; text-align: start; cursor: pointer; }
-.so-product-row:hover, .so-product.open .so-product-row { background: color-mix(in srgb, var(--accent) 5%, transparent); }
-.so-thumb { width: 52px; height: 52px; display: grid; place-items: center; overflow: hidden; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--panel-3); color: var(--muted-2); }
-.so-thumb.small { width: 44px; height: 44px; }
-.so-thumb.fallback img { opacity: .55; filter: grayscale(.4); }
-.so-thumb img { width: 100%; height: 100%; object-fit: cover; }
-.so-title { display: grid; gap: 2px; min-width: 0; }
-.so-title strong, .so-title small, .so-cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.so-title strong { font-weight: 650; }
-.so-title small, .so-muted { color: var(--muted); font-size: 12.5px; }
-.so-cell { font-size: 13.5px; min-width: 0; font-variant-numeric: tabular-nums; }
-.so-cell small { color: var(--muted); }
-.so-strong { font-weight: 700; }
-.so-chevron { color: var(--muted); transition: transform var(--dur-base) var(--ease-out); }
-.so-product.open .so-chevron { transform: rotate(180deg); }
-
-.so-batches { padding: 4px 18px 18px; background: color-mix(in srgb, var(--panel-2) 70%, transparent); animation: so-open var(--dur-base) var(--ease-out); }
-.so-batches-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 12px 2px 10px; }
-.so-batches-title small { color: var(--muted); font-size: 12.5px; }
-.so-batches .so-head { border: 1px solid var(--line); border-bottom: 0; border-radius: var(--radius-md) var(--radius-md) 0 0; padding-inline: 12px; }
-.so-batch { padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-top: 0; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out); }
-.so-batch:last-child { border-radius: 0 0 var(--radius-md) var(--radius-md); }
-.so-batch:hover { background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
-.so-batch:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.so-color { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-.so-color i { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); }
-.so-color code { color: var(--muted); font-size: 12px; }
-.so-action { display: flex; justify-content: flex-end; }
-.so-withdraw { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding-inline: 13px; border-radius: var(--radius-sm); border: 1px solid var(--accent-border); background: var(--accent-soft); color: var(--accent-text); font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; white-space: nowrap; }
-.so-withdraw:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
-.so-withdraw:disabled { opacity: .45; cursor: not-allowed; }
-
-.so-pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
-.so-pager div { display: flex; gap: 8px; }
-html[dir="rtl"] .flip-rtl { transform: scaleX(-1); }
-
-.so-backdrop { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 16px; background: var(--scrim); backdrop-filter: blur(3px); }
-.so-modal { width: min(560px, 100%); max-height: calc(100vh - 32px); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--panel); color: var(--text); box-shadow: var(--shadow); animation: so-pop var(--dur-base) var(--ease-out); }
-.so-modal.so-detail { width: min(760px, 100%); }
-.so-modal > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 20px 22px 14px; border-bottom: 1px solid var(--line); }
-.so-modal > header p { margin: 0 0 2px; color: var(--muted); font-size: 12.5px; }
-.so-modal > header h2 { margin: 0; font-size: 19px; }
-.so-modal form { display: grid; gap: 14px; padding: 18px 22px 22px; }
-.so-summary { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 0; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--panel-2); border: 1px solid var(--line); font-size: 13px; color: var(--muted); }
-.so-field { display: grid; gap: 7px; font-size: 13px; font-weight: 600; color: var(--muted); }
-.so-field input { height: 42px; padding-inline: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--text); font: inherit; }
-.so-modal footer { display: flex; justify-content: flex-end; gap: 10px; padding-top: 4px; }
-.so-secondary, .so-primary { display: inline-flex; align-items: center; gap: 7px; height: 40px; padding-inline: 16px; border-radius: var(--radius-sm); font: inherit; font-weight: 650; cursor: pointer; }
-.so-secondary { border: 1px solid var(--line); background: var(--panel); color: var(--text); }
-.so-primary { border: 1px solid var(--accent-dark); background: var(--accent); color: var(--accent-contrast); }
-.so-primary:disabled, .so-secondary:disabled { opacity: .5; cursor: not-allowed; }
-.so-detail-body { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; padding: 20px 22px 24px; }
-.so-detail-image { margin: 0; aspect-ratio: 1; display: grid; place-items: center; overflow: hidden; border-radius: var(--radius-lg); border: 1px solid var(--line); background: var(--panel-3); color: var(--muted-2); }
-.so-detail-image img { width: 100%; height: 100%; object-fit: cover; }
-.so-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; margin: 0; }
-.so-facts div { min-width: 0; }
-.so-facts .wide { grid-column: 1 / -1; }
-.so-facts dt { font-size: 11.5px; font-weight: 700; color: var(--muted-2); text-transform: uppercase; letter-spacing: .05em; }
-html[dir="rtl"] .so-facts dt { text-transform: none; font-size: 12.5px; }
-.so-facts dd { margin: 3px 0 0; font-size: 14px; overflow-wrap: anywhere; }
-.so-pre { white-space: pre-wrap; line-height: 1.6; }
-.so-chip { display: inline-flex; margin: 0 6px 6px 0; padding: 3px 10px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--line); font-size: 12.5px; }
-.spin { animation: so-spin 1s linear infinite; }
-@keyframes so-spin { to { transform: rotate(360deg); } }
-@keyframes so-open { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
-@keyframes so-pop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
-
-@media (max-width: 900px) {
-  .so-head { display: none; }
-  .so-product-grid { grid-template-columns: 52px minmax(0, 1fr) 24px; }
-  .so-product-grid .so-thumb { grid-row: span 4; align-self: start; }
-  .so-product-grid .so-cell { grid-column: 2; }
-  .so-product-grid .so-chevron { grid-column: 3; grid-row: 1; }
-  .so-batch.so-batch-grid { grid-template-columns: 44px minmax(0, 1fr); gap: 6px 12px; border-top: 1px solid var(--line); border-radius: var(--radius-md); margin-bottom: 8px; }
-  .so-batch-grid .so-thumb { grid-row: span 5; align-self: start; }
-  .so-cell[data-label]::before { content: attr(data-label) ' · '; color: var(--muted-2); font-size: 12px; }
-  .so-action { grid-column: 1 / -1; justify-content: stretch; }
-  .so-withdraw { width: 100%; justify-content: center; }
-  .so-detail-body { grid-template-columns: 1fr; }
-  .so-detail-image { max-width: 240px; }
-}
-@media (max-width: 520px) {
-  .so-facts { grid-template-columns: 1fr; }
-}
-</style>
+<style scoped src="../../assets/css/stock-browser.css"></style>

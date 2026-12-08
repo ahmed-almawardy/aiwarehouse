@@ -933,6 +933,14 @@ html[dir="rtl"] .theme-picker-menu { inset-inline-end:0; }
   html[data-theme] .admin-sidebar { position:relative; height:auto; min-height:unset; padding:15px 16px; }
   html[data-theme] .admin-content { padding:24px 15px 38px; }
   html[data-theme] .admin-topbar { min-height:60px; padding:0 15px; }
+  /* Phones: the top bar wraps instead of widening the page, and its popovers open full-width under it
+     (anchored to the actions row, not to their small trigger, so they never run off-screen). */
+  html[data-theme] .admin-topbar { flex-wrap:wrap; row-gap:8px; padding-block:10px; }
+  html[data-theme] .admin-breadcrumb { display:none; }
+  html[data-theme] .admin-topbar-actions { position:relative; flex:1 1 100%; min-width:0; flex-wrap:wrap; justify-content:flex-end; row-gap:8px; }
+  html[data-theme] :is(.theme-picker, .admin-notification-wrap) { position:static; }
+  html[data-theme] :is(.theme-picker-menu, .admin-notification-panel) { position:absolute; inset-inline:0; top:calc(100% + 8px); width:auto; max-height:min(75dvh, 640px); overflow:auto; }
+  .theme-trigger-copy { display:none; }
   html[data-theme] .dashboard-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
   html[data-theme] .metric-card { min-height:154px; padding:14px; }
   html[data-theme] .metric-value { font-size:27px; }
@@ -943,6 +951,9 @@ html[dir="rtl"] .theme-picker-menu { inset-inline-end:0; }
   .theme-picker-copy small { font-size:11px; }
   .theme-picker-signature { font-size:11px; }
 }
+/* nuxt-charts' screen-reader tables cannot shrink to their 1px box (tables keep their content width);
+   pinning them to the viewport keeps them readable by screen readers without widening RTL pages. */
+html .vc-sr-only { position:fixed !important; inset-block-start:0 !important; inset-inline-start:0 !important; }
 @media(prefers-reduced-motion:reduce) {
   html[data-theme] *, html[data-theme] *::before, html[data-theme] *::after { scroll-behavior:auto !important; animation-duration:.01ms !important; transition-duration:.01ms !important; }
 }

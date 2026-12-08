@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { Check, LoaderCircle, ShieldCheck, X, XCircle } from '@lucide/vue'
 import { useAdminApi, type AdminProductApproval } from '../composables/useAdminApi'
 import { useAppPreferences } from '../composables/useAppPreferences'
+import { useAutosave } from '../composables/useAutosave'
 
 const props = defineProps<{ requestId: string | null }>()
 const emit = defineEmits<{ close: []; decided: [] }>()
@@ -66,6 +67,21 @@ const labels = computed(() => isArabic.value ? {
   currency: 'Currency'
 })
 
+// A rejection reason being written survives a page refresh (auto-save) for the same request.
+let savedDecline: { requestId: string | null; open: boolean; reason: string } | null = null
+useAutosave('approval.decline', () => ({
+  requestId: props.requestId, open: declineFormOpen.value, reason: rejectionReason.value,
+}), saved => {
+  savedDecline = saved
+  if (saved.requestId && saved.requestId === props.requestId && request.value) resumeDecline(saved.requestId)
+})
+function resumeDecline(id: string) {
+  if (savedDecline?.requestId !== id) return
+  declineFormOpen.value = savedDecline.open
+  rejectionReason.value = savedDecline.reason
+  savedDecline = null
+}
+
 watch(() => props.requestId, async id => {
   request.value = null
   error.value = ''
@@ -77,6 +93,7 @@ watch(() => props.requestId, async id => {
   try {
     request.value = await api.getProductApproval(id)
     if (request.value.status !== 'pending') error.value = labels.value.alreadyDecided
+    else resumeDecline(id)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'Could not load the approval request.'
   } finally {

@@ -66,20 +66,29 @@ if [[ ! -x "node_modules/.bin/nuxt" ]]; then
   bun install
 fi
 
-if [[ "$MODE" == "rebuild" ]]; then
-  echo "Rebuilding the CatalogAI API image..."
-  "${COMPOSE[@]}" build api
-fi
-
 echo "Starting PostgreSQL first..."
-"${COMPOSE[@]}" up -d postgres
+"${COMPOSE[@]}" up -d postgres --remove-orphans --renew-anon-volumes --force-recreate
 
 # Persistent PostgreSQL volumes retain the password from their original init.
 # Synchronize the aiw role with the current root .env password before the API/migrations start.
 python3 scripts/sync_postgres_password.py
 
+# Stop the old API so it never serves requests against a half-migrated schema.
+"${COMPOSE[@]}" stop api >/dev/null 2>&1 || true
+
+API_BUILD_ARGS=(--pull=false)  # never empty: bash 3.2 (macOS) rejects "${empty[@]}" under set -u
+if [[ "$MODE" == "rebuild" ]]; then
+  echo "Rebuilding the CatalogAI API image..."
+  API_BUILD_ARGS=(--pull)
+fi
+"${COMPOSE[@]}" build "${API_BUILD_ARGS[@]}" api
+
+echo "Applying database migrations..."
+"${COMPOSE[@]}" run --rm api alembic upgrade head
+
 echo "Starting Qdrant and FastAPI..."
-"${COMPOSE[@]}" up -d qdrant api
+"${COMPOSE[@]}" up -d qdrant --remove-orphans
+"${COMPOSE[@]}" up -d api --remove-orphans --force-recreate
 
 echo "Waiting for FastAPI health endpoint at http://127.0.0.1:8000/health ..."
 if ! python3 <<'PY'

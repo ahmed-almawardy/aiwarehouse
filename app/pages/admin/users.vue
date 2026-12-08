@@ -4,12 +4,15 @@ import { Activity, CalendarDays, CheckCircle2, CircleUserRound, Filter, RefreshC
 import AdminShell from '../../components/AdminShell.vue'
 import UserRegistrationReviewModal from '../../components/UserRegistrationReviewModal.vue'
 import { useAdminApi, type AdminCurrentUser } from '../../composables/useAdminApi'
+import { useCurrentUser } from '../../composables/useCurrentUser'
 import { useAdminNotifications } from '../../composables/useAdminNotifications'
 import type { AdminUser } from '../../types/catalog'
 import { useAppPreferences } from '../../composables/useAppPreferences'
+import { useAutosave } from '../../composables/useAutosave'
 
 useSeoMeta({ title: 'Users — CatalogAI', description: 'User directory for CatalogAI administrators and developers.' })
 const api = useAdminApi()
+const currentUser = useCurrentUser() // shared signed-in user (useState): one request per page load
 const realtime = useAdminNotifications()
 type RealtimeUser = Awaited<ReturnType<typeof realtime.getUsers>>[number]
 const { t, intlLocale } = useAppPreferences()
@@ -22,6 +25,12 @@ const error = ref('')
 const search = ref('')
 const roleFilter = ref('all')
 const statusFilter = ref('all')
+// The user search and filters survive a page refresh (auto-save; filtering happens in the browser).
+useAutosave('users.filters', () => ({ search: search.value, role: roleFilter.value, status: statusFilter.value }), saved => {
+  search.value = typeof saved.search === 'string' ? saved.search : ''
+  roleFilter.value = ['all', 'admin', 'dev', 'moderator', 'normal'].includes(saved.role) ? saved.role : 'all'
+  statusFilter.value = ['all', 'active', 'inactive'].includes(saved.status) ? saved.status : 'all'
+})
 const reviewUserId = ref<string | null>(null)
 const isSuperadmin = computed(() => actor.value?.role === 'admin' && actor.value.is_superadmin)
 
@@ -89,7 +98,7 @@ onMounted(async () => {
   window.addEventListener('catalogai:users-snapshot', handleUsersSnapshot)
   window.addEventListener('catalogai:realtime-status', handleRealtimeStatus)
   try {
-    actor.value = await api.getMe()
+    actor.value = await currentUser.load()
     if (actor.value.role === 'admin' || actor.value.role === 'dev') await loadUsers()
     else error.value = t('accessRestricted')
   } catch {

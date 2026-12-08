@@ -1,17 +1,30 @@
-from decimal import Decimal, InvalidOperation
 from collections import defaultdict
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from sqlalchemy import select, text
-from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
 from app.core.permissions import can_manage_stock, can_write_products
-from app.models.entities import Product, ProductProp, ProductBarcode, ProductImage, ProductMerchantStock, Merchant
-from app.services.storage import public_media_url
+from app.models.entities import (
+    Product, ProductBarcode, ProductImage, ProductMerchantStock, ProductProp, ProductPropsMerchantsSku,
+)
+from app.services.product_aggregates import first_sku, serialize_merchant_skus
 from app.services.product_descriptions import split_bilingual_description
+
+
+def product_load_options():
+    """Eager loads everything serialize_product reads (async sessions cannot lazy-load)."""
+    return (
+        selectinload(Product.images),
+        selectinload(Product.barcodes),
+        selectinload(Product.merchant_from),
+        selectinload(Product.product_props).selectinload(ProductProp.merchant_stocks).selectinload(ProductMerchantStock.merchant),
+        selectinload(Product.product_props).selectinload(ProductProp.sku_rel).selectinload(ProductPropsMerchantsSku.merchant),
+    )
 
 
 async def get_product_by_barcode(db: AsyncSession, value: str) -> Product | None:
@@ -19,394 +32,137 @@ async def get_product_by_barcode(db: AsyncSession, value: str) -> Product | None
         select(Product)
         .join(ProductBarcode)
         .where(ProductBarcode.value == value.strip())
-        .options(
-            selectinload(Product.barcodes), selectinload(Product.images),
-            selectinload(Product.product_props).selectinload(ProductProp.merchant_stocks).selectinload(ProductMerchantStock.merchant),
-        )
+        .options(*product_load_options())
     )
     return await db.scalar(statement)
 
 
 async def get_product(db: AsyncSession, product_id: str) -> Product | None:
     try:
-        parsed = UUID(product_id)
+        parsed = UUID(str(product_id))
     except ValueError:
         return None
     return await db.scalar(
-        select(Product)
-        .where(Product.id == parsed)
-        .options(
-            selectinload(Product.barcodes), selectinload(Product.images),
-            selectinload(Product.product_props).selectinload(ProductProp.merchant_stocks).selectinload(ProductMerchantStock.merchant),
-        )
+        select(Product).where(Product.id == parsed).options(*product_load_options())
+        .execution_options(populate_existing=True)
     )
+
+
+def _loaded(obj, attribute: str) -> list:
+    """A relationship's loaded rows, never triggering an (async-unsafe) lazy load."""
+    return list(obj.__dict__.get(attribute) or [])
+
+
+def _iso(value) -> str | None:
+    return value.isoformat() if value else None
+
+
+def _serialize_prop(prop: ProductProp, product: Product) -> tuple[dict, int, int, Decimal]:
+    stocks = _loaded(prop, "merchant_stocks")
+    named = [(stock, stock.__dict__.get("merchant")) for stock in stocks]
+    allocations = [
+        {"merchant_id": str(stock.merchant_id), "merchant_name": merchant.name if merchant else None,
+         "quantity": max(int(stock.quantity or 0), 0)}
+        for stock, merchant in sorted(named, key=lambda pair: pair[1].name if pair[1] else "")
+    ]
+    price = Decimal(str(prop.price or Decimal("0.00")))
+    quantity = max(int(prop.quantity or 0), 0)
+    allocated = sum(item["quantity"] for item in allocations)
+    total = (price * quantity).quantize(Decimal("0.01"))
+    sku_rows = _loaded(prop, "sku_rel")
+    source = product.__dict__.get("merchant_from")
+    data = {
+        "id": str(prop.id),
+        "price": format(price, ".2f"),
+        "quantity": quantity,
+        "merchant_id": str(product.merchant_id) if product.merchant_id else None,
+        "merchant_from": source.name if source else None,
+        "allocated_quantity": allocated,
+        "unassigned_quantity": max(quantity - allocated, 0),
+        "batch_total_value": format(total, ".2f"),
+        "currency": str(prop.currency or settings.product_currency).upper(),
+        "color_name": prop.color_name,
+        "color_hex": prop.color_hex,
+        "description": prop.description,
+        "photo_url": media_url(prop.photo_path) if prop.photo_path and Path(prop.photo_path).is_file() else None,
+        "sku": first_sku(sku_rows),
+        "merchant_skus": serialize_merchant_skus(sku_rows),
+        "created_at": _iso(prop.created_at),
+        "updated_at": _iso(prop.updated_at),
+        "merchant_stocks": allocations,
+    }
+    return data, quantity, allocated, total
 
 
 def serialize_product(product: Product, confidence: float | None = None) -> dict:
-    primary = next((item for item in product.barcodes if item.is_primary), None)
-
-    ordered_images = sorted(
-        product.images,
-        key=lambda image: (
-            image.image_type != "original",
-            image.variant or "",
-            str(image.id),
-        ),
-    )
-
-    serialized_images = []
-
-    for image in ordered_images:
+    """API shape of a product. Price, quantity, colour and SKU are summaries of its variants."""
+    barcodes = _loaded(product, "barcodes")
+    primary = next((item for item in barcodes if item.is_primary), None)
+    images = []
+    for image in sorted(_loaded(product, "images"), key=lambda item: (item.image_type != "original", item.variant or "", str(item.id))):
         url = media_url(image.image_path)
+        if url and Path(image.image_path).is_file():
+            images.append({"id": str(image.id), "url": url, "variant": image.variant or image.image_type, "image_type": image.image_type})
+    original_image = next((item for item in images if item["image_type"] == "original"), None)
+    description_ar, description_en = split_bilingual_description(product.description)
 
-        if not url or not Path(image.image_path).is_file():
-            continue
-
-        serialized_images.append({
-            "id": str(image.id),
-            "url": url,
-            "variant": image.variant or image.image_type,
-            "image_type": image.image_type,
-        })
-
-    original_image = next(
-        (item for item in serialized_images if item["image_type"] == "original"),
-        None,
-    )
-
-    description_ar, description_en = split_bilingual_description(
-        product.description
-    )
-
-    props = sorted(
-        list(getattr(product, "product_props", []) or []),
-        key=lambda item: (item.created_at, str(item.id)),
-    )
-
-    serialized_props = []
-
-    product_value_by_currency: dict[str, Decimal] = defaultdict(
-        lambda: Decimal("0.00")
-    )
-
-    # Product-level inventory totals.
-    product_total_quantity = 0
-    product_allocated_quantity = 0
-    product_available_quantity = 0
-
+    props = sorted(_loaded(product, "product_props"), key=lambda item: (item.created_at, str(item.id)))
+    serialized_props, value_by_currency = [], defaultdict(lambda: Decimal("0.00"))
+    total_quantity = allocated_quantity = 0
     for prop in props:
-        merchant_stocks = list(prop.merchant_stocks or [])
-
-        allocations = []
-
-        for stock in sorted(
-            merchant_stocks,
-            key=lambda item: (
-                item.merchant.name if item.merchant else ""
-            ),
-        ):
-            stock_quantity = max(int(stock.quantity or 0), 0)
-
-            allocations.append({
-                "merchant_id": str(stock.merchant_id),
-                "merchant_name": (
-                    stock.merchant.name if stock.merchant else None
-                ),
-                "quantity": stock_quantity,
-            })
-
-        batch_price = Decimal(str(prop.price or Decimal("0.00")))
-        batch_quantity = max(int(prop.quantity or 0), 0)
-
-        # Quantities already allocated to merchants.
-        allocated_quantity = sum(
-            max(int(stock.quantity or 0), 0)
-            for stock in merchant_stocks
-        )
-
-        # Remaining stock available in this batch.
-        unassigned_quantity = max(
-            batch_quantity - allocated_quantity,
-            0,
-        )
-
-        # Aggregate quantities across all batches.
-        product_total_quantity += batch_quantity
-        product_allocated_quantity += allocated_quantity
-        product_available_quantity += unassigned_quantity
-
-        batch_currency = str(
-            prop.currency or settings.product_currency.upper()
-        ).upper()
-
-        batch_total = (
-            batch_price * Decimal(batch_quantity)
-        ).quantize(Decimal("0.01"))
-
-        product_value_by_currency[batch_currency] += batch_total
-        product_merchant_name = ''
-        serialized_props.append({
-            "id": str(prop.id),
-            "price": format(batch_price, ".2f"),
-            "quantity": batch_quantity,
-            "merchant_id":   product.merchant_id,
-            "merchant_from": product.merchant_from.name if product.merchant_from else None,
-            "allocated_quantity": allocated_quantity,
-            "unassigned_quantity": unassigned_quantity,
-            # "unassigned_quantity": prop.quantity,
-            "batch_total_value": format(batch_total, ".2f"),
-            "currency": batch_currency,
-            "color_name": prop.color_name,
-            "color_hex": prop.color_hex,
-            "description": prop.description,
-            "photo_url": (
-                media_url(prop.photo_path)
-                if prop.photo_path and Path(prop.photo_path).is_file()
-                else None
-            ),
-            "created_at": (
-                prop.created_at.isoformat() if prop.created_at else None
-            ),
-            "updated_at": (
-                prop.updated_at.isoformat() if prop.updated_at else None
-            ),
-            "merchant_stocks": allocations,
-        })
-
-    # Backward compatibility for products without ProductProp batches.
-    if not props:
-        product_total_quantity = max(
-            int(product.quantity or 0),
-            0,
-        )
-        product_available_quantity = product_total_quantity
-        product_allocated_quantity = 0
-
-    latest_prop = props[-1] if props else None
-
-    currency = (
-        latest_prop.currency
-        if latest_prop
-        else settings.product_currency.upper()
-    )
-
-    inventory_value_by_currency = [
-        {
-            "currency": value_currency,
-            "amount": format(amount.quantize(Decimal("0.01")), ".2f"),
-        }
-        for value_currency, amount in sorted(
-            product_value_by_currency.items()
-        )
+        data, quantity, allocated, value = _serialize_prop(prop, product)
+        serialized_props.append(data)
+        total_quantity += quantity
+        allocated_quantity += allocated
+        value_by_currency[data["currency"]] += value
+    available_quantity = max(total_quantity - allocated_quantity, 0)
+    latest = serialized_props[-1] if serialized_props else None
+    value_rows = [
+        {"currency": currency, "amount": format(amount.quantize(Decimal("0.01")), ".2f")}
+        for currency, amount in sorted(value_by_currency.items())
     ]
-
-    # Never combine values from different currencies.
-    inventory_value = (
-        inventory_value_by_currency[0]["amount"]
-        if len(inventory_value_by_currency) == 1
-        else None
-    )
-
-    inventory_value_currency = (
-        inventory_value_by_currency[0]["currency"]
-        if len(inventory_value_by_currency) == 1
-        else None
-    )
-
+    single_currency = value_rows[0] if len(value_rows) == 1 else None  # never add different currencies
     result = {
         "id": str(product.id),
         "product_id": str(product.id),
-        "sku": product.sku,
         "name": product.name,
         "brand": product.brand,
-
-        # Legacy summary fields.
-        "color_name": (
-            latest_prop.color_name
-            if latest_prop
-            else product.color_name
-        ),
-        "color_hex": (
-            latest_prop.color_hex
-            if latest_prop
-            else product.color_hex
-        ),
-
         "description": product.description,
         "description_ar": description_ar,
         "description_en": description_en,
-
-        "price": format(
-            (
-                latest_prop.price
-                if latest_prop
-                else product.price
-            ) or Decimal("0.00"),
-            ".2f",
-        ),
-
-        "currency": currency,
-
-        # IMPORTANT:
-        # quantity now represents AVAILABLE warehouse stock.
-        # Older frontend components using product.quantity
-        # will therefore display the remaining available quantity.
-        # "quantity": product_available_quantity,
-        "quantity": product.quantity,
-
-        # Explicit inventory totals.
-        "total_quantity": product_total_quantity,
-        # "available_quantity": product_available_quantity,
-        "available_quantity": product.quantity,
-        "allocated_quantity": product_allocated_quantity,
-
+        # Summaries of the newest variant (kept for older clients and the chat assistant).
+        "price": latest["price"] if latest else "0.00",
+        "currency": latest["currency"] if latest else settings.product_currency.upper(),
+        "color_name": latest["color_name"] if latest else None,
+        "color_hex": latest["color_hex"] if latest else None,
+        "sku": next((item["sku"] for item in serialized_props if item["sku"]), None),
+        # quantity = units available in the warehouse (not yet allocated to a merchant).
+        "quantity": available_quantity,
+        "total_quantity": total_quantity,
+        "available_quantity": available_quantity,
+        "allocated_quantity": allocated_quantity,
         "status": product.status,
-
-        "stock_status": (
-            "in_stock"
-            if product_available_quantity > 0
-            else "sold_out"
-        ),
-
-        "created_at": (
-            product.created_at.isoformat()
-            if product.created_at
-            else None
-        ),
-        "updated_at": (
-            product.updated_at.isoformat()
-            if product.updated_at
-            else None
-        ),
-
+        "stock_status": "in_stock" if available_quantity > 0 else "sold_out",
+        "created_at": _iso(product.created_at),
+        "updated_at": _iso(product.updated_at),
         "barcode": primary.value if primary else None,
         "barcode_format": primary.symbology if primary else None,
-        "barcode_image": (
-            f"/api/v1/products/{product.id}/barcode.svg"
-            if primary
-            else None
-        ),
-
-        "images": serialized_images,
+        "barcode_image": f"/api/v1/products/{product.id}/barcode.svg" if primary else None,
+        "images": images,
         "original_image": original_image,
         "product_props": serialized_props,
-
-        "inventory_value": inventory_value,
-        "inventory_value_currency": inventory_value_currency,
-        "inventory_value_by_currency": inventory_value_by_currency,
+        "inventory_value": single_currency["amount"] if single_currency else None,
+        "inventory_value_currency": single_currency["currency"] if single_currency else None,
+        "inventory_value_by_currency": value_rows,
     }
-
     if original_image:
         result["image"] = original_image["url"]
-
     if confidence is not None:
         result["confidence"] = confidence
         result["similarity_score"] = confidence
-        result["score_percent"] = round(
-            float(confidence) * 100.0,
-            2,
-        )
-
+        result["score_percent"] = round(float(confidence) * 100.0, 2)
     return result
 
-
-# def serialize_product(product: Product, confidence: float | None = None) -> dict:
-#     primary = next((item for item in product.barcodes if item.is_primary), None)
-#     ordered_images = sorted(
-#         product.images,
-#         key=lambda image: (image.image_type != "original", image.variant or "", str(image.id)),
-#     )
-#     serialized_images = []
-#     for image in ordered_images:
-#         url = media_url(image.image_path)
-#         if not url or not Path(image.image_path).is_file():
-#             continue
-#         serialized_images.append({
-#             "id": str(image.id), "url": url,
-#             "variant": image.variant or image.image_type,
-#             "image_type": image.image_type,
-#         })
-#     original_image = next((item for item in serialized_images if item["image_type"] == "original"), None)
-#     description_ar, description_en = split_bilingual_description(product.description)
-#
-#     props = sorted(
-#         list(getattr(product, "product_props", []) or []),
-#         key=lambda item: (item.created_at, str(item.id)),
-#     )
-#     serialized_props = []
-#     product_value_by_currency: dict[str, Decimal] = defaultdict(lambda: Decimal("0.00"))
-#     for prop in props:
-#         allocations = []
-#         for stock in sorted(prop.merchant_stocks or [], key=lambda item: (item.merchant.name if item.merchant else "")):
-#             allocations.append({
-#                 "merchant_id": str(stock.merchant_id),
-#                 "merchant_name": stock.merchant.name if stock.merchant else None,
-#                 "quantity": int(stock.quantity or 0),
-#             })
-#         batch_price = Decimal(str(prop.price or Decimal("0.00")))
-#         batch_quantity = int(prop.quantity or 0)
-#         allocated_quantity = sum(int(stock.quantity or 0) for stock in (prop.merchant_stocks or []))
-#         unassigned_quantity = max(batch_quantity - allocated_quantity, 0)
-#         batch_currency = str(prop.currency or settings.product_currency.upper()).upper()
-#         batch_total = (batch_price * Decimal(batch_quantity)).quantize(Decimal("0.01"))
-#         product_value_by_currency[batch_currency] += batch_total
-#         serialized_props.append({
-#             "id": str(prop.id),
-#             "price": format(batch_price, ".2f"),
-#             "quantity": batch_quantity,
-#             "allocated_quantity": allocated_quantity,
-#             "unassigned_quantity": unassigned_quantity,
-#             "batch_total_value": format(batch_total, ".2f"),
-#             "currency": batch_currency,
-#             "color_name": prop.color_name,
-#             "color_hex": prop.color_hex,
-#             "created_at": prop.created_at.isoformat() if prop.created_at else None,
-#             "updated_at": prop.updated_at.isoformat() if prop.updated_at else None,
-#             "merchant_stocks": allocations,
-#         })
-#
-#     latest_prop = props[-1] if props else None
-#     currency = latest_prop.currency if latest_prop else settings.product_currency.upper()
-#     inventory_value_by_currency = [
-#         {"currency": value_currency, "amount": format(amount.quantize(Decimal("0.01")), ".2f")}
-#         for value_currency, amount in sorted(product_value_by_currency.items())
-#     ]
-#     # A scalar total is safe only when all batches use the same currency.
-#     # Mixed-currency inventory is exposed as grouped totals and never summed together.
-#     inventory_value = inventory_value_by_currency[0]["amount"] if len(inventory_value_by_currency) == 1 else None
-#     inventory_value_currency = inventory_value_by_currency[0]["currency"] if len(inventory_value_by_currency) == 1 else None
-#     result = {
-#         "id": str(product.id), "product_id": str(product.id),
-#         "sku": product.sku, "name": product.name, "brand": product.brand,
-#         # Legacy summary fields retained for older clients; authoritative price,
-#         # color and quantity live on ProductProp rows.
-#         "color_name": latest_prop.color_name if latest_prop else product.color_name,
-#         "color_hex": latest_prop.color_hex if latest_prop else product.color_hex,
-#         "description": product.description,
-#         "description_ar": description_ar, "description_en": description_en,
-#         "price": format((latest_prop.price if latest_prop else product.price) or Decimal("0.00"), ".2f"),
-#         "currency": currency,
-#         "quantity": int(product.quantity or 0),
-#         "status": product.status,
-#         "stock_status": "in_stock" if int(product.quantity or 0) > 0 else "sold_out",
-#         "created_at": product.created_at.isoformat() if product.created_at else None,
-#         "updated_at": product.updated_at.isoformat() if product.updated_at else None,
-#         "barcode": primary.value if primary else None,
-#         "barcode_format": primary.symbology if primary else None,
-#         "barcode_image": f"/api/v1/products/{product.id}/barcode.svg" if primary else None,
-#         "images": serialized_images, "original_image": original_image,
-#         "product_props": serialized_props,
-#         "inventory_value": inventory_value,
-#         "inventory_value_currency": inventory_value_currency,
-#         "inventory_value_by_currency": inventory_value_by_currency,
-#     }
-#     if original_image:
-#         result["image"] = original_image["url"]
-#     if confidence is not None:
-#         result["confidence"] = confidence
-#         result["similarity_score"] = confidence
-#         result["score_percent"] = round(float(confidence) * 100.0, 2)
-#     return result
 
 def media_url(stored_path: str) -> str:
     path = Path(stored_path)
@@ -542,7 +298,6 @@ async def update_product_price_quantity(
     stock_operation_result = None
     prop = None
     batch_selectors_supplied = any(value is not None for value in (price_value, color_name, color_hex, currency))
-    selector_match = False
 
     if product_prop_id:
         try:
@@ -568,7 +323,6 @@ async def update_product_price_quantity(
         )
         if prop is None:
             raise ValueError("No existing ProductProp matches the supplied price/color/currency. Say 'create a new batch' to add a new receipt, or omit batch attributes to use FIFO.")
-        selector_match = True
     elif stock_requested:
         # No batch attributes supplied: the stock service deliberately applies FIFO.
         prop = None
@@ -657,16 +411,8 @@ async def create_draft_product(
     from app.services.barcodes import new_internal_barcode, write_code128_svg
 
     await set_audit_actor(db, actor_user_id)
-    product = Product(
-        name=name[:255] or "New product",
-        description=description,
-        merchant_id=None, # add parsers for the merchant
-        color_name=color_name.strip()[:80],
-        color_hex=color_hex.strip().upper(),
-        price=price_value,
-        quantity=0,
-        status="draft",
-    )
+    # Price, quantity and colour belong to the first variant (ProductProp), created below.
+    product = Product(name=name[:255] or "New product", description=description, merchant_id=None, status="draft")
     db.add(product)
     await db.flush()
     from app.services.inventory import create_product_prop_batch

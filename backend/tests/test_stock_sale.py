@@ -42,7 +42,6 @@ def _test_sale_words(text):
 def _test_sale_command(message):
     """Build an inventory-service payload for DB tests; production parsing is tested against a fake LLM."""
     import re
-    from app.core.config import settings
 
     raw = message or ""
     normalized = raw.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789"))
@@ -57,10 +56,12 @@ def _test_sale_command(message):
     else:
         merchant = None
 
-    quantity_match = re.search(r"(\d[\d,]*)\s*(?:quantity|qty|units?|pieces?|وحدة|وحدات|قطعة|قطع)", lower)
-    quantity = int(quantity_match.group(1).replace(",", "")) if quantity_match else None
+    # "5 units" or "quantity 5": the amount may come before or after its label.
+    quantity_match = re.search(r"(\d[\d,]*)\s*(?:quantity|qty|units?|pieces?|وحدة|وحدات|قطعة|قطع)|(?:quantity|qty)\s*(\d[\d,]*)", lower)
+    quantity_group = (1 if quantity_match.group(1) else 2) if quantity_match else None
+    quantity = int(quantity_match.group(quantity_group).replace(",", "")) if quantity_match else None
     price_match = re.search(r"(?:price|cost|السعر|سعر|بسعر)\s*(?:is|هو|=|:)?\s*(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*(?:\.\d+)?)\s*(?:السعر|سعر)", lower)
-    currency_match = re.search(r"\b(USD|EUR|EGP|GBP|SAR|AED)\b|جنيه|دولار|يورو", lower)
+    currency_match = re.search(r"\b(usd|eur|egp|gbp|sar|aed)\b|جنيه|دولار|يورو", lower)  # ``lower`` is lower-cased
     currency = (currency_match.group(1).upper() if currency_match and currency_match.group(1) else
                 "USD" if "دولار" in lower else "EUR" if "يورو" in lower else "EGP")
     price_text = next((value for value in price_match.groups() if value), None) if price_match else None
@@ -74,7 +75,7 @@ def _test_sale_command(message):
     number_spans = [(m.start(), m.end()) for m in re.finditer(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\w.])", lower)]
     recognized = []
     for span in number_spans:
-        if quantity_match and span[0] == quantity_match.start(1):
+        if quantity_match and span[0] == quantity_match.start(quantity_group):
             recognized.append(span)
         if price_match and any(span[0] == price_match.start(i) for i in (1, 2) if price_match.group(i)):
             recognized.append(span)
@@ -175,7 +176,7 @@ async def world():
     async with factory() as db:
         merchants = {n: Merchant(id=uuid4(), name=n, slug=n.lower().replace(" ", "-"), merchant_type="marketplace")
                      for n in ("Amazon Egypt", "Noon", "Jumia")}
-        product = Product(id=uuid4(), name="Galaxy S26", price=Decimal("100"), quantity=23, status="active")
+        product = Product(id=uuid4(), name="Galaxy S26", status="active")
         batches = [  # (color, hex, price, quantity) oldest first
             ("White", "#FFFFFF", "100", 10), ("Black", "#000000", "110", 5),
             ("White", "#FFFFFF", "120", 8), ("Blue", "#0000FF", "130", 0),
@@ -207,7 +208,7 @@ async def _state(world):
                                   .order_by(ProductProp.created_at))).all()
         stocks = (await db.scalars(select(ProductMerchantStock))).all()
         moves = (await db.scalars(select(StockMovement).order_by(StockMovement.created_at))).all()
-        return product.quantity, [p.quantity for p in props], stocks, moves
+        return sum(p.quantity for p in props), [p.quantity for p in props], stocks, moves
 
 
 @needs_db
@@ -287,7 +288,7 @@ async def test_rule4_arabic_reply_for_arabic_request(world):
 async def _make_tv(world, quantity, price):
     """A product with one batch, like creating it from the chat: ``quantity`` units at ``price``."""
     async with world["factory"]() as db:
-        product = Product(id=uuid4(), name="Television", price=Decimal(price), quantity=quantity, status="active")
+        product = Product(id=uuid4(), name="Television", status="active")
         db.add(product)
         await db.flush()
         db.add(ProductProp(product_id=product.id, price=Decimal(price), quantity=quantity, color_name="Black",
@@ -300,10 +301,9 @@ async def _tv_state(world, product_id):
     from app.services.inventory import list_product_inventory
     async with world["factory"]() as db:
         props = (await db.scalars(select(ProductProp).where(ProductProp.product_id == product_id))).all()
-        product = await db.get(Product, product_id)
         moves = (await db.scalars(select(StockMovement).where(StockMovement.product_id == product_id)
                                   .order_by(StockMovement.created_at))).all()
-        return product.quantity, [(p.price, p.quantity) for p in props], await list_product_inventory(db, product_id), moves
+        return sum(p.quantity for p in props), [(p.price, p.quantity) for p in props], await list_product_inventory(db, product_id), moves
 
 
 @needs_db

@@ -31,12 +31,13 @@ from langchain_community.utilities import SQLDatabase
 from app.ai.factory import get_chat_model
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal
-from app.models.entities import Product, ProductProp, ProductBarcode
+from app.models.entities import Product, ProductBarcode, ProductProp, ProductPropsMerchantsSku
+from app.services.product_identity import ensure_new_product_identity
+from app.services.product_aggregates import product_by_sku_statement, product_total_quantity
 from app.services.catalog import set_audit_actor
 from app.services.inventory import (
     allocate_unassigned_stock, apply_merchant_stock_delta, set_merchant_stock_balance, create_product_prop_batch,
-    update_product_prop_fields, get_product_prop, oldest_product_prop,
-    find_matching_product_prop, sell_unassigned_stock_to_merchant,
+    update_product_prop_fields, get_product_prop, find_matching_product_prop, sell_unassigned_stock_to_merchant,
 )
 from app.services.product_descriptions import resolve_bilingual_description, split_bilingual_description
 from app.services.barcodes import new_internal_barcode, write_code128_svg
@@ -208,6 +209,8 @@ def _create_product_tool(role: str, actor_user_id: str):
         if quantity > 0 and role not in PRIVILEGED_ROLES:
             raise PermissionError("Only Admin/Dev may set a positive initial quantity; merchant allocation is a separate stock action.")
         clean_sku = sku.strip() if sku else None
+        if clean_sku and not merchant_id:
+            raise ValueError("A SKU belongs to one merchant: give the merchant for this SKU, or omit the SKU.")
         clean_brand = brand.strip() if brand else None
         if clean_brand and len(clean_brand) > 160:
             raise ValueError("Brand must contain at most 160 characters.")
@@ -223,19 +226,13 @@ def _create_product_tool(role: str, actor_user_id: str):
         barcode_path: Path | None = None
 
         async with AsyncSessionLocal() as session:
+            # A product (name + brand) is added once; DuplicateProductError is a ValueError the agent reports.
+            await ensure_new_product_identity(session, clean_name, clean_brand)
             await set_audit_actor(session, actor_user_id)
+            # Price, quantity, colour and SKU belong to the first variant (ProductProp), created below.
             product = Product(
-                name=clean_name,
-                sku=clean_sku,
-                merchant_id=merchant_id,
-                brand=clean_brand,
-                description=clean_description,
-                # Legacy summary fields mirror the newest ProductProp only.
-                color_name=color_name.strip()[:80],
-                color_hex=color_hex.strip().upper(),
-                price=price_value,
-                quantity=0,
-                status="active",
+                name=clean_name, merchant_id=merchant_id, brand=clean_brand,
+                description=clean_description, status="active",
             )
             session.add(product)
             try:
@@ -244,6 +241,7 @@ def _create_product_tool(role: str, actor_user_id: str):
                     session, product, price=price_value, quantity=quantity,
                     color_name=color_name.strip(), color_hex=color_hex.strip().upper(),
                     currency=currency_value,
+                    merchant_skus=[(merchant_id, clean_sku)] if clean_sku else None,
                     actor_user_id=actor_user_id,
                     note="Initial ProductProp batch created with unassigned quantity.",
                     movement_type="initial_batch",
@@ -284,18 +282,18 @@ def _create_product_tool(role: str, actor_user_id: str):
                 {
                     "status": "created",
                     "product_id": str(product.id),
-                    "sku": product.sku,
+                    "sku": clean_sku,
                     "brand": product.brand,
-                    "color_name": product.color_name,
-                    "color_hex": product.color_hex,
+                    "color_name": product_prop.color_name,
+                    "color_hex": product_prop.color_hex,
                     "name": product.name,
                     "description": product.description,
                     "description_ar": split_bilingual_description(product.description)[0],
                     "description_en": split_bilingual_description(product.description)[1],
                     "barcode": barcode_value,
-                    "price": str(product.price),
-                    "currency": settings.product_currency.upper(),
-                    "quantity": product.quantity,
+                    "price": str(product_prop.price),
+                    "currency": product_prop.currency,
+                    "quantity": product_prop.quantity,
                     "product_prop_id": str(product_prop.id),
                     "product_props": [{
                         "id": str(product_prop.id), "price": str(product_prop.price),
@@ -397,7 +395,7 @@ def _update_product_tool(role: str, actor_user_id: str):
             if parsed_uuid:
                 statement = statement.where(Product.id == parsed_uuid)
             else:
-                statement = statement.where(Product.sku == identifier)
+                statement = statement.where(Product.id.in_(product_by_sku_statement(identifier).with_only_columns(Product.id)))
 
             product = await session.scalar(statement)
             if product is None:
@@ -408,17 +406,9 @@ def _update_product_tool(role: str, actor_user_id: str):
 
             await set_audit_actor(session, actor_user_id)
             if sku is not None:
-                clean_sku = sku.strip() or None
-                if clean_sku:
-                    duplicate = await session.scalar(
-                        select(Product.id).where(
-                            Product.sku == clean_sku,
-                            Product.id != product.id,
-                        )
-                    )
-                    if duplicate:
-                        raise ValueError("That SKU is already assigned to another product.")
-                product.sku = clean_sku
+                raise ValueError(
+                    "SKUs belong to a variant and a merchant; edit them from the dashboard's Add Inventory page."
+                )
             if name is not None:
                 product.name = name.strip()
             if brand is not None:
@@ -531,21 +521,21 @@ def _update_product_tool(role: str, actor_user_id: str):
                 {
                     "status": "updated",
                     "product_id": str(product.id),
-                    "sku": product.sku,
+                    "sku": await session.scalar(
+                        select(func.min(ProductPropsMerchantsSku.sku)).where(ProductPropsMerchantsSku.product_id == product.id)
+                    ),
                     "name": product.name,
                     "brand": product.brand,
-                    "color_name": product.color_name,
-                    "color_hex": product.color_hex,
                     "description": product.description,
                     "description_ar": split_bilingual_description(product.description)[0],
                     "description_en": split_bilingual_description(product.description)[1],
-                    "price": str(selected_prop.price) if selected_prop is not None else str(product.price),
+                    "price": str(selected_prop.price) if selected_prop is not None else None,
                     "price_delta": str(price_delta) if price_delta is not None else None,
                     "currency": selected_prop.currency if selected_prop is not None else currency_value,
                     "product_prop_id": str(selected_prop.id) if selected_prop is not None else None,
                     "color_name": selected_prop.color_name if selected_prop is not None else None,
                     "color_hex": selected_prop.color_hex if selected_prop is not None else None,
-                    "quantity": product.quantity,
+                    "quantity": await product_total_quantity(session, product.id),
                     "quantity_delta": quantity_delta,
                     "merchant_identifier": merchant_identifier if (quantity is not None or quantity_delta is not None) else None,
                     "status_value": product.status,
@@ -596,7 +586,7 @@ def _sell_product_stock_tool(role: str, actor_user_id: str):
                 if product_uuid:
                     product = await session.scalar(select(Product).where(Product.id == product_uuid))
                 else:
-                    product = await session.scalar(select(Product).where(Product.sku == identifier))
+                    product = await session.scalar(product_by_sku_statement(identifier))
                     if product is None:
                         exact_name_matches = (await session.scalars(
                             select(Product).where(func.lower(Product.name) == identifier.casefold())
@@ -729,7 +719,7 @@ def _role_instructions(role: str) -> str:
 - إذا حدد product_prop_id فطبّق التغيير على هذه الدفعة فقط. لا تغيّر سعر/لون/عملة دفعة مخزون أثناء اختيارها بهذه المحددات؛ تغيير خصائص دفعة موجودة يتطلب طلب تعديل منفصلاً أو product_prop_id صريحاً.
 - إذا طلب زيادة/نقصان المخزون بمقدار، استخدم quantity_delta. إذا طلب قيمة نهائية محددة، استخدم quantity فقط. لا تستخدمهما معاً.
 - عند أمر إنشاء دفعة ProductProp جديدة، اطلب السعر والكمية واللون والعملة فقط، ولا تطلب التاجر؛ تسجل الكمية كغير موزعة. عند أمر stock/استلام شحنة، merchant_identifier إلزامي: اختر دفعة موجودة FIFO أو ProductProp محدداً، أو أنشئ دفعة جديدة من خلال عملية الاستلام التي تخصص الكمية مباشرة للتاجر.
-- لا تغيّر Product.quantity مباشرة؛ هو إجمالي الكميات عبر دفعات ProductProp، سواء كانت غير موزعة أو موزعة على التجار. استخدم أدوات الخدمات لتحديث الدفعات وأرصدة الجهات. لا تستخدم استعلام SQL للكتابة.
+- لا يوجد عمود كمية أو سعر أو SKU في products؛ إجمالي المنتج = مجموع كميات دفعات ProductProp (موزعة أو غير موزعة)، وSKU لكل دفعة وتاجر في جدول prop_merchant_sku. استخدم أدوات الخدمات لتحديث الدفعات وأرصدة الجهات. لا تستخدم استعلام SQL للكتابة.
 - إذا طلب فقط جعل المنتج in stock دون تحديد عدد الوحدات، اسأله عن العدد. لا تفترض 1 ولا أي كمية أخرى.
 - إدارة المخزون وإعادة التخزين متاحة حصراً لـ Admin وDev؛ لا تعرض أدوات الكتابة للأدوار الأخرى.
 - إذا طلب زيادة/نقصان السعر بمقدار نقدي، استخدم price_delta بقيمة موجبة للزيادة أو سالبة للنقصان. إذا طلب قيمة نهائية محددة، استخدم price فقط. لا تستخدمهما معاً. لا تحول النسب المئوية إلى مبالغ.
@@ -745,7 +735,7 @@ def _role_instructions(role: str) -> str:
 - مع كمية: انقل الكمية الدقيقة FIFO من أقدم الدفعات، وإذا حُدد لون فطبّق FIFO داخل دفعات هذا اللون فقط. إذا لم تكفِ الكمية، لا تنفذ أي جزء.
 - إذا لم يوجد اللون المطلوب، أخبر المستخدم بالألوان المتاحة فعلياً في المخزون غير الموزع ولا تنفذ أي تغيير.
 - إذا ذكر المستخدم السعر، حدّث سعر كل دفعة تم نقل كمية منها إلى السعر المطلوب. العملة الافتراضية EGP إذا لم تُذكر؛ واستخدم العملة التي ذكرها المستخدم إذا كانت موجودة. إذا لم يذكر السعر، حافظ على أسعار وعملات الدفعات كما هي.
-- هذه العملية تنقل كمية من unassigned إلى merchant، ولا تنقص product.quantity أو ProductProp.quantity ولا تكرر المخزون. يجب أن تُسجل أرصدة التاجر وحركات stock_movements عبر الأداة.
+- هذه العملية تنقل كمية من unassigned إلى merchant، ولا تنقص ProductProp.quantity (ولا إجمالي المنتج) ولا تكرر المخزون. يجب أن تُسجل أرصدة التاجر وحركات stock_movements عبر الأداة.
 - لا تقل "تم" إلا إذا أعادت أداة sell_to_merchant status=sold. عند عدم التطبيق أو عدم توفر المخزون، اشرح السبب كما أعادته الأداة.
 
 بعد الإنشاء أو التحديث أو البيع:

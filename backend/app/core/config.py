@@ -34,6 +34,10 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+asyncpg://aiw:aiw_password@localhost:5432/ai_warehouse"
     langgraph_database_url: str = "postgresql://aiw:aiw_password@localhost:5432/ai_warehouse"
+    # Connection pool per API worker (total = workers × (size + overflow); keep below PostgreSQL max_connections).
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
+    db_pool_timeout: float = 30.0
 
     # Model providers are selected independently for every capability.
     # Dev voice commands are additionally restricted by app_env/provider/model.

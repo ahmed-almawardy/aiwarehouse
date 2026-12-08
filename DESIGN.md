@@ -10,7 +10,7 @@ same change rather than working around it.
 |---|---|
 | Product name | **CatalogAI** (written `Catalog<span>AI</span>`, the "AI" in the accent colour). Never "AI Warehouse" or "WarehouseAI". |
 | Brand mark | `Sparkles` icon on an accent tile (assistant sidebar, admin sidebar, login). |
-| Areas | **Dashboard** (landing page) · **Products** · **Stock out** · **Withdrawals** · **Merchants** · **Users** · **Internal chat** · **Product assistant** (`/assistant`). |
+| Areas | **Dashboard** (landing page; one filter on top drives every number, default: previous month → today) · **Products** (view only) · **Add inventory** (Admin/Dev; a missing merchant can be created from a variant SKU row) · **Stock in** (Admin/Dev: add stock to a variant) · **Stock out** · **Received from merchants** (stock-in ledger) · **Withdrawals** (stock-out ledger) · **Merchants** · **Users** · **Internal chat** · **Product assistant** (`/assistant`). |
 | Page titles | `<Page> — CatalogAI` (for example `Dashboard — CatalogAI`). |
 | Personality | Calm, precise, premium. Quiet surfaces; colour is reserved for actions, status and data. |
 | Voice (EN) | Short, plain and active: "Save changes", "Could not load the chat." No exclamation marks in system messages. |
@@ -57,7 +57,19 @@ Page-specific styles go in the component's `<style scoped>`.
 - **Forms:** label above the field, inputs 40px tall, focus ring `0 0 0 4px` accent at 18%. Errors appear under the field in `--danger`.
 - **Icons:** `@lucide/vue` only, at 14–18px. Use `class="rtl-flip"` on icons that point a direction (see §5).
 - **Shared building blocks:** `EntityAutocomplete`, `HoverBarChart` (bar charts), `LazyDonutChart`, `AnimatedNumber` (KPI values),
-  `v-reveal` (`utils/reveal.ts`). Reuse them before writing new ones.
+  `v-reveal` (`utils/reveal.ts`), `ProductCatalogList` (the read-only catalogue; pages add actions through its slots).
+  Reuse them before writing new ones.
+- **Auto-save:** every form, filter and composer keeps what the user typed across a refresh with `useAutosave(key, source, restore)`
+  (`composables/useAutosave.ts`). Drafts live in IndexedDB on the device, per user, photos included; nothing reaches the API before
+  submit. Clear the draft after a successful submit (`draft.clear()`); sign-out deletes the user's drafts. Never auto-save passwords.
+- **State:** shared client state lives in **Pinia** stores (`app/stores/`: `productDraft`, `merchants`, `inventory`),
+  built with `reactive`/`ref`; rules stay in pure modules (`utils/inventoryDraft.ts`) so they can be unit-tested.
+  App-wide session state uses Nuxt **`useState`** (`useCurrentUser()`: one shared signed-in user, cleared on sign-out).
+  Local form objects use `reactive`.
+- **One product per name + brand:** a product can't be added twice (case, spacing and Arabic letter forms ignored).
+  The form warns early and offers the existing product; the API enforces it (409 `duplicate_product`).
+- **Colour names:** a picked variant colour is saved with its Arabic name from `utils/arabicColors.ts` (aligned with the backend
+  colour vocabulary, so chat commands find it).
 
 ## 5. RTL (Arabic) rules
 
@@ -84,9 +96,11 @@ Page-specific styles go in the component's `<style scoped>`.
 
 ## 7. Permissions in the UI
 
-- Role rules for navigation live in **`app/utils/access.ts`** (`canUseAssistant`, `canViewDashboard`, `landingPathFor`).
+- Role rules for navigation live in **`app/utils/access.ts`** (`canUseAssistant`, `canViewDashboard`, `canManageInventory`, `landingPathFor`).
   Use them; don't repeat role lists in components.
 - Hide what a role can't use (links, buttons, nav items) instead of showing it disabled. The API still enforces every rule.
+- **Products** is view only for every role. Every product write (add, edit, restock, stock at a merchant, delete) lives on
+  **Add inventory** (`/admin/addInventory`, Admin/Dev).
 - Landing page: `/` redirects to `/admin/dashboard`, or to `/admin/products` for read-only roles. The product assistant is at `/assistant`.
 
 ## 8. Text & translation
@@ -118,6 +132,9 @@ Page-specific styles go in the component's `<style scoped>`.
 | Only | بس |
 | Room | أوضة |
 | Password | كلمة السر |
+| Stock in / Add stock | إدخال مخزون / ضيف مخزون |
+| Stock out / Withdraw | صرف المخزون / اسحب |
+| Opening stock | رصيد افتتاحي |
 
 - Don't translate backend parsing keyword lists (colour, merchant and command aliases). They aren't UI text.
 

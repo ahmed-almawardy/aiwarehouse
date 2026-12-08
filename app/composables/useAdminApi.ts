@@ -1,3 +1,4 @@
+import { ApiError } from '../utils/apiError'
 import type { AdminUser } from '../types/catalog'
 import { useAdminNotifications } from './useAdminNotifications'
 
@@ -67,7 +68,6 @@ export interface AdminDashboardStockAnalytics {
   products: Array<{
     product_id: string
     product_name: string
-    sku: string | null
     received: number
     sold: number
     merchant_count: number
@@ -76,7 +76,6 @@ export interface AdminDashboardStockAnalytics {
   product_merchants: Array<{
     product_id: string
     product_name: string
-    sku: string | null
     merchant_id: string | null
     merchant_name: string
     received: number
@@ -99,6 +98,14 @@ export interface AdminDashboardStockAnalytics {
   }>
 }
 
+/** One merchant's own code for a variant (prop_merchant_sku row). */
+export interface MerchantSku {
+  id?: string
+  sku: string
+  merchant_id: string
+  merchant_name?: string | null
+}
+
 export interface ProductPropBatch {
   id: string
   price: string
@@ -112,6 +119,8 @@ export interface ProductPropBatch {
   allocated_quantity?: number
   unassigned_quantity?: number
   merchant_from?: string | null
+  sku?: string | null
+  merchant_skus?: MerchantSku[]
   created_at: string | null
   updated_at: string | null
   merchant_stocks: Array<{ merchant_id: string; merchant_name: string | null; quantity: number }>
@@ -126,17 +135,11 @@ export interface AdminProductImage {
 
 export interface AdminProduct {
   id: string
-  sku: string | null
   brand: string | null
   name: string
   description: string | null
-  color_name: string | null
-  color_hex: string | null
   description_ar?: string | null
   description_en?: string | null
-  price: string
-  currency: string
-  quantity: number
   status: string
   merchant_id: string | null
   merchant_from: string | null
@@ -146,6 +149,16 @@ export interface AdminProduct {
   barcode_image: string | null
   images: AdminProductImage[]
   product_props: ProductPropBatch[]
+  /** Summaries derived from the variants (the newest variant for price/colour). */
+  price?: string
+  currency?: string
+  color_name?: string | null
+  color_hex?: string | null
+  sku?: string | null
+  /** Units across all variants; `quantity` is the part not yet allocated to a merchant. */
+  total_quantity?: number
+  allocated_quantity?: number
+  quantity?: number
   inventory_value?: string | null
   inventory_value_currency?: string | null
   inventory_value_by_currency?: Array<{ currency: string; amount: string }>
@@ -162,7 +175,7 @@ export interface BatchWithdrawal {
   product_id: string | null
   product_prop_id: string | null
   product_name: string
-  product_sku: string | null
+  product_sku?: string | null
   merchant_id: string
   merchant_name: string | null
   movement_type: string
@@ -188,6 +201,52 @@ export interface BatchWithdrawalsResponse {
   offset: number
   has_more: boolean
   totals: Array<{ currency: string; quantity: number; amount: string }>
+}
+type CurrencyAmount = { currency: string; amount: string }
+/** Dashboard cards for one filter: products up to the end date, values, and (Admin/Dev) accounts. */
+export interface AdminDashboardSummary {
+  range: { start_date: string; end_date: string }
+  products: { total: number; new_in_period: number; in_stock: number; sold_out: number }
+  inventory_value_by_currency: CurrencyAmount[]
+  received_value_by_currency: CurrencyAmount[]
+  users?: { total: number; new_in_period: number; admins: number; developers: number; moderators: number; normal: number }
+}
+
+/** One stock-in (Received from merchants): opening stock, stock added on Stock In, or a quantity correction. */
+export interface MerchantReceipt {
+  id: string
+  receipt_type: 'initial' | 'stock_in' | 'adjustment'
+  product_id: string | null
+  product_prop_id: string | null
+  product_name: string
+  brand: string | null
+  merchant_id: string | null
+  merchant_name: string | null
+  sku: string | null
+  /** Signed: a correction can be negative. */
+  quantity: number
+  unit_price: string
+  total: string
+  currency: string
+  color_name: string | null
+  color_hex: string | null
+  description: string | null
+  variant_quantity_before: number
+  variant_quantity_after: number
+  /** The variant's quantity now (null once the variant is deleted). */
+  variant_quantity: number | null
+  note: string | null
+  photo_url: string | null
+  received_by: string | null
+  received_at: string | null
+}
+export interface MerchantReceiptsResponse {
+  items: MerchantReceipt[]
+  total: number
+  limit: number
+  offset: number
+  has_more: boolean
+  totals: Array<{ currency: string; receipts: number; quantity: number; amount: string }>
 }
 export interface AdminMerchant {
   id: string
@@ -229,7 +288,34 @@ export interface AdminProductsResponse {
   has_more: boolean
 }
 
-interface ErrorBody { detail?: string; message?: string }
+/** POST /api/v1/products/inventory: a product with its variants; every field is required. */
+export interface InventoryVariantPayload {
+  price: string
+  quantity: number
+  color_name: string
+  color_hex: string
+  currency: string
+  description: string
+  merchant_skus: Array<{ merchant_id: string; sku: string }>
+}
+export interface InventoryProductPayload {
+  name: string
+  brand: string
+  description: string
+  variants: InventoryVariantPayload[]
+}
+
+interface ErrorBody { detail?: string | Array<{ msg?: string; loc?: Array<string | number> }> | { message?: string; code?: string }; message?: string }
+
+/** FastAPI returns a string, or a list of validation errors (422). */
+function errorText(body: ErrorBody, fallback: string): string {
+  if (typeof body.detail === 'string') return body.detail
+  if (Array.isArray(body.detail) && body.detail.length) {
+    return body.detail.map(item => item.msg?.replace(/^Value error, /, '') || fallback).join(' · ')
+  }
+  if (body.detail && typeof body.detail === 'object' && 'message' in body.detail && body.detail.message) return body.detail.message
+  return body.message || fallback
+}
 
 export function useAdminApi() {
   const config = useRuntimeConfig()
@@ -265,7 +351,7 @@ export function useAdminApi() {
       )
     }
     const data = await response.json().catch(() => ({})) as T & ErrorBody
-    if (!response.ok) throw new Error(data.detail || data.message || `Request failed (${response.status})`)
+    if (!response.ok) throw new ApiError(errorText(data, `Request failed (${response.status})`), { status: response.status, detail: data.detail })
     return data
   }
 
@@ -323,6 +409,14 @@ export function useAdminApi() {
     return request<AdminDashboardStockAnalytics>(`/api/v1/admin/dashboard/stock-analytics?${query.toString()}`)
   }
 
+  /** Every dashboard card for the dashboard filter (Cairo dates; user counts only for Admin/Dev). */
+  function getDashboardSummary(params: { startDate: string; endDate: string; merchantId?: string | null; productId?: string | null }) {
+    return realtimeRequest<AdminDashboardSummary>('dashboard.summary', {
+      start_date: params.startDate, end_date: params.endDate,
+      merchant_id: params.merchantId || undefined, product_id: params.productId || undefined,
+    })
+  }
+
   function getProducts(params: { search?: string; stockStatus?: string; limit?: number; offset?: number }) {
     return realtimeRequest<AdminProductsResponse>('products.list', {
       search: params.search?.trim() || undefined,
@@ -335,26 +429,37 @@ export function useAdminApi() {
   function createProduct(payload: {
     name: string
     brand?: string | null
-    sku?: string | null
     description?: string | null
     merchant_id?: string | null
-    color_name: string
-    color_hex: string
-    price: string
-    quantity: number
-    currency?: string
     batches?: Array<{
       quantity: number
       color_name: string
       color_hex: string
       price?: string
       description?: string | null
+      merchant_skus?: Array<{ merchant_id: string; sku: string }>
     }>
   }) {
-    return realtimeRequest<{ product: AdminProduct; created_batch_ids?: string[] }>('products.create', payload as unknown as Record<string, unknown>)
+    return realtimeRequest<{ product: AdminProduct }>('products.create', payload as unknown as Record<string, unknown>)
   }
 
-  function updateProduct(productId: string, payload: { name?: string; brand?: string | null; sku?: string | null; description?: string | null; color_name?: string; color_hex?: string; price?: string; currency?: string; product_prop_id?: string; status?: string; merchant_id?: string | null; }) {
+  /** The product that already uses this name + brand (a product can't be added twice), or null. */
+  function findProductIdentity(name: string, brand: string, excludeId?: string) {
+    const query = new URLSearchParams({ name, brand })
+    if (excludeId) query.set('exclude_id', excludeId)
+    return request<{ product: AdminProduct | null }>(`/api/v1/products/identity?${query}`)
+  }
+
+  /** Add Inventory: product, variants, merchant SKUs and photos in one transaction (multipart HTTP). */
+  function createInventoryProduct(payload: InventoryProductPayload, productPhoto: File, variantPhotos: File[]) {
+    const form = new FormData()
+    form.append('payload', JSON.stringify(payload))
+    form.append('product_photo', productPhoto)
+    for (const photo of variantPhotos) form.append('variant_photos', photo)
+    return request<{ product: AdminProduct; created_batch_ids: string[] }>('/api/v1/products/inventory', { method: 'POST', body: form })
+  }
+
+  function updateProduct(productId: string, payload: { name?: string; brand?: string | null;  description?: string | null; color_name?: string; color_hex?: string; price?: string; currency?: string; product_prop_id?: string; status?: string; merchant_id?: string | null; }) {
     return realtimeRequest<{ product: AdminProduct }>('products.update', { product_id: productId, ...payload })
   }
 
@@ -386,11 +491,11 @@ export function useAdminApi() {
     return realtimeRequest<{ movement: Record<string, unknown>; product: AdminProduct }>('products.receive_stock', { product_id: productId, ...payload })
   }
 
-  function createProductProp(productId: string, payload: { price: string; quantity: number; color_name?: string; color_hex?: string; currency?: string; note?: string; description?: string | null }) {
+  function createProductProp(productId: string, payload: { price: string; quantity: number; color_name?: string; color_hex?: string; currency?: string; note?: string; description?: string | null; merchant_skus?: Array<{ merchant_id: string; sku: string }> }) {
     return realtimeRequest<{ product_prop: ProductPropBatch; product: AdminProduct }>('products.create_batch', { product_id: productId, ...payload })
   }
 
-  function updateProductProp(productId: string, propId: string, payload: { price?: string; color_name?: string; color_hex?: string; currency?: string; quantity?: number; description?: string }) {
+  function updateProductProp(productId: string, propId: string, payload: { price?: string; color_name?: string; color_hex?: string; currency?: string; quantity?: number; description?: string; merchant_skus?: Array<{ merchant_id: string; sku: string }> }) {
     return realtimeRequest<{ product_prop: ProductPropBatch; product: AdminProduct }>('products.update_batch', { product_id: productId, product_prop_id: propId, ...payload })
   }
 
@@ -401,6 +506,18 @@ export function useAdminApi() {
 
   function withdrawBatch(productId: string, propId: string, payload: { merchant_id: string; quantity?: number; note?: string }) {
     return realtimeRequest<{ withdrawal: BatchWithdrawal; product: AdminProduct }>('products.withdraw_batch', { product_id: productId, product_prop_id: propId, ...payload })
+  }
+
+  /** Stock In: add units to one variant from one of its merchants (price defaults to the variant price). */
+  function stockInVariant(productId: string, propId: string, payload: { merchant_id: string; quantity: number; unit_price?: string; note?: string }) {
+    return realtimeRequest<{ receipt: MerchantReceipt; product: AdminProduct }>('products.stock_in', { product_id: productId, product_prop_id: propId, ...payload })
+  }
+
+  function getReceipts(params: { search?: string; merchantId?: string; limit?: number; offset?: number } = {}) {
+    return realtimeRequest<MerchantReceiptsResponse>('products.receipts', {
+      search: params.search || undefined, merchant_id: params.merchantId || undefined,
+      limit: params.limit ?? 25, offset: params.offset ?? 0,
+    })
   }
 
   function getWithdrawals(params: { search?: string; merchantId?: string; limit?: number; offset?: number } = {}) {
@@ -416,7 +533,7 @@ export function useAdminApi() {
       method: 'POST', credentials: 'include', body: form
     })
     const data = await response.json().catch(() => ({})) as ErrorBody
-    if (!response.ok) throw new Error(data.detail || data.message || `Image upload failed (${response.status})`)
+    if (!response.ok) throw new Error(errorText(data, `Image upload failed (${response.status})`))
     return data
   }
 
@@ -427,7 +544,7 @@ export function useAdminApi() {
       method: 'POST', credentials: 'include', body: form
     })
     const data = await response.json().catch(() => ({})) as ErrorBody
-    if (!response.ok) throw new Error(data.detail || data.message || `Batch photo upload failed (${response.status})`)
+    if (!response.ok) throw new Error(errorText(data, `Batch photo upload failed (${response.status})`))
     return data as { product_id: string; product_prop_id: string; photo_url: string }
   }
 
@@ -454,5 +571,5 @@ export function useAdminApi() {
     }
   }
 
-  return { apiUrl, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getProducts, createProduct, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, copyBatches, withdrawBatch, getWithdrawals, uploadProductImage, uploadProductBatchImage, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
+  return { apiUrl, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getDashboardSummary, getProducts, createProduct, createInventoryProduct, findProductIdentity, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, copyBatches, withdrawBatch, stockInVariant, getWithdrawals, getReceipts, uploadProductImage, uploadProductBatchImage, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
 }

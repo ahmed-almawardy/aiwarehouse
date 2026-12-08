@@ -170,11 +170,21 @@ def test_relative_stock_delta_validates_bounds():
         apply_quantity_delta(150, 0)
 
 
+def _product(name: str, *, price: str, quantity: int) -> Product:
+    """A product with one variant; price and quantity live on the variant since revision 0f1a5cedf60d."""
+    now = datetime.now(timezone.utc)
+    product = Product(id=uuid4(), name=name, status="active", created_at=now, updated_at=now)
+    product.images, product.barcodes = [], []
+    product._seed = (Decimal(price), quantity)
+    return product
+
+
 class FakeAsyncSession:
     def __init__(self, product):
         self.product = product
+        price, quantity = product._seed
         self.prop = ProductProp(
-            id=uuid4(), product_id=product.id, price=product.price, quantity=product.quantity,
+            id=uuid4(), product_id=product.id, price=price, quantity=quantity,
             color_name="Black", color_hex="#000000", currency="EGP",
             created_at=product.created_at, updated_at=product.updated_at,
         )
@@ -199,13 +209,7 @@ class FakeAsyncSession:
 
 @pytest.mark.asyncio
 async def test_product_service_requires_merchant_for_stock_change():
-    product = Product(
-        id=uuid4(), name="Motorcycle", sku="MOTO-001",
-        price=Decimal("133.00"), quantity=150, status="active",
-        created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc),
-    )
-    product.images = []
-    product.barcodes = []
+    product = _product("Motorcycle", price="133.00", quantity=150)
     session = FakeAsyncSession(product)
 
     with pytest.raises(ValueError, match="Select a merchant"):
@@ -213,99 +217,28 @@ async def test_product_service_requires_merchant_for_stock_change():
             session, str(product.id), actor_role="admin", quantity_delta=500,
         )
 
-    assert product.quantity == 150
+    assert session.prop.quantity == 150
     assert session.commits == 0
 
 
 @pytest.mark.asyncio
-async def test_product_service_increases_existing_price_under_row_lock():
-    product = Product(
-        id=uuid4(), name="Television", sku="TV-001",
-        price=Decimal("452.00"), quantity=244, status="active",
-        created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc),
-    )
-    product.images = []
-    product.barcodes = []
+@pytest.mark.parametrize("price_delta", [Decimal("50.00"), Decimal("-25.00")])
+async def test_product_service_never_changes_a_batch_price_from_chat(price_delta):
+    product = _product("Television", price="452.00", quantity=244)
     session = FakeAsyncSession(product)
 
-    updated = await update_product_price_quantity(
-        session,
-        str(product.id),
-        actor_role="admin",
-        price_delta=Decimal("50.00"),
-    )
+    with pytest.raises(ValueError, match="cannot change a batch price"):
+        await update_product_price_quantity(session, str(product.id), actor_role="admin", price_delta=price_delta)
 
-    assert updated.price == Decimal("502.00")
-    assert session.commits == 1
-    assert session.statements[0]._for_update_arg is not None
+    assert session.prop.price == Decimal("452.00")
+    assert session.commits == 0
 
 
-@pytest.mark.asyncio
-async def test_screenshot_price_request_updates_452_to_502_and_reports_success():
-    command = parse_explicit_product_command(
-        "increase price with 50", default_currency="EGP"
-    )
+def test_screenshot_price_request_is_parsed_as_a_relative_price_change():
+    command = parse_explicit_product_command("increase price with 50", default_currency="EGP")
     assert command is not None
-
-    product = Product(
-        id=uuid4(), name="Television", sku="TV-001",
-        price=Decimal("452.00"), quantity=244, status="active",
-        created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc),
-    )
-    product.images = []
-    product.barcodes = []
-    session = FakeAsyncSession(product)
-    updated = await update_product_price_quantity(
-        session,
-        str(product.id),
-        actor_role="admin",
-        price=command["price"],
-        price_delta=command["price_delta"],
-        quantity=command["quantity"],
-        quantity_delta=command["quantity_delta"],
-    )
-
-    response_result = {
-        "type": "image_match",
-        "relation": "score_threshold_match",
-        "products": [{
-            "name": updated.name,
-            "price": format(updated.price, ".2f"),
-            "currency": "EGP",
-            "quantity": updated.quantity,
-        }],
-        "catalog_update": {
-            "status": "updated",
-            "updated_fields": ["price"],
-            "price_before": "452.00",
-            "price_delta": str(command["price_delta"]),
-            "price_after": format(updated.price, ".2f"),
-        },
-    }
-    reply = format_catalog_update_message(response_result)
-
-    assert updated.price == Decimal("502.00")
-    assert session.commits == 1
-    assert session.statements[0]._for_update_arg is not None
-    assert "تم تحديث Television بنجاح" in reply
-    assert "502.00 EGP" in reply
-
-
-@pytest.mark.asyncio
-async def test_product_service_rejects_price_decrease_below_zero_without_commit():
-    product = Product(
-        id=uuid4(), name="Television", price=Decimal("20.00"), quantity=1,
-        status="active", created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc),
-    )
-    session = FakeAsyncSession(product)
-
-    with pytest.raises(ValueError, match="cannot be negative"):
-        await update_product_price_quantity(
-            session, str(product.id), actor_role="admin", price_delta=Decimal("-25.00")
-        )
-
-    assert product.price == Decimal("20.00")
-    assert session.commits == 0
+    assert command["price_delta"] == Decimal("50.00")
+    assert command["price"] is None and command["quantity"] is None
 
 
 def test_updated_image_match_message_reports_relative_price_change():
@@ -330,11 +263,7 @@ def test_updated_image_match_message_reports_relative_price_change():
 
 @pytest.mark.asyncio
 async def test_product_service_rejects_stock_change_without_receiving_merchant():
-    product = Product(
-        id=uuid4(), name="Motorcycle", price=Decimal("133.00"), quantity=150,
-        status="active", created_at=datetime.now(timezone.utc),
-        updated_at=datetime.now(timezone.utc),
-    )
+    product = _product("Motorcycle", price="133.00", quantity=150)
     session = FakeAsyncSession(product)
 
     with pytest.raises(ValueError, match="Select a merchant"):
@@ -342,17 +271,13 @@ async def test_product_service_rejects_stock_change_without_receiving_merchant()
             session, str(product.id), actor_role="admin", quantity_delta=-151,
         )
 
-    assert product.quantity == 150
+    assert session.prop.quantity == 150
     assert session.commits == 0
 
 
 @pytest.mark.asyncio
 async def test_product_service_rejects_read_only_role():
-    product = Product(
-        id=uuid4(), name="Motorcycle", price=Decimal("133.00"), quantity=150,
-        status="active", created_at=datetime.now(timezone.utc),
-        updated_at=datetime.now(timezone.utc),
-    )
+    product = _product("Motorcycle", price="133.00", quantity=150)
     session = FakeAsyncSession(product)
 
     with pytest.raises(PermissionError):
@@ -409,13 +334,7 @@ async def test_screenshot_update_request_is_parsed_but_requires_merchant_before_
     command = parse_explicit_product_command(
         "حدّث الكمية لتكون أكثر بـ 500", default_currency="EGP"
     )
-    product = Product(
-        id=uuid4(), name="New Product", sku="MOTO-NEW",
-        price=Decimal("133.00"), quantity=150, status="active",
-        created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc),
-    )
-    product.images = []
-    product.barcodes = []
+    product = _product("New Product", price="133.00", quantity=150)
     session = FakeAsyncSession(product)
 
     assert command["quantity_delta"] == 500
@@ -425,7 +344,7 @@ async def test_screenshot_update_request_is_parsed_but_requires_merchant_before_
             price=command["price"], quantity=command["quantity"],
             quantity_delta=command["quantity_delta"],
         )
-    assert product.quantity == 150
+    assert session.prop.quantity == 150
     assert session.commits == 0
 
 
@@ -494,17 +413,11 @@ def test_common_product_color_names_resolve_to_stable_hex_values():
 
 @pytest.mark.asyncio
 async def test_stock_command_with_price_and_color_selects_matching_batch_without_mutating_it(monkeypatch):
-    from app.models.entities import Product
     from app.services import catalog, inventory
-    from datetime import datetime, timezone
     from decimal import Decimal
     from uuid import uuid4
 
-    now = datetime.now(timezone.utc)
-    product = Product(
-        id=uuid4(), name="Samsung TV", sku="TV-SAM-1", price=Decimal("850.00"),
-        quantity=8, status="active", created_at=now, updated_at=now,
-    )
+    product = _product("Samsung TV", price="850.00", quantity=8)
     target_prop_id = uuid4()
     target = type("Batch", (), {
         "id": target_prop_id, "product_id": product.id, "price": Decimal("550.00"),
@@ -551,17 +464,10 @@ async def test_stock_command_with_price_and_color_selects_matching_batch_without
 
 @pytest.mark.asyncio
 async def test_stock_command_with_no_batch_attributes_uses_fifo_without_prop_id(monkeypatch):
-    from app.models.entities import Product
     from app.services import catalog, inventory
-    from datetime import datetime, timezone
-    from decimal import Decimal
     from uuid import uuid4
 
-    now = datetime.now(timezone.utc)
-    product = Product(
-        id=uuid4(), name="Samsung TV", sku="TV-SAM-2", price=Decimal("850.00"),
-        quantity=3, status="active", created_at=now, updated_at=now,
-    )
+    product = _product("Samsung TV", price="850.00", quantity=3)
     captured = {}
 
     class Session:
@@ -596,17 +502,10 @@ async def test_stock_command_with_no_batch_attributes_uses_fifo_without_prop_id(
 
 @pytest.mark.asyncio
 async def test_stock_command_with_unmatched_price_color_is_rejected_without_commit(monkeypatch):
-    from app.models.entities import Product
     from app.services import catalog, inventory
-    from datetime import datetime, timezone
-    from decimal import Decimal
     from uuid import uuid4
 
-    now = datetime.now(timezone.utc)
-    product = Product(
-        id=uuid4(), name="Samsung TV", sku="TV-SAM-3", price=Decimal("850.00"),
-        quantity=3, status="active", created_at=now, updated_at=now,
-    )
+    product = _product("Samsung TV", price="850.00", quantity=3)
 
     class Session:
         committed = False

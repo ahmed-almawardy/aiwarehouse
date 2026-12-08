@@ -72,14 +72,14 @@ if [[ "$MODE" == "rebuild" ]]; then
 fi
 
 echo "Starting PostgreSQL first..."
-"${COMPOSE[@]}" up -d postgres
+"${COMPOSE[@]}" up -d postgres --remove-orphans --renew-anon-volumes --force-recreate
 
 # Persistent PostgreSQL volumes retain the password from their original init.
 # Synchronize the aiw role with the current root .env password before the API/migrations start.
 python3 scripts/sync_postgres_password.py
 
 echo "Starting Qdrant and FastAPI..."
-"${COMPOSE[@]}" up -d qdrant api
+"${COMPOSE[@]}" up -d qdrant api --remove-orphans --renew-anon-volumes --force-recreate
 
 echo "Waiting for FastAPI health endpoint at http://127.0.0.1:8000/health ..."
 if ! python3 <<'PY'

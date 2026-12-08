@@ -1,134 +1,99 @@
-node_modules/
-.nuxt/
-.output/
-.dist/
+# CatalogAI: what Git must never track (secrets, dependencies, builds, local data, test output).
+# backend/, loadtests/ and mobile/catalogai_mobile/ add their own rules in their own .gitignore.
+
+# ── Secrets ───────────────────────────────────────────────────────────────
+# Real environment files hold passwords, JWT secrets and API keys. Only the templates are committed.
 .env
-.env.local
-.DS_Store
-*.log
-
-backend/.env
-backend/.venv/
-backend/data/media/**
-backend/data/private_uploads/**
-backend/data/barcodes/**
-
-# Local catalog data, model/vector caches, uploads, and test output
-backend/data/**
-!backend/data/.gitkeep
-playwright-report/
-test-results/
-newman-results.xml
-
-# TLS private keys and generated local certificates (never commit credentials).
+.env.*
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.*.example
+!**/.env.template
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+key.properties
+# TLS private keys and generated local certificates
 deploy/nginx/certs/local/*
 !deploy/nginx/certs/local/README.md
 !deploy/nginx/certs/local/.gitkeep
 
-
-# ==========================================
-# Environment variables and secrets
-# ==========================================
-.env.*
-!.env.example
-!.env.template
-
-# ==========================================
-# Frontend - Nuxt / Vue / Node
-# ==========================================
-dist/
+# ── Frontend: Nuxt 4 / Bun ────────────────────────────────────────────────
+node_modules/
+.nuxt/
+.output/
 .nitro/
+.data/
 .cache/
 .vite/
-coverage/
-.nyc_output/
-
-# Package manager logs
+/dist/
+*.tsbuildinfo
+.eslintcache
 npm-debug.log*
 yarn-debug.log*
+yarn-error.log*
 pnpm-debug.log*
-lerna-debug.log*
+bun-debug.log*
 
-# TypeScript
-*.tsbuildinfo
-
-# ==========================================
-# Backend - Python / FastAPI
-# ==========================================
+# ── Backend: Python / FastAPI (details in backend/.gitignore) ─────────────
 __pycache__/
 *.py[cod]
 *$py.class
-
-# Virtual environments
 .venv/
 venv/
-env/
-ENV/
-
-# Python packaging
-build/
 *.egg-info/
 .eggs/
-wheels/
-pip-wheel-metadata/
-
-# Testing and coverage
 .pytest_cache/
+.mypy_cache/
+.dmypy.json
+.ruff_cache/
 .coverage
 .coverage.*
 htmlcov/
 .tox/
 .nox/
 
-# Type checking and linting
-.mypy_cache/
-.dmypy.json
-.pyre/
-.ruff_cache/
+# ── Tests and load tests ──────────────────────────────────────────────────
+playwright-report/
+test-results/
+blob-report/
+newman-results.xml
+coverage/
+.nyc_output/
+loadtests/results/
+# Machine-specific Playwright runs (live credentials, local ports)
+playwright.local.config.ts
+tests/e2e/*.local.spec.ts
 
-# ==========================================
-# Database and local data
-# ==========================================
+# ── Local databases, archives and logs ────────────────────────────────────
 *.sqlite
 *.sqlite3
 *.db
-
-# Uploads and generated media
-uploads/
-media/
-storage/
-generated/
-
-# ==========================================
-# IDEs and operating systems
-# ==========================================
-.idea/
-.vscode/
-.data/
-.jbeval/
-*.swp
-*.swo
-*~
-Thumbs.db
-
-# ==========================================
-# Docker / local development
-# ==========================================
-docker-compose.override.yml
+*.dump
+*.zip
+*.tar
+*.tar.gz
+*.log
 logs/
 tmp/
 temp/
 
+# ── Docker / local development ────────────────────────────────────────────
+docker-compose.override.yml
+compose.override.yml
 
-# Keep safe backend environment templates in Git
-!backend/.env.cloudflare.example
-!backend/.env.example
-!backend/.env.production.example
-
-
-# Cython build output (compiled from app/speedups/*.py by backend/setup_speedups.py)
-backend/build/
-backend/app/speedups/*.c
-backend/app/speedups/*.so
-backend/app/speedups/*.pyd
-backend/app/speedups/*.html
+# ── Editors and operating systems ─────────────────────────────────────────
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.jbeval/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini

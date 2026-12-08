@@ -9,11 +9,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user
 from app.core.config import settings
-from app.core.security import SESSION_TTL, hash_password, verify_password, decode_access_claims
+from app.core.security import SESSION_TTL, decode_access_claims, hash_password_async, verify_password_async
 from app.core.account_sessions import get_or_create_account_token
 from app.db.session import get_db
 from app.models.entities import AccountSession, AdminNotification, User
-from app.schemas.auth import Credentials, RegistrationRequest, UserView
+from app.schemas import (Credentials, RegistrationRequest, UserView)
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
 
@@ -41,8 +41,8 @@ async def register(data: RegistrationRequest, db: AsyncSession = Depends(get_db)
     # Public registration never creates a session. A superadmin must review and
     # activate the account before it can authenticate or call protected APIs.
     user = User(
-        email=email, phone=phone, password_hash=hash_password(data.password),
-        role=data.role, is_superadmin=data.is_superadmin, is_active=data.is_active,
+        email=email, phone=phone, password_hash=await hash_password_async(data.password),
+        role="normal", is_superadmin=False, is_active=False,
     )
     db.add(user)
     try:
@@ -89,7 +89,7 @@ async def register(data: RegistrationRequest, db: AsyncSession = Depends(get_db)
 @router.post("/login", response_model=UserView)
 async def login(data: Credentials, response: Response, db: AsyncSession = Depends(get_db)):
     user = await db.scalar(select(User).where(User.email == str(data.email).lower()))
-    if not user or not user.password_hash or not verify_password(data.password, user.password_hash):
+    if not await verify_password_async(data.password, user.password_hash if user else None) or user is None:
         raise HTTPException(status_code=401, detail="Incorrect email or password")
     if not bool(user.is_active):
         raise HTTPException(

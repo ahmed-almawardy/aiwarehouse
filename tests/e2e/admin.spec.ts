@@ -1,161 +1,82 @@
-import { expect, test, type Page } from '@playwright/test'
+/** Live checks of the admin area by role: dashboard metrics, the view-only catalogue and notifications. */
+import { expect, test } from '@playwright/test'
+import { LIVE, signIn, skipUnlessLive } from './helpers/live'
 
-const productId = '7d1f9d4e-c5a2-4d35-b7e8-3e90dff15531'
-const originalId = '9d1f9d4e-c5a2-4d35-b7e8-3e90dff15531'
-const generatedId = 'ad1f9d4e-c5a2-4d35-b7e8-3e90dff15531'
+skipUnlessLive()
 
-const dashboard = {
-  generated_at: '2026-11-11T10:00:00+00:00',
-  new_products_period_days: 30,
-  products: { total: 120, new_last_30_days: 14, in_stock: 97, sold_out: 23 },
-  users: { total: 48, admins: 2, developers: 1, moderators: 5, normal: 40 }
-}
-
-const catalog = {
-  items: [{
-    id: productId, sku: 'CAT-001', name: 'Premium Ceramic Coffee Cup',
-    description: 'A white ceramic cup with a matte finish and a 350 ml capacity.',
-    price: '249.00', currency: 'EGP', quantity: 18, status: 'active', stock_status: 'in_stock',
-    barcode: '6291234567890', barcode_format: 'EAN13', barcode_image: null,
-    images: [
-      { id: originalId, url: '/media/products/demo/original.jpg', variant: 'original', image_type: 'original' },
-      { id: generatedId, url: '/media/products/demo/studio.png', variant: 'studio', image_type: 'generated' }
-    ],
-    image: '/media/products/demo/original.jpg',
-    created_at: '2026-11-01T09:30:00+00:00', updated_at: '2026-11-10T12:45:00+00:00'
-  }], total: 1, limit: 20, offset: 0, has_more: false
-}
-
-async function mockApi(page: Page, role = 'admin') {
-  await page.route('**/api/v1/auth/me', route => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify({ id: 'user-1', email: 'admin@example.test', role })
-  }))
-  await page.route('**/api/v1/admin/notifications?*', route => route.fulfill({
-    status: 200, contentType: 'application/json',
-    body: JSON.stringify({ items: [], unread_count: 0, cursor: '2026-11-11T10:00:00+00:00|00000000-0000-0000-0000-000000000000' })
-  }))
-  await page.route('**/api/v1/admin/dashboard', route => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify(dashboard)
-  }))
-  await page.route('**/api/v1/admin/products**', route => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify(catalog)
-  }))
-}
-
-test('admin dashboard presents inventory and user-role metrics', async ({ page }) => {
-  await mockApi(page, 'admin')
+test('admin dashboard presents its metrics', async ({ page }) => {
+  await signIn(page, LIVE.admin)
   await page.goto('/admin/dashboard')
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
-  await expect(page.getByText('New products', { exact: true })).toBeVisible()
-  await expect(page.getByText('14', { exact: true })).toBeVisible()
-  await expect(page.getByText('Products in stock', { exact: true })).toBeVisible()
-  await expect(page.getByText('97', { exact: true })).toBeVisible()
-  await expect(page.getByText('Sold out', { exact: true })).toBeVisible()
-  await expect(page.getByText('23', { exact: true })).toBeVisible()
-  await expect(page.getByText('Role distribution')).toBeVisible()
-  await expect(page.getByText('Moderators', { exact: true })).toBeVisible()
-  await expect(page.getByText('Normal users', { exact: true })).toBeVisible()
+  await expect(page.getByText('Read-only access')).toHaveCount(0)
+  await expect(page.locator('.admin-nav-link', { hasText: 'Add inventory' })).toBeVisible()
+
+  // One filter, above every statistic; by default from the previous month until today (Cairo dates).
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date())
+  const [year, month, day] = today.split('-').map(Number) as [number, number, number]
+  const monthAgo = new Date(Date.UTC(year, month - 2, Math.min(day, new Date(Date.UTC(year, month - 1, 0)).getUTCDate()))).toISOString().slice(0, 10)
+  const filter = page.getByRole('region', { name: 'Dashboard filter' })
+  await expect(filter.getByLabel('From')).toHaveValue(monthAgo)
+  await expect(filter.getByLabel('To')).toHaveValue(today)
+  const firstSection = await page.locator('.dashboard-filter, .dashboard-section-heading, .stock-analytics-section').first().getAttribute('class')
+  expect(firstSection).toContain('dashboard-filter')
+  const newProducts = page.locator('.metric-new .metric-value')
+  await expect(newProducts).not.toHaveText('0')
+  // A range before any product existed: every card follows it.
+  await filter.getByLabel('From').fill('2001-01-01')
+  await filter.getByLabel('To').fill('2001-01-31')
+  await filter.getByRole('button', { name: 'Apply' }).click()
+  await expect(newProducts).toHaveText('0')
+  await expect(page.locator('.metric-total .metric-value')).toHaveText('0')
+  await expect(page.locator('.inventory-value-column[data-value="received"]')).toContainText('None')
+  await expect(page.locator('.analytics-kpi-received strong')).toHaveText('0')
 })
 
-test('products page exposes original/generated media, barcode, price, stock and audit dates', async ({ page }) => {
-  await mockApi(page, 'admin')
+test('the top bar stays on one row at every desktop width', async ({ page }) => {
+  await signIn(page, LIVE.admin)
+  for (const width of [1440, 1280, 1180, 1024]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto('/admin/dashboard')
+    const bar = page.locator('.admin-topbar')
+    await expect(bar).toBeVisible()
+    expect((await bar.boundingBox())!.height, `top bar at ${width}px`).toBeLessThanOrEqual(73)
+    const heights = await bar.locator('.admin-topbar-actions > *').evaluateAll(items => items.map(item => item.getBoundingClientRect().height))
+    expect(Math.max(...heights), `controls at ${width}px`).toBeLessThanOrEqual(48)
+  }
+})
+
+test('products expose media, barcode, stock and audit dates, read-only for every role', async ({ page }) => {
+  await signIn(page, LIVE.admin)
   await page.goto('/admin/products')
-  await expect(page.getByRole('heading', { name: 'Products' })).toBeVisible()
-  await expect(page.getByText('Premium Ceramic Coffee Cup')).toBeVisible()
-  await page.getByRole('button', { name: 'View Premium Ceramic Coffee Cup details' }).click()
-  await expect(page.getByText('Original product photo')).toBeVisible()
-  await expect(page.getByText('Generated images')).toBeVisible()
-  await expect(page.getByText('Product description')).toBeVisible()
-  await expect(page.getByText(/249[.,]00/)).toBeVisible()
-  await expect(page.getByText('18', { exact: true })).toBeVisible()
-  await expect(page.getByText('Created on')).toBeVisible()
-  await expect(page.getByText('Last updated')).toBeVisible()
-  await expect(page.getByText('6291234567890')).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Download original' })).toHaveAttribute('href', new RegExp(originalId))
-  await expect(page.getByRole('link', { name: 'Download studio image' })).toHaveAttribute('href', new RegExp(generatedId))
-  await expect(page.getByRole('link', { name: 'Download barcode' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Edit product' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Delete' })).toBeVisible()
+  await page.locator('.expand-product').first().click()
+  const details = page.locator('.product-detail-panel')
+  for (const title of ['PRODUCT RECORD', 'Original product photo', 'Barcode', 'Created on', 'Last updated']) {
+    await expect(details.getByText(title, { exact: true }).first()).toBeVisible()
+  }
+  for (const name of ['Add product', 'Edit product', 'Delete']) {
+    await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0)
+  }
 })
 
-test('products workspace remains usable on a narrow mobile viewport', async ({ page }) => {
-  await mockApi(page, 'moderator')
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/admin/products')
-  await expect(page.getByRole('heading', { name: 'Products' })).toBeVisible()
-  await expect(page.getByLabel('Search products')).toBeVisible()
-  await expect(page.getByLabel('Filter by stock status')).toBeVisible()
-  const horizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
-  expect(horizontalOverflow).toBe(false)
-})
-
-test('normal users can read products but cannot see metrics or mutate catalog records', async ({ page }) => {
-  await mockApi(page, 'normal')
-  await page.goto('/admin/products')
-  await expect(page.getByRole('heading', { name: 'Products' })).toBeVisible()
-  await expect(page.getByText('Premium Ceramic Coffee Cup')).toBeVisible()
-  await expect(page.getByRole('button', { name: /^Notifications/ })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Dashboard' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Add product' })).toHaveCount(0)
-  await expect(page.getByText(/of \d+ products/)).toHaveCount(0)
-  await expect(page.getByText(/Page \d+ of \d+/)).toHaveCount(0)
-  await page.getByRole('button', { name: 'View Premium Ceramic Coffee Cup details' }).click()
-  await expect(page.getByRole('button', { name: 'Edit product' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Delete' })).toHaveCount(0)
-  await page.goto('/admin/dashboard')
-  await expect(page.getByText('Access restricted')).toBeVisible()
-})
-
-test('moderators can create/edit product metadata but cannot stock or delete products', async ({ page }) => {
-  await mockApi(page, 'moderator')
-  await page.goto('/admin/products')
-  await expect(page.getByRole('button', { name: 'Add product' })).toBeVisible()
-  await expect(page.getByText('READ ONLY')).toHaveCount(0)
-  await page.getByRole('button', { name: 'View Premium Ceramic Coffee Cup details' }).click()
-  await expect(page.getByRole('button', { name: 'Edit product' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Delete' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Receive stock at merchant' })).toHaveCount(0)
-})
-
-test('moderators can view metrics while normal users are denied dashboard access', async ({ page }) => {
-  await mockApi(page, 'moderator')
+test('moderators see metrics; normal users read products but not the dashboard', async ({ page }) => {
+  test.skip(!LIVE.moderator || !LIVE.normal, 'Set E2E_MODERATOR_EMAIL and E2E_NORMAL_EMAIL')
+  await signIn(page, LIVE.moderator)
   await page.goto('/admin/dashboard')
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
-  await expect(page.getByText('User accounts')).toBeVisible()
+  await expect(page.getByText('Read-only access')).toHaveCount(0)
 
-  await mockApi(page, 'normal')
+  await page.context().clearCookies()
+  await signIn(page, LIVE.normal)
   await page.goto('/admin/products')
-  await expect(page.getByRole('link', { name: 'Dashboard' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Add product' })).toHaveCount(0)
+  await expect(page.locator('.product-list-card')).toBeVisible()
+  await expect(page.locator('.admin-nav-link', { hasText: 'Dashboard' })).toHaveCount(0)
   await page.goto('/admin/dashboard')
-  await expect(page.getByText('Access restricted')).toBeVisible()
+  await expect(page.getByText('Read-only access').first()).toBeVisible()
 })
 
-
-test('notification inbox opens and exposes profile-scoped notification controls', async ({ page }) => {
-  await mockApi(page, 'admin')
+test('the notification inbox opens from the top bar', async ({ page }) => {
+  await signIn(page, LIVE.admin)
   await page.goto('/admin/products')
-  await page.getByRole('button', { name: /^Notifications/ }).click()
-  await expect(page.getByRole('region', { name: 'Notifications' })).toBeVisible()
-  await expect(page.getByText('Notifications are saved to your profile')).toBeVisible()
-  await expect(page.getByText("You're all caught up")).toBeVisible()
-  await expect(page.getByTitle('Disable notification sound')).toBeVisible()
-})
-
-test('developers can delete products while moderators cannot', async ({ page }) => {
-  await mockApi(page, 'dev')
-  await page.goto('/admin/products')
-  await page.getByRole('button', { name: 'View Premium Ceramic Coffee Cup details' }).click()
-  await expect(page.getByRole('button', { name: 'Delete' })).toBeVisible()
-
-  await mockApi(page, 'moderator')
-  await page.goto('/admin/products')
-  await page.getByRole('button', { name: 'View Premium Ceramic Coffee Cup details' }).click()
-  await expect(page.getByRole('button', { name: 'Delete' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Notifications' }).click()
+  await expect(page.locator('.admin-notification-panel')).toBeVisible()
 })

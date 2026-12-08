@@ -192,14 +192,8 @@ export interface AdminUser {
 export type ProductForm = {
   name: string
   brand: string
-  sku: string
   merchant: string
   description: string
-  price: string
-  currency: string
-  quantity: string
-  colorName: string
-  colorHex: string
 }
 
 
@@ -207,4 +201,24 @@ export interface EntityAutocompleteItem {
   id: string
   label: string
   description?: string
+}
+
+
+
+export interface ProductBatchDraft {
+  key: number
+  /** Set for a batch that already exists (product editor in edit mode); absent for a new batch. */
+  id?: string
+  /** Existing batches: units held by merchant balances (the quantity floor), current photo and the loaded values. */
+  allocated?: number
+  photoUrl?: string | null
+  original?: { quantity: number; colorName: string; colorHex: string; price: string; description: string }
+  // Vue's v-model on type="number" can produce numbers at runtime.
+  quantity: string | number
+  colorName: string
+  colorHex: string
+  price: string | number
+  priceManuallySet: boolean
+  description: string
+  photo: File | null
 }

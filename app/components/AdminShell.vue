@@ -2,10 +2,12 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   Bell, BellRing, ChartNoAxesCombined, CircleUserRound, LogOut,
-  PackageMinus, PackageSearch, ScrollText, ShieldCheck, Sparkles, Store, UserRound, Users, Volume2, VolumeX, X, MessageCircle
+  PackageMinus, PackageOpen, PackagePlus, PackageSearch, ScrollText, Truck, ShieldCheck, Sparkles, Store, UserRound, Users, Volume2, VolumeX, X, MessageCircle
 } from '@lucide/vue'
-import { ASSISTANT_PATH, canUseAssistant, canViewDashboard, landingPathFor } from '../utils/access'
-import { useAdminApi, type AdminCurrentUser } from '../composables/useAdminApi'
+import { ADD_INVENTORY_PATH, ASSISTANT_PATH, canManageInventory, canUseAssistant, canViewDashboard, landingPathFor } from '../utils/access'
+import { clearUserDrafts, useAutosave } from '../composables/useAutosave'
+import { useCurrentUser } from '../composables/useCurrentUser'
+import { useAdminApi } from '../composables/useAdminApi'
 import { useAdminNotifications, type AdminNotification } from '../composables/useAdminNotifications'
 import AppPreferencesControl from './AppPreferencesControl.vue'
 import { useAppPreferences } from '../composables/useAppPreferences'
@@ -15,14 +17,15 @@ import InternalChatPanel from './InternalChatPanel.vue'
 import CallDock from './CallDock.vue'
 
 const props = defineProps<{
-  active: 'dashboard' | 'products' | 'stock-out' | 'withdrawals' | 'merchants' | 'users'
+  active: 'dashboard' | 'products' | 'add-inventory' | 'stock-in' | 'stock-out' | 'withdrawals' | 'received' | 'merchants' | 'users' | 'test'
   title: string
   subtitle: string
 }>()
 
 const api = useAdminApi()
 const { t, intlLocale } = useAppPreferences()
-const user = ref<AdminCurrentUser | null>(null)
+const currentUser = useCurrentUser() // shared app-wide (useState); refreshed on every shell mount
+const user = currentUser.user
 const authState = ref<'loading' | 'ready' | 'denied'>('loading')
 const authMessage = ref('')
 const signOutBusy = ref(false)
@@ -32,6 +35,7 @@ const canOpenAssistant = computed(() => canUseAssistant(user.value?.role))
 const homePath = computed(() => (user.value ? landingPathFor(user.value.role) : '/'))
 const canUseProducts = computed(() => ['admin', 'dev', 'moderator', 'normal'].includes(user.value?.role || ''))
 const canManageMerchants = computed(() => ['admin', 'dev'].includes(user.value?.role || ''))
+const canAddInventory = computed(() => canManageInventory(user.value?.role))
 const canManageUsers = computed(() => ['admin', 'dev'].includes(user.value?.role || ''))
 const isReadOnly = computed(() => user.value?.role === 'normal')
 const notificationApi = useAdminNotifications()
@@ -42,12 +46,21 @@ const roleLabel = computed(() => t(user.value?.role ?? 'normal'))
 const isSuperadmin = computed(() => user.value?.role === 'admin' && user.value.is_superadmin === true)
 const approvalRequestId = ref<string | null>(null)
 const userReviewId = ref<string | null>(null)
+// An open review (product approval / new registration) is reopened after a page refresh; each modal restores its own input.
+useAutosave('shell.reviews', () => ({ approval: approvalRequestId.value, user: userReviewId.value }), saved => {
+  approvalRequestId.value = typeof saved.approval === 'string' ? saved.approval : null
+  userReviewId.value = typeof saved.user === 'string' ? saved.user : null
+})
 const internalChatOpen = ref(false)
 
 onMounted(async () => {
   try {
-    user.value = await api.getMe()
-    const allowed = props.active === 'dashboard' ? canViewMetrics.value : props.active === 'merchants' ? canManageMerchants.value : props.active === 'users' ? canManageUsers.value : canUseProducts.value
+    await currentUser.load({ force: true })
+    const allowed = props.active === 'dashboard' || props.active === 'received' ? canViewMetrics.value
+      : props.active === 'merchants' ? canManageMerchants.value
+        : props.active === 'users' ? canManageUsers.value
+          : props.active === 'add-inventory' ? canAddInventory.value
+            : canUseProducts.value
     if (!allowed) {
       authMessage.value = props.active === 'dashboard' && !canViewMetrics.value
         ? t('readOnlyAccess')
@@ -143,6 +156,8 @@ async function openNotification(item: AdminNotification) {
 
 async function signOut() {
   signOutBusy.value = true
+  await clearUserDrafts(user.value?.id) // unsaved form drafts never outlive the session on this device
+  currentUser.clear()
   const serverLogoutConfirmed = await api.logout()
   await navigateTo(
     serverLogoutConfirmed
@@ -169,11 +184,20 @@ async function signOut() {
         <NuxtLink to="/admin/products" :class="['admin-nav-link', { active: active === 'products' }]">
           <PackageSearch :size="18" /><span>{{ t('products') }}</span><span v-if="active === 'products'" class="nav-current-dot" />
         </NuxtLink>
+        <NuxtLink v-if="canAddInventory" :to="ADD_INVENTORY_PATH" :class="['admin-nav-link', { active: active === 'add-inventory' }]">
+          <PackagePlus :size="18" /><span>{{ t('addInventory') }}</span><span v-if="active === 'add-inventory'" class="nav-current-dot" />
+        </NuxtLink>
+        <NuxtLink v-if="canManageMerchants" to="/admin/stock-in" :class="['admin-nav-link', { active: active === 'stock-in' }]">
+          <PackageOpen :size="18" /><span>{{ t('stockIn') }}</span><span v-if="active === 'stock-in'" class="nav-current-dot" />
+        </NuxtLink>
         <NuxtLink v-if="canManageMerchants" to="/admin/stock-out" :class="['admin-nav-link', { active: active === 'stock-out' }]">
           <PackageMinus :size="18" /><span>{{ t('stockOut') }}</span><span v-if="active === 'stock-out'" class="nav-current-dot" />
         </NuxtLink>
         <NuxtLink v-if="canViewMetrics" to="/admin/withdrawals" :class="['admin-nav-link', { active: active === 'withdrawals' }]">
           <ScrollText :size="18" /><span>{{ t('withdrawals') }}</span><span v-if="active === 'withdrawals'" class="nav-current-dot" />
+        </NuxtLink>
+        <NuxtLink v-if="canViewMetrics" to="/admin/receivedFromMerchants" :class="['admin-nav-link', { active: active === 'received' }]">
+          <Truck :size="18" /><span>{{ t('receivedFromMerchants') }}</span><span v-if="active === 'received'" class="nav-current-dot" />
         </NuxtLink>
         <NuxtLink v-if="canManageMerchants" to="/admin/merchants" :class="['admin-nav-link', { active: active === 'merchants' }]">
           <Store :size="18" /><span>{{ t('merchants') }}</span><span v-if="active === 'merchants'" class="nav-current-dot" />
@@ -223,7 +247,7 @@ async function signOut() {
             <Volume2 v-if="notificationApi.soundEnabled.value" :size="16" /><VolumeX v-else :size="16" /><span>{{ notificationApi.soundEnabled.value ? t('soundOn') : t('soundOff') }}</span>
           </button>
         </div>
-        <div v-if="user" class="admin-account">
+        <div v-if="user" class="admin-account" :title="`${user.email} · ${roleLabel}`">
           <span class="admin-account-avatar"><CircleUserRound :size="19" /></span>
           <span class="admin-account-details"><strong>{{ user.email }}</strong><small>{{ roleLabel }}</small></span>
           <button class="admin-logout" :disabled="signOutBusy" :title="t('signOut')" :aria-label="t('signOut')" @click="signOut"><LogOut :size="16" /></button>
@@ -271,6 +295,11 @@ async function signOut() {
 .admin-shell *{box-sizing:border-box}.admin-sidebar{background:var(--navy);color:var(--accent-contrast);padding:25px 17px;display:flex;flex-direction:column;min-height:100vh;position:sticky;top:0;height:100vh}
 .admin-brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--accent-contrast);padding:2px 8px 34px}.admin-brand-mark{height:40px;width:40px;border-radius:13px;background:linear-gradient(145deg,color-mix(in srgb, var(--accent) 40%, var(--panel)),color-mix(in srgb, var(--accent) 60%, var(--panel)));display:grid;place-items:center;box-shadow:0 8px 22px color-mix(in srgb, color-mix(in srgb, var(--accent) 100%, transparent) 33%, transparent)}.admin-brand-copy{display:flex;flex-direction:column;gap:2px}.admin-brand-copy strong{font-size:22px;letter-spacing:-.7px}.admin-brand-copy strong span{color:var(--accent-text)}.admin-brand-copy small{font-size:12.5px;letter-spacing:1.45px;color:var(--muted);font-weight:700}.admin-nav-label{font-size:13px;letter-spacing:1.4px;font-weight:800;color:var(--muted);padding:0 11px 12px}.admin-nav{display:grid;gap:6px}.admin-nav-link{height:46px;border-radius:11px;padding:0 12px;color:var(--muted-2);text-decoration:none;display:flex;align-items:center;gap:12px;font-size:15.5px;font-weight:700;transition:.18s}.admin-nav-link:hover{background:color-mix(in srgb, var(--panel) 5%, transparent);color:var(--accent-contrast)}.admin-chat-nav-link{width:100%;border:0;background:transparent;text-align:start;cursor:pointer;font-family:inherit}.admin-chat-online-dot{width:7px;height:7px;border-radius:50%;background:var(--success);margin-inline-start:auto;box-shadow:0 0 0 3px color-mix(in srgb, color-mix(in srgb, var(--success) 100%, transparent) 13%, transparent)}.admin-nav-link.active{background:var(--accent-dark);color:var(--on-ink);box-shadow:inset 3px 0 color-mix(in srgb, var(--accent) 100%, transparent)}.admin-nav-link.active svg{color:var(--accent-text)}.nav-current-dot{width:6px;height:6px;border-radius:50%;background:color-mix(in srgb, var(--accent) 32%, var(--panel));margin-inline-start:auto}.admin-sidebar-bottom{margin-top:auto;display:grid;gap:15px}.admin-secure-note{padding:13px 10px;border-top:1px solid color-mix(in srgb, var(--line) 7%, transparent);color:var(--muted-2);font-size:14px;display:flex;align-items:center;gap:8px}.admin-secure-note svg{color:var(--accent-text)}.admin-main{min-width:0}.admin-topbar{height:72px;border-bottom:1px solid var(--line);background:color-mix(in srgb, var(--panel) 87%, transparent);display:flex;align-items:center;justify-content:space-between;padding:0 38px;gap:20px}.admin-breadcrumb{font-size:15px;color:var(--muted);display:flex;align-items:center;gap:10px}.admin-breadcrumb strong{color:var(--text);font-weight:700}.breadcrumb-sep{color:var(--accent-text)}.admin-account{display:flex;align-items:center;gap:10px}.admin-account-avatar{width:35px;height:35px;background:var(--accent-soft);color:var(--accent-text);border-radius:12px;display:grid;place-items:center}.admin-account-details{display:grid;gap:2px}.admin-account-details strong{font-size:14px;max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.admin-account-details small{font-size:13px;color:var(--muted);text-transform:capitalize}.admin-logout{border:0;background:transparent;color:var(--muted-2);border-radius:8px;width:34px;height:34px;display:grid;place-items:center;cursor:pointer}.admin-logout:hover{background:var(--panel-2);color:var(--text)}.admin-content{max-width:1480px;margin:0 auto;padding:36px 38px 54px}.admin-page-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:28px}.admin-eyebrow{font-size:13px;letter-spacing:1.65px;font-weight:800;color:var(--muted);margin:0 0 9px}.admin-page-heading h1{font-size:32px;line-height:1.15;letter-spacing:-1px;margin:0;color:var(--text)}.admin-page-heading p:not(.admin-eyebrow){font-size:15.5px;color:var(--muted);margin:8px 0 0}.admin-heading-status{display:flex;align-items:center;gap:8px}.admin-readonly-indicator{display:inline-flex;align-items:center;gap:6px;padding:8px 10px;border:1px solid var(--line);border-radius:999px;color:var(--muted);background:var(--panel);font-size:12.5px;letter-spacing:.8px;font-weight:800;white-space:nowrap}.admin-live-indicator{display:flex;align-items:center;gap:7px;border:1px solid color-mix(in srgb, var(--success) 30%, var(--panel));background:var(--panel-2);padding:8px 11px;border-radius:999px;font-size:12.5px;letter-spacing:.9px;font-weight:800;color:var(--success);white-space:nowrap}.admin-live-indicator span{width:6px;height:6px;background:var(--success);border-radius:50%;box-shadow:0 0 0 3px color-mix(in srgb, color-mix(in srgb, var(--success) 100%, transparent) 13%, transparent)}.admin-state-card{min-height:120px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:24px;display:flex;align-items:center;gap:13px;color:var(--muted);font-size:15.5px;box-shadow:0 6px 24px #21304b08}.admin-state-error{align-items:flex-start;color:var(--danger)}.admin-state-error strong{color:var(--text)}.admin-state-error p{margin:5px 0 10px;font-size:15px}.admin-state-error a{font-size:15px;color:var(--accent-text);font-weight:700}.admin-spinner{width:18px;height:18px;border:2px solid var(--accent-border);border-top-color:var(--accent);border-radius:50%;animation:admin-spin .8s linear infinite}@keyframes admin-spin{to{transform:rotate(360deg)}}
 .admin-topbar-actions{display:flex;align-items:center;gap:8px}.admin-assistant-button{height:36px;display:inline-flex;align-items:center;gap:7px;padding:0 13px;border:1px solid var(--accent-border);border-radius:10px;background:var(--accent-soft);color:var(--accent-text);font-size:13px;font-weight:750;text-decoration:none;white-space:nowrap}.admin-assistant-button:hover{background:var(--accent);border-color:var(--accent);color:var(--accent-contrast)}.admin-assistant-button svg{flex:none}.admin-notification-wrap{position:relative}.admin-notification-button,.admin-sound-toggle{height:36px;display:flex;align-items:center;justify-content:center;gap:7px;border:1px solid var(--line);background:var(--panel);color:var(--muted);border-radius:10px;cursor:pointer;position:relative}.admin-notification-button{width:38px}.admin-notification-button:hover,.admin-sound-toggle:hover{background:var(--panel-2);color:var(--accent-text);border-color:var(--accent-border)}.admin-notification-count{position:absolute;top:-5px;inset-inline-end:-5px;min-width:17px;height:17px;border-radius:99px;background:color-mix(in srgb, var(--danger) 52%, var(--panel));color:var(--accent-contrast);font-size:12.5px;font-weight:800;display:grid;place-items:center;padding:0 4px;border:2px solid var(--panel); line-height: 1px}.admin-sound-toggle{padding:0 10px;font-size:13px;font-weight:700}.admin-notification-panel{position:absolute;inset-inline-end:0;top:46px;width:min(390px,calc(100vw - 28px));background:var(--panel);border:1px solid var(--line);border-radius:15px;box-shadow:0 18px 55px #172b4b24;z-index:80;overflow:hidden}.admin-notification-panel>header{display:flex;align-items:center;gap:9px;padding:14px 14px 12px;border-bottom:1px solid var(--line)}.admin-notification-panel>header>div{display:grid;gap:4px;flex:1}.admin-notification-panel>header strong{font-size:15.5px;color:var(--text)}.admin-notification-panel>header small{display:flex;align-items:center;gap:6px;color:var(--muted-2);font-size:12.5px}.notification-connection-dot{width:6px;height:6px;border-radius:50%;background:color-mix(in srgb, var(--warning) 57%, var(--panel))}.notification-connection-dot.online{background:var(--success);box-shadow:0 0 0 3px color-mix(in srgb, color-mix(in srgb, var(--success) 100%, transparent) 13%, transparent)}.notification-mark-all,.notification-close{border:0;background:transparent;color:var(--accent-text);font-size:13px;font-weight:750;cursor:pointer}.notification-close{width:25px;height:25px;display:grid;place-items:center;color:var(--muted-2)}.notification-item{width:100%;border:0;border-bottom:1px solid var(--line);background:var(--panel);text-align:start;padding:12px 13px;display:flex;align-items:flex-start;gap:10px;cursor:pointer}.notification-item:hover{background:var(--panel)}.notification-item.unread{background:var(--panel-2)}.notification-item-icon{width:31px;height:31px;border-radius:10px;background:var(--accent-soft);color:var(--accent-text);flex-shrink:0;display:grid;place-items:center}.notification-item-icon.product-out-of-stock{background:var(--danger-soft);color:var(--danger)}.notification-item-copy{min-width:0;display:grid;gap:4px;flex:1}.notification-item-copy strong{font-size:13px;color:var(--text)}.notification-item-copy>span{font-size:13px;line-height:1.45;color:var(--muted)}.notification-item-copy small{font-size:12.5px;color:var(--muted-2)}.notification-unread-dot{width:7px;height:7px;border-radius:50%;background:color-mix(in srgb, var(--accent) 49%, var(--panel));margin-top:4px;flex-shrink:0}.notification-empty{min-height:130px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:7px;color:var(--muted-2);font-size:13px}.notification-empty strong{font-size:14px;color:var(--muted)}.notification-error{margin:8px 12px;color:var(--danger);font-size:13px}.admin-notification-panel>footer{display:flex;justify-content:space-between;gap:10px;padding:10px 13px;background:var(--panel);color:var(--muted-2);font-size:12.5px}
+/* Top bar: one row at every width; secondary labels give way first (their icons keep a tooltip). */
+.admin-breadcrumb{min-width:0;white-space:nowrap;overflow:hidden}.admin-topbar-actions{min-width:0;flex:0 1 auto}.admin-topbar-actions .app-preferences-control{flex-wrap:nowrap}.admin-sound-toggle,.admin-account-details strong,.admin-account-details small{white-space:nowrap}.admin-account{min-width:0}.admin-account-details{min-width:0}.admin-account-details strong{max-width:200px}
+@media(max-width:1320px){.admin-breadcrumb{display:none}.admin-topbar{justify-content:flex-end}}
+@media(max-width:1200px){.admin-topbar-actions .theme-trigger-copy,.admin-sound-toggle span{display:none}.admin-sound-toggle{width:36px;padding:0}.admin-account-details strong{max-width:160px}}
+@media(max-width:1060px){.admin-account-details{display:none}.admin-assistant-button span{display:none}.admin-assistant-button{width:36px;padding:0;justify-content:center}}
 @media(max-width:900px){.admin-shell{grid-template-columns:210px minmax(0,1fr)}.admin-topbar{padding:0 24px}.admin-content{padding:28px 24px 44px}}
 @media(max-width:680px){.admin-shell{display:block}.admin-sidebar{position:relative;height:auto;min-height:unset;padding:15px 16px}.admin-brand{padding:0 4px 15px}.admin-nav-label{display:none}.admin-nav{grid-template-columns:1fr 1fr}.admin-nav-link{height:40px}.admin-sidebar-bottom{display:none}.admin-topbar{height:60px;padding:0 16px}.admin-account-details{display:none}.admin-sound-toggle span{display:none}.admin-assistant-button span{display:none}.admin-assistant-button{width:36px;padding:0;justify-content:center}.admin-sound-toggle{width:36px;padding:0}.admin-content{padding:25px 15px 38px}.admin-page-heading{align-items:flex-start;flex-direction:column;margin-bottom:20px}.admin-page-heading h1{font-size:28px}.admin-live-indicator{display:none}.admin-heading-status{align-items:flex-start}.admin-readonly-indicator{font-size:11.5px}}
 </style>

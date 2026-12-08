@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { LockKeyhole, Mail, ShieldCheck, Sparkles } from '@lucide/vue'
+import { useCurrentUser } from '../composables/useCurrentUser'
 
 useSeoMeta({ title: 'Sign in — CatalogAI', description: 'Sign in to your CatalogAI workspace.' })
 const config = useRuntimeConfig()
 const apiBase = String(config.public.apiBase ?? '').replace(/\/$/, '')
 const route = useRoute()
+const currentUser = useCurrentUser()
 const email = ref('')
 const password = ref('')
 const busy = ref(false)
@@ -36,6 +38,7 @@ async function submit() {
       body: { email: email.value.trim(), password: password.value },
     })
     const next = typeof route.query.next === 'string' && route.query.next.startsWith('/') && !route.query.next.startsWith('//') ? route.query.next : '/'
+    currentUser.clear() // a new session: drafts and permissions follow the account that just signed in
     await navigateTo(next, { replace: true })
   } catch (cause: unknown) {
     const value = cause as { data?: { detail?: string }; message?: string }

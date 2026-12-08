@@ -18,7 +18,6 @@ Units held by *other* merchants are never sold.
 from __future__ import annotations
 
 import difflib
-import re
 from decimal import Decimal
 from uuid import UUID
 
@@ -34,36 +33,14 @@ from app.services.catalog import get_product, serialize_product, set_audit_actor
 from app.services.inventory import (
     allocate_unassigned_stock, apply_merchant_stock_delta, validate_currency, validate_price,
 )
-from app.services.product_command_rules import normalize_command_text, resolve_color_hex
-
-_AR_COLORS = {
-    "اسود": "black", "ابيض": "white", "احمر": "red", "ازرق": "blue", "اخضر": "green", "اصفر": "yellow",
-    "برتقالي": "orange", "بنفسجي": "purple", "وردي": "pink", "بني": "brown", "رمادي": "gray", "grey": "gray",
-    "فضي": "silver", "ذهبي": "gold", "بيج": "beige", "كحلي": "navy",
-}
+from app.services.color_matching import color_matches, words as _words  # noqa: F401  (color_matches is re-exported)
+from app.services.product_aggregates import product_total_quantity
 _MERCHANT_ALIASES = {"نون": "noon", "امازون": "amazon", "جوميا": "jumia", "الموقع": "website"}
 _TO_WORDS = {"to", "for", "at", "الي", "عند", "ل", "للتاجر"}
 
 
 def _say(lang: str, english: str, arabic: str) -> str:
     return arabic if lang == "ar" else english
-
-
-def _words(text: str | None) -> list[str]:
-    return [w for w in re.split(r"[\s,،;:()\-_/]+", normalize_command_text(text or "").casefold()) if w]
-
-
-def color_matches(prop: ProductProp, phrase: str, color_hex: str | None) -> bool:
-    """Whole-word color match (``white`` matches ``Pearl White``; Arabic names are mapped), or equal HEX."""
-    if color_hex and (prop.color_hex or "").upper() == color_hex.upper():
-        return True
-    if not phrase:
-        return False
-    named = lambda text: {_AR_COLORS.get(w, w) for w in _words(text)}
-    if named(phrase) <= named(prop.color_name):
-        return True
-    mapped_hex = resolve_color_hex(phrase)
-    return bool(mapped_hex and (prop.color_hex or "").upper() == mapped_hex)
 
 
 def resolve_merchant(rest_text: str, merchants: list[Merchant]) -> tuple[Merchant | None, list[Merchant], list[str]]:
@@ -156,7 +133,10 @@ async def sell_product_stock(db: AsyncSession, product_id: str, *, command: dict
         return _sellable(prop, held_all.get(prop.id, 0), held_mine.get(prop.id, 0))
 
     in_stock = [p for p in props if sellable(p) > 0]
-    color_phrase = (command.get("color_name") or "").strip() or " ".join(left)
+    # Words left after the merchant name may name a colour, but never the connector itself ("to Noon"),
+    # and nothing is left over when the merchant came from the structured command.
+    leftover = [] if merchant_identifier else [word for word in left if word not in _TO_WORDS]
+    color_phrase = (command.get("color_name") or "").strip() or " ".join(leftover)
     color_hex = command.get("color_hex")
     color_label = color_phrase or color_hex
     pool = props
@@ -222,13 +202,12 @@ async def sell_product_stock(db: AsyncSession, product_id: str, *, command: dict
     sale_total = sum(Decimal(m["sale_total"]) for m in movements)
     price_en = f" Sale price: {price} {currency} per unit, total {sale_total:.2f} {currency}." if price is not None else ""
     price_ar = f" سعر البيع: {price} {currency} للوحدة، والإجمالي {sale_total:.2f} {currency}." if price is not None else ""
-
-
+    stock_left = await product_total_quantity(db, product.id)
     return result(
         "sold",
-        f"Sold {total} unit(s) of {product.name} to {merchant.name}: {lines_en}.{price_en} Total stock left: {product.quantity}.",
-        f"اتباع {total} وحدة من {product.name} لـ {merchant.name}: {lines_ar}.{price_ar} إجمالي المخزون الباقي: {product.quantity}.",
-        stock_movements=movements, quantity_sold=total, quantity_after=int(product.quantity or 0),
+        f"Sold {total} unit(s) of {product.name} to {merchant.name}: {lines_en}.{price_en} Total stock left: {stock_left}.",
+        f"اتباع {total} وحدة من {product.name} لـ {merchant.name}: {lines_ar}.{price_ar} إجمالي المخزون الباقي: {stock_left}.",
+        stock_movements=movements, quantity_sold=total, quantity_after=stock_left,
         sale_unit_price=str(price) if price is not None else None, sale_currency=currency if price is not None else None,
         sale_total=f"{sale_total:.2f}" if price is not None else None,
     )

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user
 from app.core.config import settings
+from app.core.origins import reject_cross_site_websocket
 from app.core.security import decode_access_claims
 from app.db.session import AsyncSessionLocal, get_db
 from app.models.entities import AccountSession, InternalChatMessage, InternalChatRoom, User
@@ -273,7 +274,7 @@ async def download_attachment(
     message = await db.get(InternalChatMessage, message_id)
     if message is None or not message.attachment_path:
         raise HTTPException(status_code=404, detail="Attachment not found")
-    room = await _get_accessible_room(db, message.room_id, actor)
+    await _get_accessible_room(db, message.room_id, actor)  # access check: raises 403/404
     path = Path(message.attachment_path).resolve()
     root = (settings.uploads_dir / "internal-chat").resolve()
     if not path.is_file() or root not in path.parents:
@@ -408,10 +409,8 @@ async def _call_command(
 
 @router.websocket("/ws")
 async def internal_chat_websocket(websocket: WebSocket):
-    origin = websocket.headers.get("origin")
-    # if origin and origin.rstrip("/") not in {item.rstrip("/") for item in settings.origins}:
-    #     await websocket.close(code=4403)
-    #     return
+    if await reject_cross_site_websocket(websocket):
+        return
     token = websocket.cookies.get("aiw_session")
     if not token:
         await websocket.close(code=4401)

@@ -3,11 +3,14 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, ImageOff, LoaderCircle, RefreshCw, ScrollText, Search } from '@lucide/vue'
 import AdminShell from '../../components/AdminShell.vue'
 import { useAdminApi, type AdminCurrentUser, type AdminMerchant, type BatchWithdrawalsResponse } from '../../composables/useAdminApi'
+import { useCurrentUser } from '../../composables/useCurrentUser'
 import { useAppPreferences } from '../../composables/useAppPreferences'
+import { useAutosave } from '../../composables/useAutosave'
 
 useSeoMeta({ title: 'Withdrawals · CatalogAI', description: 'Every product batch withdrawn from inventory to a merchant.' })
 
 const api = useAdminApi()
+const currentUser = useCurrentUser() // shared signed-in user (useState): one request per page load
 const { t, intlLocale } = useAppPreferences()
 const pageSize = 25
 
@@ -49,11 +52,19 @@ async function load(quiet = false) {
   }
 }
 
+// Search and merchant filter survive a page refresh (auto-save); the first load waits for them.
+let draftReady = false
+const filtersDraft = useAutosave('withdrawals.filters', () => ({ search: search.value, merchantId: merchantId.value }), saved => {
+  search.value = typeof saved.search === 'string' ? saved.search : ''
+  merchantId.value = typeof saved.merchantId === 'string' ? saved.merchantId : ''
+})
+
 watch(search, () => {
+  if (!draftReady) return
   clearTimeout(searchTimer)
   searchTimer = setTimeout(() => { page.value = 0; void load() }, 300)
 })
-watch(merchantId, () => { page.value = 0; void load() })
+watch(merchantId, () => { if (draftReady) { page.value = 0; void load() } })
 
 function goToPage(next: number) {
   if (next < 0 || next >= totalPages.value || next === page.value) return
@@ -65,10 +76,12 @@ const handleProductsChanged = () => { void load(true) }
 
 onMounted(async () => {
   window.addEventListener('catalogai:products-changed', handleProductsChanged)
-  try { user.value = await api.getMe() } catch { user.value = null }
+  try { user.value = await currentUser.load() } catch { user.value = null }
   if (!canView.value) { error.value = t('accessRestricted'); loading.value = false; return }
   // The merchant filter needs the merchant directory (Admin/Dev); other roles simply get no filter.
   void api.getMerchants(true).then(result => { merchants.value = result.items }).catch(() => { merchants.value = [] })
+  await filtersDraft.ready
+  draftReady = true
   await load()
 })
 onBeforeUnmount(() => {
@@ -122,9 +135,9 @@ onBeforeUnmount(() => {
               <img v-if="item.photo_url" :src="api.apiUrl(item.photo_url)" :alt="item.product_name" loading="lazy">
               <ImageOff v-else :size="15" />
             </span>
-            <span class="wd-title"><strong dir="auto">{{ item.product_name }}</strong><small>{{ item.product_sku || '—' }}<template v-if="item.note"> · {{ item.note }}</template></small></span>
+            <span class="wd-title"><strong dir="auto">{{ item.product_name }}</strong><small v-if="item.product_sku" dir="ltr">{{ item.product_sku }}</small></span>
           </span>
-          <span class="wd-cell wd-color" :data-label="t('color')"><i :style="{ backgroundColor: item.color_hex || '#808080' }" /><bdi>{{ item.color_name || '—' }}</bdi></span>
+          <span class="wd-cell wd-color" :data-label="t('color')"><i :style="{ backgroundColor: item.color_hex || 'var(--muted-2)' }" /><bdi>{{ item.color_name || '—' }}</bdi></span>
           <span class="wd-cell wd-strong" :data-label="t('quantity')">{{ formatNumber(item.quantity) }}</span>
           <span class="wd-cell wd-money" :data-label="t('totalValue')"><b>{{ formatMoney(item.total, item.currency) }}</b><small>{{ formatNumber(item.quantity) }} × {{ formatMoney(item.unit_price, item.currency) }}</small></span>
           <span class="wd-cell" :data-label="t('merchant')"><span class="wd-chip">{{ item.merchant_name || '—' }}</span></span>
@@ -143,62 +156,4 @@ onBeforeUnmount(() => {
   </AdminShell>
 </template>
 
-<style scoped>
-.wd-toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; }
-.wd-search { flex: 1; display: flex; align-items: center; gap: 9px; height: 42px; padding-inline: 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--input-bg); color: var(--muted); }
-.wd-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; box-shadow: none !important; }
-.wd-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
-.wd-select { height: 42px; min-width: 180px; padding-inline: 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--input-bg); color: var(--text); font: inherit; }
-.wd-icon-button { display: inline-grid; place-items: center; width: 38px; height: 38px; flex: none; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--muted); cursor: pointer; }
-.wd-icon-button:hover:not(:disabled) { color: var(--text); border-color: var(--line-strong); }
-.wd-icon-button:disabled { opacity: .45; cursor: not-allowed; }
-.wd-error { margin: 0 0 14px; padding: 10px 14px; border-radius: var(--radius-sm); font-size: 13.5px; color: var(--danger); background: var(--danger-soft); border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent); }
-
-.wd-totals { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; margin-bottom: 16px; }
-.wd-totals article { display: grid; gap: 3px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: linear-gradient(180deg, var(--card-highlight), transparent 60%), var(--panel); box-shadow: var(--shadow-sm); }
-.wd-totals span { font-size: 11.5px; font-weight: 700; letter-spacing: .06em; color: var(--accent-text); }
-.wd-totals strong { font-size: 21px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.wd-totals small { color: var(--muted); font-size: 12.5px; }
-
-.wd-card { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden; }
-.wd-grid { display: grid; grid-template-columns: minmax(150px, 1.1fr) minmax(0, 2.2fr) minmax(0, 1.2fr) 64px minmax(0, 1.5fr) minmax(0, 1.2fr) 96px; gap: 14px; align-items: center; }
-.wd-head { padding: 11px 18px; font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted-2); border-bottom: 1px solid var(--line); background: var(--panel-2); }
-html[dir="rtl"] .wd-head { text-transform: none; font-size: 12.5px; }
-.wd-state { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 46px 16px; color: var(--muted); }
-.wd-row { padding: 11px 18px; border-bottom: 1px solid var(--line); transition: background-color var(--dur-fast) var(--ease-out); }
-.wd-row:last-of-type { border-bottom: 0; }
-.wd-row:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
-.wd-product { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.wd-thumb { width: 40px; height: 40px; flex: none; display: grid; place-items: center; overflow: hidden; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--panel-3); color: var(--muted-2); }
-.wd-thumb img { width: 100%; height: 100%; object-fit: cover; }
-.wd-title { display: grid; gap: 2px; min-width: 0; }
-.wd-title strong, .wd-title small, .wd-cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wd-title strong { font-weight: 650; font-size: 13.5px; }
-.wd-title small, .wd-muted { color: var(--muted); font-size: 12.5px; }
-.wd-cell { min-width: 0; font-size: 13.5px; font-variant-numeric: tabular-nums; }
-.wd-date, .wd-money { display: grid; gap: 2px; }
-.wd-date time { font-size: 12.5px; color: var(--text); }
-.wd-date small, .wd-money small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
-.wd-money b { font-weight: 700; }
-.wd-strong { font-weight: 700; }
-.wd-color { display: inline-flex; align-items: center; gap: 8px; white-space: normal; line-height: 1.35; }
-.wd-color i { width: 13px; height: 13px; flex: none; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); }
-.wd-chip { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 3px 10px; border-radius: 99px; background: var(--accent-soft); color: var(--accent-text); border: 1px solid var(--accent-border); font-size: 12.5px; font-weight: 650; }
-.wd-pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
-.wd-pager div { display: flex; gap: 8px; }
-html[dir="rtl"] .flip-rtl { transform: scaleX(-1); }
-.spin { animation: wd-spin 1s linear infinite; }
-@keyframes wd-spin { to { transform: rotate(360deg); } }
-
-@media (max-width: 1100px) {
-  .wd-head { display: none; }
-  .wd-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; }
-  .wd-product { grid-column: 1 / -1; order: -1; }
-  .wd-cell[data-label]::before { content: attr(data-label) ' · '; color: var(--muted-2); font-size: 12px; font-weight: 500; }
-}
-@media (max-width: 620px) {
-  .wd-toolbar { flex-wrap: wrap; }
-  .wd-select { flex: 1; }
-  .wd-grid { grid-template-columns: 1fr; }
-}
-</style>
+<style scoped src="../../assets/css/ledger.css"></style>

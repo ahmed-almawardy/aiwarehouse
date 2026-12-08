@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field, ValidationError
 from app.ai.factory import get_chat_model
 from app.core.config import settings
 from app.services.product_command_rules import (
-    extract_color_and_merchant, normalize_command_text, parse_explicit_product_command,
+    normalize_command_text, parse_explicit_product_command,
 )
 from app.services.unstock_command import is_sell_command_text
 
@@ -215,7 +215,6 @@ async def parse_product_command(message: str) -> dict:
     if explicit is not None:
         from app.services.product_command_rules import extract_color_and_merchant
         explicit.update({key: value for key, value in extract_color_and_merchant(message).items() if value is not None})
-        normalized_message = message.casefold()
         explicit["create_new_batch"] = _explicit_new_batch_requested(message)
         if explicit.get("action") == "create":
             # Product creation records the opening quantity as unassigned. A

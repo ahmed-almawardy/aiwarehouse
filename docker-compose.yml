@@ -44,7 +44,8 @@ services:
       DATA_DIR: /app/data
     # Trust X-Forwarded-* only because this API is not host-published and the
     # Compose network is the trusted reverse-proxy boundary (Nginx is ingress).
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]
+    # Apply Alembic migrations once per container start, before uvicorn (and any workers) serve requests.
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=*"]
     expose:
       - "8000"
     volumes:

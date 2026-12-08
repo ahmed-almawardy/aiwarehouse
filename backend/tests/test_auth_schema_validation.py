@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.schemas.auth import Credentials, RegistrationRequest, UserAccessUpdate
+from app.schemas import Credentials, RegistrationRequest, UserAccessUpdate
 
 
 def test_credentials_accepts_valid_email_and_password():

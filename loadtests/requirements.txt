@@ -1,0 +1,3 @@
+# Load-test tooling only (kept out of the API image). Install in its own virtualenv.
+locust>=2.43,<3
+websocket-client>=1.8,<2

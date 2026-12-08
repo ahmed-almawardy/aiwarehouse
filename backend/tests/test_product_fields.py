@@ -3,12 +3,14 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import Integer, Numeric
 
-from app.models.entities import ChatMessage, Product, User
+from app.models.entities import ChatMessage, Product, ProductProp, User
 
 
-def test_product_has_price_and_quantity_columns():
-    price = Product.__table__.c.price
-    quantity = Product.__table__.c.quantity
+def test_price_and_quantity_live_on_the_variant_not_the_product():
+    # Since revision 0f1a5cedf60d a product's price/quantity/colour/SKU are derived from its variants.
+    assert not {"price", "quantity", "sku", "color_name", "color_hex"} & set(Product.__table__.c.keys())
+    price = ProductProp.__table__.c.price
+    quantity = ProductProp.__table__.c.quantity
 
     assert isinstance(price.type, Numeric)
     assert price.type.precision == 12
@@ -22,9 +24,8 @@ def test_product_has_price_and_quantity_columns():
     assert updated_at.default is not None
 
 
-def test_product_price_and_quantity_have_no_implicit_defaults():
-    assert Product.__table__.c.price.default is None
-    assert Product.__table__.c.quantity.default is None
+def test_variant_price_has_no_implicit_default():
+    assert ProductProp.__table__.c.price.default is None
 
 
 def test_product_batch_details_are_nullable_text_fields():
@@ -38,7 +39,7 @@ def test_product_batch_details_are_nullable_text_fields():
 
 
 def test_product_creation_accepts_multiple_batches_with_optional_price_and_details():
-    from app.schemas.auth import ProductCreate
+    from app.schemas import ProductCreate
 
     product = ProductCreate(
         name="Storage Cabinet",
@@ -67,7 +68,7 @@ def test_product_creation_accepts_multiple_batches_with_optional_price_and_detai
 
 def test_product_batch_requires_quantity_and_color_and_rejects_empty_list():
     from pydantic import ValidationError
-    from app.schemas.auth import ProductBatchCreate, ProductCreate
+    from app.schemas import ProductBatchCreate, ProductCreate
 
     with pytest.raises(ValidationError):
         ProductBatchCreate(color_name="Red")
@@ -82,7 +83,7 @@ def test_product_batch_requires_quantity_and_color_and_rejects_empty_list():
 
 def test_product_create_requires_price_and_quantity():
     from pydantic import ValidationError
-    from app.schemas.auth import ProductCreate
+    from app.schemas import ProductCreate
 
     with pytest.raises(ValidationError):
         ProductCreate(name="Desk")
@@ -116,15 +117,3 @@ def test_chat_messages_persist_request_mode_and_barcode_for_regeneration():
     assert ChatMessage.__table__.c.barcode.nullable is True
     assert ChatMessage.__table__.c.mode.type.length == 16
     assert ChatMessage.__table__.c.barcode.type.length == 160
-
-
-def test_starlette_admin_creation_saves_unassigned_quantity_without_merchant():
-    from pathlib import Path
-
-    source = Path(__file__).parents[1] / "app" / "admin_panel.py"
-    code = source.read_text(encoding="utf-8")
-    assert 'exclude_fields_from_edit = ["id", "quantity", "price", "color_name", "color_hex", "created_at", "updated_at"]' in code
-    assert 'if int(obj.quantity) > 0 and _request_role(request) not in {"admin", "dev"}:' in code
-    assert 'quantity=int(obj.quantity)' in code
-    assert 'merchant is selected later when stocking' in code
-    assert 'for field_name in ("quantity", "price", "color_name", "color_hex"):' in code  # forged batch/stock edits are discarded

@@ -11,15 +11,16 @@ from app.ai.factory import get_chat_model
 from app.core.config import settings
 from app.core.permissions import can_manage_stock, can_write_products
 from app.db.session import AsyncSessionLocal
-from app.models.entities import Product, ProductProp, ProductImage, ProductMerchantStock
+from app.models.entities import Product, ProductImage
 from app.services.barcodes import decode_barcodes
 from app.services.catalog import (
     create_draft_product,
     get_product_by_barcode,
+    product_load_options,
     serialize_product,
     update_product_price_quantity,
 )
-from app.services.inventory import create_product_prop_batch, product_prop_dict
+from app.services.inventory import create_product_prop_batch
 from app.services.openai_images import (
     describe_product_image_async,
     generate_three_variants_async,
@@ -480,10 +481,7 @@ async def apply_product_command(state: AgentState, runtime: Runtime[AgentContext
                 await db.commit()
                 await db.refresh(prop)
                 product = await db.scalar(
-                    select(Product).where(Product.id == UUID(str(product_id))).options(
-                        selectinload(Product.barcodes), selectinload(Product.images),
-                        selectinload(Product.product_props).selectinload(ProductProp.merchant_stocks).selectinload(ProductMerchantStock.merchant),
-                    )
+                    select(Product).where(Product.id == UUID(str(product_id))).options(*product_load_options())
                 )
         except ValueError as exc:
             result["catalog_update"] = {"status": "rejected", "reason": "invalid_batch", "message": str(exc)}
@@ -690,11 +688,7 @@ async def verify_candidates(state: AgentState):
             product = await db.scalar(
                 select(Product)
                 .where(Product.id == parsed_id)
-                .options(
-                    selectinload(Product.images),
-                    selectinload(Product.barcodes),
-                    selectinload(Product.product_props).selectinload(ProductProp.merchant_stocks).selectinload(ProductMerchantStock.merchant),
-                )
+                .options(*product_load_options())
             )
             if not product:
                 continue

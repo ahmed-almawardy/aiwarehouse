@@ -8,22 +8,29 @@ branch_labels = None
 depends_on = None
 
 
+def _users_columns() -> set[str]:
+    return {column["name"] for column in sa.inspect(op.get_bind()).get_columns("users")}
+
+
+def _has_active_index() -> bool:
+    return any(index["column_names"] == ["is_active"] for index in sa.inspect(op.get_bind()).get_indexes("users"))
+
+
 def upgrade() -> None:
-    # Preserve access for accounts that existed before this approval workflow.
-    # The column's persistent default is changed to false after the backfill so
-    # every future account must be explicitly activated by an administrator.
-    op.add_column(
-        "users",
-        sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()),
-    )
+    # Adopt a pre-existing column. Accounts that existed before this approval workflow keep access;
+    # the persistent default then becomes false so every future account must be activated by an administrator.
+    if "is_active" not in _users_columns():
+        op.add_column("users", sa.Column("is_active", sa.Boolean(), nullable=True, server_default=sa.true()))
+    op.execute(sa.text("UPDATE users SET is_active = TRUE WHERE is_active IS NULL"))
     op.alter_column(
         "users",
         "is_active",
         existing_type=sa.Boolean(),
+        nullable=False,
         server_default=sa.false(),
-        existing_nullable=False,
     )
-    op.create_index("ix_users_is_active", "users", ["is_active"], unique=False)
+    if not _has_active_index():
+        op.create_index("ix_users_is_active", "users", ["is_active"], unique=False)
 
 
 def downgrade() -> None:

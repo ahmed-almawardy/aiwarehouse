@@ -3,8 +3,8 @@
 Rows come from the two queries in services/dashboard_stock_analytics.py and are read by position.
 Both queries share these leading columns:
 
-    0 period  1 product_id  2 product_name  3 sku  4 product_prop_id  5 color_name
-    6 color_hex  7 batch_created_at  8 merchant_id  9 merchant_name
+    0 period  1 product_id  2 product_name   3 product_prop_id  4 color_name
+    5 color_hex  6 batch_created_at  7 merchant_id  8 merchant_name
 
 then the initial-batch query has 10 initial_quantity, and the movement query has
 10 movement_type, 11 quantity_delta. C types for this module live in stock_aggregation.pxd.
@@ -40,7 +40,7 @@ def _timeline_bucket(period, timeline):
 
 def _groups(row, merchant_name, merchants, products, product_merchants, id_text):
     """Create (or find) the batch, merchant, product and product-merchant groups of a row."""
-    merchant_id = row[8]
+    merchant_id = row[7]
     merchant_key = _text(merchant_id, id_text) if merchant_id is not None else _NO_MERCHANT
     merchant_group = merchants.get(merchant_key)
     if merchant_group is None:
@@ -59,7 +59,6 @@ def _groups(row, merchant_name, merchants, products, product_merchants, id_text)
         product_group = products[product_key] = {
             "product_id": product_key,
             "product_name": row[2],
-            "sku": row[3],
             "received": 0,
             "sold": 0,
             "merchant_ids": set(),
@@ -72,7 +71,6 @@ def _groups(row, merchant_name, merchants, products, product_merchants, id_text)
         pair_group = product_merchants[pair_key] = {
             "product_id": product_key,
             "product_name": row[2],
-            "sku": row[3],
             "merchant_id": merchant_key if merchant_id is not None else None,
             "merchant_name": merchant_name or _NO_MERCHANT,
             "received": 0,
@@ -80,15 +78,15 @@ def _groups(row, merchant_name, merchants, products, product_merchants, id_text)
             "batches": {},
         }
 
-    batch_key = _text(row[4], id_text)
+    batch_key = _text(row[3], id_text)
     batches = pair_group["batches"]
     batch = batches.get(batch_key)
     if batch is None:
-        created_at = row[7]
+        created_at = row[6]
         batch = batches[batch_key] = {
             "product_prop_id": batch_key,
-            "color_name": row[5],
-            "color_hex": row[6],
+            "color_name": row[4],
+            "color_hex": row[5],
             "batch_created_at": created_at.isoformat() if created_at else None,
             "received": 0,
             "sold": 0,
@@ -108,7 +106,7 @@ def _count(row, kind, quantity, merchant_name, timeline, periods, combos, mercha
         bucket = periods[period] = _timeline_bucket(period, timeline)
     bucket[event_key] += quantity
 
-    combo = (row[1], row[4], row[8])
+    combo = (row[1], row[3], row[7])
     groups = combos.get(combo)
     if groups is None:
         groups = combos[combo] = _groups(row, merchant_name, merchants, products, product_merchants, id_text)
@@ -131,26 +129,26 @@ def accumulate_stock_events(initial_rows, movement_rows, received_types, sold_ty
 
     # Initial batches are attributed to the product's source merchant (or no-merchant).
     for row in initial_rows:
-        quantity = int(row[10] or 0)
+        quantity = int(row[9] or 0)
         if quantity <= 0:
             continue
-        _count(row, 0, quantity, row[9] or _NO_MERCHANT, timeline, periods, combos, merchants, products, product_merchants, id_text)
+        _count(row, 0, quantity, row[8] or _NO_MERCHANT, timeline, periods, combos, merchants, products, product_merchants, id_text)
 
     for row in movement_rows:
-        movement_type = row[10]
+        movement_type = row[9]
         if movement_type in received_types:
             kind = 0
         elif movement_type in sold_types:
             kind = 1
         else:
             continue
-        delta = int(row[11] or 0)
+        delta = int(row[10] or 0)
         if kind == 0:
             quantity = delta if delta > 0 else 0
         else:
             quantity = -delta if delta < 0 else delta
         if quantity <= 0:
             continue
-        _count(row, kind, quantity, row[9], timeline, periods, combos, merchants, products, product_merchants, id_text)
+        _count(row, kind, quantity, row[8], timeline, periods, combos, merchants, products, product_merchants, id_text)
 
     return timeline, merchants, products, product_merchants

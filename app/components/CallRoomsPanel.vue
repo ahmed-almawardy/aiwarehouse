@@ -2,12 +2,18 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Eye, EyeOff, LoaderCircle, Lock, Maximize2, Phone, Plus, Trash2, Video, X } from '@lucide/vue'
 import { useAppPreferences } from '../composables/useAppPreferences'
+import { useAutosave } from '../composables/useAutosave'
 import { useCallRooms, type CallRoomSummary } from '../composables/useCallRooms'
 
 const { t, intlLocale } = useAppPreferences()
 const calls = useCallRooms()
 const creating = ref(false)
 const createForm = ref({ name: '', kind: 'video' as 'voice' | 'video', password: '' })
+// The room name and type survive a page refresh (auto-save). Passwords are never stored on the device.
+useAutosave('callRooms.create', () => ({ name: createForm.value.name, kind: createForm.value.kind }), saved => {
+  createForm.value.name = typeof saved.name === 'string' ? saved.name : ''
+  createForm.value.kind = saved.kind === 'voice' ? 'voice' : 'video'
+})
 const showPassword = ref(false)
 const openRoomId = ref('')
 const joinPassword = ref('')

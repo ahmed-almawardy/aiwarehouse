@@ -111,7 +111,6 @@ async def get_dashboard_stock_analytics(
             initial_period,
             Product.id.label("product_id"),
             Product.name.label("product_name"),
-            Product.sku.label("sku"),
             ProductProp.id.label("product_prop_id"),
             ProductProp.color_name.label("color_name"),
             ProductProp.color_hex.label("color_hex"),
@@ -173,7 +172,6 @@ async def get_dashboard_stock_analytics(
             movement_totals.c.period,
             Product.id.label("product_id"),
             Product.name.label("product_name"),
-            Product.sku.label("sku"),
             ProductProp.id.label("product_prop_id"),
             ProductProp.color_name.label("color_name"),
             ProductProp.color_hex.label("color_hex"),
@@ -228,7 +226,6 @@ async def get_dashboard_stock_analytics(
         product_rows.append({
             "product_id": item["product_id"],
             "product_name": item["product_name"],
-            "sku": item["sku"],
             "received": item["received"],
             "sold": item["sold"],
             "merchant_count": len(item["merchant_ids"]),

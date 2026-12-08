@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.api.batch_copies import copy_product_batches
 from app.db.base import Base
 from app.models.entities import Product, ProductProp
-from app.schemas.auth import BatchCopyRequest
+from app.schemas import BatchCopyRequest
 
 DB_URL = os.environ.get("TEST_DATABASE_URL")
 needs_db = pytest.mark.skipif(not DB_URL, reason="TEST_DATABASE_URL (PostgreSQL) is not set")
@@ -47,8 +47,8 @@ async def world(tmp_path, monkeypatch):
     photo.parent.mkdir(parents=True)
     photo.write_bytes(b"\xff\xd8 jpeg bytes")
     async with factory() as db:
-        product = Product(id=uuid4(), name="Galaxy S26", price=Decimal("100"), quantity=12, status="active")
-        other = Product(id=uuid4(), name="Pixel", price=Decimal("5"), quantity=1, status="active")
+        product = Product(id=uuid4(), name="Galaxy S26", status="active")
+        other = Product(id=uuid4(), name="Pixel", status="active")
         db.add_all([product, other])
         await db.flush()
         white = ProductProp(id=uuid4(), product_id=product.id, price=Decimal("100"), quantity=10, color_name="Pearl White",
@@ -72,7 +72,6 @@ async def test_restock_copies_everything_but_quantity_and_price(world):
         result = await copy_product_batches(world.product.id, _items((world.white.id, 5, "120.00"), (world.black.id, 3, "85.50")), db=db, user=ADMIN)
     assert len(result["created_batch_ids"]) == 2
     async with world.factory() as db:
-        product = await db.get(Product, world.product.id)
         props = {str(p.id): p for p in (await db.scalars(select(ProductProp).where(ProductProp.product_id == world.product.id))).all()}
     new_white, new_black = (props[i] for i in result["created_batch_ids"])
     assert (new_white.quantity, new_white.price, new_white.color_name, new_white.color_hex, new_white.currency, new_white.description) == \
@@ -80,7 +79,7 @@ async def test_restock_copies_everything_but_quantity_and_price(world):
     assert (new_black.quantity, new_black.price, new_black.color_name, new_black.currency, new_black.photo_path) == (3, Decimal("85.50"), "Black", "EGP", None)
     assert Path(new_white.photo_path).read_bytes() == b"\xff\xd8 jpeg bytes" and new_white.photo_path != world.white.photo_path
     assert props[str(world.white.id)].quantity == 10 and props[str(world.white.id)].price == Decimal("100")   # sources untouched
-    assert product.quantity == 12 + 5 + 3
+    assert sum(p.quantity for p in props.values()) == 12 + 5 + 3  # product total = SUM of its variants
     assert len(result["product"]["product_props"]) == 4
 
 
@@ -91,9 +90,8 @@ async def test_restock_is_all_or_nothing(world):
             await copy_product_batches(world.product.id, _items((world.white.id, 5, "120"), (world.foreign.id, 1, "1")), db=db, user=ADMIN)
     assert exc.value.status_code == 404
     async with world.factory() as db:
-        count = len((await db.scalars(select(ProductProp).where(ProductProp.product_id == world.product.id))).all())
-        product = await db.get(Product, world.product.id)
-    assert (count, product.quantity) == (2, 12)
+        props = (await db.scalars(select(ProductProp).where(ProductProp.product_id == world.product.id))).all()
+    assert (len(props), sum(p.quantity for p in props)) == (2, 12)
     copies = [p for p in (world.media / "products").rglob("batch-*.jpg")]
     assert copies == []   # the photo copied for row 1 was removed again
     async with world.factory() as db:

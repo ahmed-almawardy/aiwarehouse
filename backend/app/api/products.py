@@ -3,12 +3,12 @@ import shutil
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.api.dependencies import (
     get_current_user,
@@ -17,14 +17,17 @@ from app.api.dependencies import (
 )
 from app.core.config import settings
 from app.db.session import get_db
-from app.models.entities import Product, ProductProp, ProductBarcode, ProductImage, ProductMerchantStock, User, Merchant
-from app.schemas.auth import ProductCreate, ProductUpdate, ProductStockReceive, ProductPropCreate, ProductPropUpdate
-from app.services.barcodes import new_internal_barcode, write_code128_svg, decode_barcodes
-from app.services.catalog import get_product_by_barcode, serialize_product, set_audit_actor
-from app.services.inventory import (
-    allocate_unassigned_stock, apply_merchant_stock_delta, create_product_prop_batch, update_product_prop_fields,
-    product_prop_dict, get_product_prop,
+from app.models.entities import Product, ProductProp, ProductBarcode, ProductImage, User, Merchant
+from app.schemas import (
+    InventoryProductIn, ProductCreate, ProductPropCreate, ProductPropUpdate, ProductStockReceive, ProductUpdate,
 )
+from app.services.barcodes import new_internal_barcode, write_code128_svg, decode_barcodes
+from app.services.catalog import (
+    get_product_by_barcode, index_product_images, product_load_options, serialize_product, set_audit_actor,
+)
+from app.services.inventory import allocate_unassigned_stock, create_product_prop_batch, update_product_prop_fields
+from app.services.product_aggregates import product_total_quantity
+from app.services.product_identity import DuplicateProductError, ensure_new_product_identity, find_same_product
 from app.services.storage import save_upload, public_media_url, copy_into_product_media
 from app.services.vector_search import index_image, search_image, delete_product_images
 from app.services.image_match_scoring import filter_image_matches
@@ -38,14 +41,7 @@ async def _load_product(db: AsyncSession, product_id: str, *, for_update: bool =
         parsed = UUID(product_id)
     except ValueError:
         return None
-    statement = (
-        select(Product)
-        .where(Product.id == parsed)
-        .options(
-            selectinload(Product.images), selectinload(Product.barcodes), selectinload(Product.merchant_from),
-            selectinload(Product.product_props).selectinload(ProductProp.merchant_stocks).selectinload(ProductMerchantStock.merchant),
-        )
-    )
+    statement = select(Product).where(Product.id == parsed).options(*product_load_options()).execution_options(populate_existing=True)
     if for_update:
         statement = statement.with_for_update()
     return await db.scalar(statement)
@@ -65,12 +61,23 @@ async def list_products(
         .order_by(Product.created_at.desc())
         .offset(offset)
         .limit(limit)
-        .options(
-            selectinload(Product.images), selectinload(Product.barcodes),
-            selectinload(Product.product_props).selectinload(ProductProp.merchant_stocks).selectinload(ProductMerchantStock.merchant),
-        )
+        .options(*product_load_options())
     )).all()
     return {"items": [serialize_product(product) for product in rows], "limit": limit, "offset": offset}
+
+
+@router.get("/identity")
+async def find_product_identity(
+    name: str = Query(..., min_length=1, max_length=255),
+    brand: str = Query("", max_length=160),
+    exclude_id: UUID | None = None,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin_or_dev),
+):
+    """The product that already uses this name + brand (the Add inventory form warns before submit)."""
+    existing = await find_same_product(db, name, brand, exclude_id=exclude_id)
+    loaded = await _load_product(db, str(existing.id)) if existing else None
+    return {"product": serialize_product(loaded) if loaded else None}
 
 
 @router.get("/by-barcode/{barcode}")
@@ -138,10 +145,7 @@ async def search_by_image(
         product = await db.scalar(
             select(Product)
             .where(Product.id == candidate["product_id"])
-            .options(
-                selectinload(Product.images), selectinload(Product.barcodes),
-                selectinload(Product.product_props).selectinload(ProductProp.merchant_stocks).selectinload(ProductMerchantStock.merchant),
-            )
+            .options(*product_load_options())
         )
         if product:
             serialized = serialize_product(product, candidate["score"])
@@ -161,102 +165,169 @@ async def search_by_image(
     }
 
 
+async def _assign_primary_barcode(db: AsyncSession, product: Product, barcode: str | None, barcode_format: str | None) -> None:
+    """External barcode when supplied, otherwise a generated internal CODE-128 (409 when already used)."""
+    is_external = bool(barcode and barcode.strip())
+    value = barcode.strip() if is_external else new_internal_barcode()
+    if await db.scalar(select(ProductBarcode.id).where(ProductBarcode.value == value)):
+        raise HTTPException(status_code=409, detail="Barcode already assigned")
+    barcode_path = None if is_external else write_code128_svg(value, str(product.id))
+    db.add(ProductBarcode(
+        product_id=product.id, value=value, is_primary=True,
+        symbology=(barcode_format or "EXTERNAL") if is_external else "CODE_128",
+        source="external" if is_external else "internal",
+        file_path=str(barcode_path) if barcode_path else None,
+    ))
+
+
+async def _reject_duplicate(db: AsyncSession, name: str | None, brand: str | None, *, exclude_id=None) -> None:
+    """409 when another product already has this name + brand (see services/product_identity.py)."""
+    try:
+        await ensure_new_product_identity(db, name, brand, exclude_id=exclude_id)
+    except DuplicateProductError as exc:
+        raise HTTPException(status_code=409, detail=exc.detail()) from exc
+
+
 @router.post("", status_code=201)
 async def create_product(
     payload: ProductCreate,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_product_editor),
 ):
+    """Create a product with one or more variants (JSON; also used by the realtime ``products.create``)."""
     if payload.batches is not None and user.role not in {"admin", "dev"}:
         raise HTTPException(status_code=403, detail="Creating products with multiple batches is restricted to Admin and Dev accounts.")
-    if payload.batches is not None:
-        batches_quantity = sum(int(batch.quantity) for batch in payload.batches)
-        if batches_quantity != payload.quantity:
-            raise HTTPException(status_code=422, detail="Product quantity must equal the sum of all batch quantities.")
-
-    await set_audit_actor(db, str(user.id))
+    if payload.batches is not None and sum(int(batch.quantity) for batch in payload.batches) != payload.quantity:
+        raise HTTPException(status_code=422, detail="Product quantity must equal the sum of all batch quantities.")
     if payload.quantity > 0 and user.role not in {"admin", "dev"}:
         raise HTTPException(status_code=403, detail="Only Admin/Dev may set a positive initial quantity. Assign a merchant later in the stock workflow.")
-
     merchant = None
     if payload.merchant_id is not None:
-        merchant = await db.get(Merchant, payload.merchant_id)
+        try:
+            merchant = await db.get(Merchant, UUID(str(payload.merchant_id)))
+        except ValueError:
+            merchant = None
         if merchant is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Merchant not found."
-            )
+            raise HTTPException(status_code=404, detail="Merchant not found.")
+    await _reject_duplicate(db, payload.name, payload.brand)
 
+    await set_audit_actor(db, str(user.id))
     product = Product(
-        name=payload.name,
-        merchant_from=merchant,
+        name=payload.name, merchant_from=merchant, description=payload.description, status="active",
         brand=payload.brand.strip() if payload.brand else None,
-        sku=payload.sku,
-        description=payload.description,
-        color_name=payload.color_name.strip(),
-        color_hex=payload.color_hex.upper(),
-        price=payload.price,
-        quantity=0,
-        status="active",
     )
     db.add(product)
     await db.flush()
+    # Without explicit batches the legacy price/quantity/colour fields describe the single first variant.
+    batches = payload.batches or [None]
     created_props: list[ProductProp] = []
     try:
-        if payload.batches is not None:
-            for index, batch in enumerate(payload.batches, start=1):
-                prop = await create_product_prop_batch(
-                    db,
-                    product,
-                    price=batch.price if batch.price is not None else payload.price,
-                    quantity=batch.quantity,
-                    color_name=batch.color_name,
-                    color_hex=batch.color_hex,
-                    currency=payload.currency,
-                    actor_user_id=str(user.id),
-                    note=f"Initial ProductProp batch {index} created with product creation form.",
-                    movement_type="initial_batch",
-                    description=batch.description,
-                )
-                created_props.append(prop)
-        else:
-            # Backward compatibility for older clients and approved creation flows.
-            prop = await create_product_prop_batch(
-                db, product, price=payload.price, quantity=payload.quantity,
-                color_name=payload.color_name, color_hex=payload.color_hex,
+        for index, batch in enumerate(batches, start=1):
+            created_props.append(await create_product_prop_batch(
+                db, product,
+                price=batch.price if batch and batch.price is not None else payload.price,
+                quantity=batch.quantity if batch else payload.quantity,
+                color_name=batch.color_name if batch else payload.color_name,
+                color_hex=batch.color_hex if batch else payload.color_hex,
                 currency=payload.currency,
-                actor_user_id=str(user.id),
-                note="Initial ProductProp batch created with unassigned quantity.",
-                movement_type="initial_batch",
-            )
-            created_props.append(prop)
+                description=batch.description if batch else None,
+                merchant_skus=[(entry.merchant_id, entry.sku) for entry in batch.merchant_skus] if batch else None,
+                actor_user_id=str(user.id), movement_type="initial_batch",
+                note=f"Initial ProductProp batch {index} created with the product.",
+            ))
+        await _assign_primary_barcode(db, product, payload.barcode, payload.barcode_format)
+        await db.commit()
     except ValueError as exc:
         await db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    is_external = bool(payload.barcode)
-    value = payload.barcode.strip() if payload.barcode else new_internal_barcode()
-    existing = await db.scalar(select(ProductBarcode).where(ProductBarcode.value == value))
-    if existing:
+    except HTTPException:
         await db.rollback()
-        raise HTTPException(status_code=409, detail="Barcode already assigned")
-    barcode_path = None if is_external else write_code128_svg(value, str(product.id))
-    db.add(ProductBarcode(
-        product_id=product.id,
-        value=value,
-        symbology=(payload.barcode_format or "EXTERNAL") if is_external else "CODE_128",
-        source="external" if is_external else "internal",
-        is_primary=True,
-        file_path=str(barcode_path) if barcode_path else None,
-    ))
-    try:
-        await db.commit()
-        product_id = str(product.id)
-        product = await _load_product(db, product_id)
+        raise
     except IntegrityError as exc:
         await db.rollback()
         raise HTTPException(status_code=409, detail="SKU or barcode already exists") from exc
+    product = await _load_product(db, str(product.id))
     return {
         "product": serialize_product(product) if product else None,
+        "created_batch_ids": [str(prop.id) for prop in created_props],
+    }
+
+
+_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
+_MAX_PHOTO_BYTES = 15 * 1024 * 1024
+
+
+async def _store_photo(upload: UploadFile, product_id: UUID, name: str, saved: list[Path]) -> Path:
+    """Validate and copy one uploaded photo into the product's media folder (tracked for cleanup)."""
+    if (upload.content_type or "").lower() not in _IMAGE_TYPES:
+        raise ValueError(f"{upload.filename or 'Photo'}: use a JPG, PNG or WebP image.")
+    temporary = await save_upload(upload, private=True)
+    try:
+        if temporary.stat().st_size > _MAX_PHOTO_BYTES:
+            raise ValueError(f"{upload.filename or 'Photo'} is larger than 15 MB.")
+        destination = copy_into_product_media(temporary, str(product_id), name)
+    finally:
+        temporary.unlink(missing_ok=True)
+    saved.append(destination)
+    return destination
+
+
+@router.post("/inventory", status_code=201)
+async def create_inventory_product(
+    payload: str = Form(..., description="InventoryProductIn as JSON"),
+    product_photo: UploadFile = File(...),
+    variant_photos: list[UploadFile] = File(...),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin_or_dev),
+):
+    """Add Inventory: one product, its variants, each variant's merchant SKUs and every photo, in one transaction.
+
+    ``variant_photos`` are matched to ``variants`` by position. Variant quantities stay unassigned
+    (no merchant balance) until a stock action allocates them, like every other creation path.
+    """
+    try:
+        data = InventoryProductIn.model_validate_json(payload)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.errors(include_url=False, include_context=False)) from exc
+    if len(variant_photos) != len(data.variants):
+        raise HTTPException(status_code=422, detail="Every variant needs exactly one photo.")
+    await _reject_duplicate(db, data.name, data.brand)
+
+    await set_audit_actor(db, str(user.id))
+    product = Product(name=data.name, brand=data.brand, description=data.description, status="active")
+    db.add(product)
+    saved: list[Path] = []
+    created_props: list[ProductProp] = []
+    try:
+        await db.flush()
+        original = await _store_photo(product_photo, product.id, "original.jpg", saved)
+        db.add(ProductImage(product_id=product.id, image_path=str(original), image_type="original", variant="original"))
+        for index, (variant, photo) in enumerate(zip(data.variants, variant_photos, strict=True), start=1):
+            photo_path = await _store_photo(photo, product.id, f"variant-{index}-{uuid4().hex}.jpg", saved)
+            created_props.append(await create_product_prop_batch(
+                db, product, price=variant.price, quantity=variant.quantity,
+                color_name=variant.color_name, color_hex=variant.color_hex, currency=variant.currency,
+                description=variant.description, photo_path=str(photo_path),
+                merchant_skus=[(entry.merchant_id, entry.sku) for entry in variant.merchant_skus],
+                actor_user_id=str(user.id), movement_type="initial_batch",
+                note=f"Variant {index} created from the Add Inventory form.",
+            ))
+        await _assign_primary_barcode(db, product, None, None)
+        await db.commit()
+    except Exception as exc:
+        await db.rollback()
+        for path in saved:  # no orphan files when anything fails
+            path.unlink(missing_ok=True)
+        if isinstance(exc, ValueError):
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if isinstance(exc, IntegrityError):
+            raise HTTPException(status_code=409, detail="A SKU or barcode is already used by another product.") from exc
+        raise
+    created = await _load_product(db, str(product.id))
+    if created is not None:
+        await index_product_images(created)  # best effort: the catalog record is already committed
+    return {
+        "product": serialize_product(created) if created else None,
         "created_batch_ids": [str(prop.id) for prop in created_props],
     }
 
@@ -282,7 +353,8 @@ async def update_product(
         raise HTTPException(status_code=422, detail="Select a merchant/dealer when changing stock. Quantity represents that merchant's balance.")
     if not changes and target_merchant_quantity is None:
         raise HTTPException(status_code=422, detail="Provide at least one product field to update")
-
+    if "name" in changes or "brand" in changes:
+        await _reject_duplicate(db, changes.get("name", product.name), changes.get("brand", product.brand), exclude_id=product.id)
 
     if "merchant_id" in changes and changes['merchant_id']:
         merchant = await db.get(Merchant, changes['merchant_id'])
@@ -293,13 +365,6 @@ async def update_product(
             )
         product.merchant_from = merchant
 
-
-    if "sku" in changes and changes["sku"]:
-        duplicate = await db.scalar(
-            select(Product.id).where(Product.sku == changes["sku"], Product.id != product.id)
-        )
-        if duplicate:
-            raise HTTPException(status_code=409, detail="SKU already assigned")
 
     # Price and color belong to one ProductProp batch, not the barcode-level
     # Product. Existing clients that omit prop_id update the latest batch.
@@ -315,7 +380,7 @@ async def update_product(
         raise HTTPException(status_code=403, detail="Only Admin/Dev may edit an existing batch from the dashboard.")
     await set_audit_actor(db, str(user.id))
     if has_batch_field_changes:
-        from app.services.inventory import oldest_product_prop, get_product_prop, update_product_prop_fields
+        from app.services.inventory import get_product_prop
         if prop_id:
             prop = await get_product_prop(db, product.id, UUID(str(prop_id)), for_update=True)
         else:
@@ -334,13 +399,9 @@ async def update_product(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     for field, value in changes.items():
-        if field in {"name", "brand", "sku", "description", "status"}:
+        if field in {"name", "brand", "description", "status"}:
             if field == "brand" and isinstance(value, str):
                 value = value.strip() or None
-            if field == "color_name" and isinstance(value, str):
-                value = value.strip()
-            if field == "color_hex" and isinstance(value, str):
-                value = value.upper()
             setattr(product, field, value)
 
     if target_merchant_quantity is not None:
@@ -399,8 +460,8 @@ async def receive_product_stock(
                 explicit_color_hex=payload.color_hex,
                 existing_color_name=latest_prop.color_name if latest_prop else None,
                 existing_color_hex=latest_prop.color_hex if latest_prop else None,
-                product_color_name=product.color_name,
-                product_color_hex=product.color_hex,
+                product_color_name=None,
+                product_color_hex=None,
             )
             prop = await create_product_prop_batch(
                 db, product, price=payload.price, quantity=payload.quantity,
@@ -414,7 +475,7 @@ async def receive_product_stock(
                 "product_prop_id": str(prop.id),
                 "merchant_id": str(payload.merchant_id),
                 "quantity_delta": payload.quantity,
-                "product_quantity": int(product.quantity or 0),
+                "product_quantity": await product_total_quantity(db, product.id),
                 "batch_created": True,
             }
         else:
@@ -423,11 +484,6 @@ async def receive_product_stock(
                 quantity=payload.quantity, product_prop_id=payload.product_prop_id,
                 actor_user_id=str(user.id), note=payload.note,
             )
-        if product.quantity < payload.quantity:
-            raise HTTPException(status_code=422,
-                                detail="Product Quantity can not be less than Zero!")
-        product.quantity-=payload.quantity
-        db.add(product)
         await db.commit()
     except ValueError as exc:
         await db.rollback()
@@ -458,8 +514,8 @@ async def add_product_prop(
         explicit_color_hex=payload.color_hex,
         existing_color_name=latest_prop.color_name if latest_prop else None,
         existing_color_hex=latest_prop.color_hex if latest_prop else None,
-        product_color_name=product.color_name,
-        product_color_hex=product.color_hex,
+        product_color_name=None,
+        product_color_hex=None,
     )
     await set_audit_actor(db, str(user.id))
     try:
@@ -470,6 +526,7 @@ async def add_product_prop(
             actor_user_id=str(user.id), note=payload.note,
             movement_type="batch_created",
             description=payload.description,
+            merchant_skus=[(entry.merchant_id, entry.sku) for entry in payload.merchant_skus],
         )
         await db.commit()
         await db.refresh(prop)
@@ -497,9 +554,11 @@ async def edit_product_prop(
         raise HTTPException(status_code=422, detail="Provide at least one batch field to update.")
     if "quantity" in changes and user.role not in {"admin", "dev"}:
         raise HTTPException(status_code=403, detail="Only Admin/Dev may change a batch quantity.")
+    if changes.get("merchant_skus") is not None:
+        changes["merchant_skus"] = [(entry["merchant_id"], entry["sku"]) for entry in changes["merchant_skus"]]
     await set_audit_actor(db, str(user.id))
     try:
-        prop = await update_product_prop_fields(db, product, prop_id, **changes)
+        await update_product_prop_fields(db, product, prop_id, **changes, actor_user_id=str(user.id))
         await db.commit()
     except ValueError as exc:
         await db.rollback()
@@ -617,6 +676,9 @@ async def product_barcode_svg(
         ProductBarcode.product_id == product_id,
         ProductBarcode.is_primary.is_(True),
     ))
-    if not barcode or not barcode.file_path or not Path(barcode.file_path).is_file():
+    if not barcode:
         raise HTTPException(status_code=404, detail="Barcode not found")
-    return FileResponse(barcode.file_path, media_type="image/svg+xml", filename=f"{barcode.value}.svg")
+    path = Path(barcode.file_path) if barcode.file_path else None
+    if path is None or not path.is_file():  # regenerate a missing SVG, like the dashboard preview does
+        path = write_code128_svg(barcode.value, str(product_id))
+    return FileResponse(path, media_type="image/svg+xml", filename=f"{barcode.value}.svg")

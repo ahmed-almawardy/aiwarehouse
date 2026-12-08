@@ -72,11 +72,16 @@ def test_client_uses_websocket_rpc_for_all_live_admin_crud_and_pushed_updates():
 
 def test_live_admin_pages_subscribe_to_committed_database_change_events():
     products = (ROOT / "app/pages/admin/products.vue").read_text(encoding="utf-8")
+    catalog = (ROOT / "app/components/ProductCatalogList.vue").read_text(encoding="utf-8")
+    merchants_store = (ROOT / "app/stores/merchants.ts").read_text(encoding="utf-8")
     merchants = (ROOT / "app/pages/admin/merchants.vue").read_text(encoding="utf-8")
     dashboard = (ROOT / "app/pages/admin/dashboard.vue").read_text(encoding="utf-8")
     users = (ROOT / "app/pages/admin/users.vue").read_text(encoding="utf-8")
-    assert "catalogai:products-changed" in products
-    assert "catalogai:merchants-changed" in products
+    # Both catalogue pages render the shared list, which reloads on committed product changes;
+    # the shared merchants store (every merchant picker) reloads on merchant changes.
+    assert "<ProductCatalogList " in products
+    assert "catalogai:products-changed" in catalog
+    assert "catalogai:merchants-changed" in merchants_store
     assert "catalogai:products-changed" in merchants
     assert "catalogai:merchants-changed" in merchants
     assert "catalogai:dashboard-snapshot" in dashboard

@@ -403,6 +403,10 @@ def is_explicit_product_update_request(message: str, *, default_currency: str = 
     stock/restock commands) from the default photo-search mode to the database
     assistant. It deliberately does not route questions or pending-create values.
     """
+    from app.services.unstock_command import is_sell_command_text  # local: unstock_command imports this module
+
+    if is_sell_command_text(message):  # "sell to Noon" is a stock mutation too
+        return True
     normalized = normalize_command_text(message)
     command = parse_explicit_product_command(message, default_currency=default_currency)
     if not command or command.get("action") != "update":
@@ -439,46 +443,46 @@ def parse_explicit_product_command(message: str, *, default_currency: str = "EGP
         "currency": _currency(text, default_currency),
     }
 
-    # if is_update:
-    #     delta = _extract_delta(text)
-    #     if delta is not None:
-    #         result["quantity_delta"] = delta
-    #     elif _has_comparison_target(text):
-    #         result["needs_clarification"] = True
-    #         result["clarification_message"] = (
-    #             "هل تقصد زيادة الكمية بمقدار محدد أم تعيينها إلى قيمة محددة؟ "
-    #             "اكتب القيمة النهائية المطلوبة، لأن عبارة «أكثر من» تحدد شرطاً ولا تحدد كمية دقيقة."
-    #         )
-    #     else:
-    #         result["quantity"] = _extract_field_number(text, field="quantity")
-    #
-    #     price_delta = _extract_price_delta(text)
-    #     if price_delta is not None:
-    #         result["price_delta"] = price_delta
-    #     else:
-    #         result["price"] = _extract_field_number(text, field="price")
-    #     if stock_action and result["quantity"] is None and result["quantity_delta"] is None:
-    #         # A stock verb without an explicit amount must never degrade into a
-    #         # price edit merely because the user also supplied batch selectors.
-    #         result["needs_clarification"] = True
-    #         result["clarification_message"] = (
-    #             "يمكنني استلام المخزون، لكن أحتاج عدد الوحدات أولاً. "
-    #             "أرسل الكمية مع التاجر المستلم؛ لم يتم تغيير المخزون أو تعديل السعر واللون."
-    #         )
-    #     elif (
-    #         result["quantity"] is None
-    #         and result["quantity_delta"] is None
-    #         and result["price"] is None
-    #         and result["price_delta"] is None
-    #     ):
-    #         result.setdefault("needs_clarification", True)
-    #         result.setdefault(
-    #             "clarification_message",
-    #             "اذكر القيمة الدقيقة الجديدة للسعر أو الكمية. لم يتم تغيير بيانات المنتج.",
-    #         )
-    # else:
-    result["price"] = _extract_field_number(text, field="price")
-    result["quantity"] = _extract_field_number(text, field="quantity")
+    if is_update:
+        delta = _extract_delta(text)
+        if delta is not None:
+            result["quantity_delta"] = delta
+        elif _has_comparison_target(text):
+            result["needs_clarification"] = True
+            result["clarification_message"] = (
+                "هل تقصد زيادة الكمية بمقدار محدد أم تعيينها إلى قيمة محددة؟ "
+                "اكتب القيمة النهائية المطلوبة، لأن عبارة «أكثر من» تحدد شرطاً ولا تحدد كمية دقيقة."
+            )
+        else:
+            result["quantity"] = _extract_field_number(text, field="quantity")
+
+        price_delta = _extract_price_delta(text)
+        if price_delta is not None:
+            result["price_delta"] = price_delta
+        else:
+            result["price"] = _extract_field_number(text, field="price")
+        if stock_action and result["quantity"] is None and result["quantity_delta"] is None:
+            # A stock verb without an explicit amount must never degrade into a
+            # price edit merely because the user also supplied batch selectors.
+            result["needs_clarification"] = True
+            result["clarification_message"] = (
+                "يمكنني استلام المخزون، لكن أحتاج عدد الوحدات أولاً. "
+                "أرسل الكمية مع التاجر المستلم؛ لم يتم تغيير المخزون أو تعديل السعر واللون."
+            )
+        elif (
+            result["quantity"] is None
+            and result["quantity_delta"] is None
+            and result["price"] is None
+            and result["price_delta"] is None
+        ):
+            result.setdefault("needs_clarification", True)
+            result.setdefault(
+                "clarification_message",
+                "اذكر القيمة الدقيقة الجديدة للسعر أو الكمية. لم يتم تغيير بيانات المنتج.",
+            )
+    else:
+        result["price"] = _extract_field_number(text, field="price")
+        result["quantity"] = _extract_field_number(text, field="quantity")
 
     if (result["price"] is not None or result["price_delta"] is not None) and not re.fullmatch(r"[A-Z]{3}", str(result["currency"])):
         result["currency_error"] = "رمز العملة غير صالح. استخدم رمزاً من ثلاثة أحرف مثل EGP أو USD أو EUR."

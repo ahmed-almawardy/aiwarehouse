@@ -356,7 +356,6 @@ def _render_pdf(path: Path, *, period: ActivityReportPeriod, summary: dict[str, 
 
 async def _remove_expired_report_artifacts(db: AsyncSession) -> None:
     """Remove expired report rows and files, keeping artifacts short-lived."""
-    from sqlalchemy import delete
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=settings.report_artifact_ttl_days)
     expired = (await db.scalars(

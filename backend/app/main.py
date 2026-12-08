@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 
@@ -9,14 +10,14 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.store.postgres.aio import AsyncPostgresStore
 
 from app.agents.product_graph import build_product_graph
-from app.api import admin, auth, chat, memory, products, dev_assistant, internal_chat, withdrawals, batch_copies
-from app.admin_panel import install_admin_panel
+from app.api import admin, auth, chat, memory, products, dev_assistant, internal_chat, withdrawals, receipts, batch_copies
 from app.core.config import settings
 from app.db.session import engine
 from app.models import *  # noqa: F403 - register ORM tables with SQLAlchemy metadata
 from app.services.vector_search import ensure_collection
 from app.services.internal_chat_events import shutdown_internal_chat_event_hub
 from app.services.dashboard_realtime import shutdown_dashboard_event_hub
+from app.core.origins import cors_options
 from app.core.security import validate_session_encryption_key
 from app.speedups import compiled_status as speedups_status
 
@@ -57,11 +58,8 @@ async def lifespan(app: FastAPI):
     for directory in [settings.data_dir, settings.media_dir, settings.uploads_dir, settings.barcodes_dir, settings.reports_dir]:
         Path(directory).mkdir(parents=True, exist_ok=True)
 
-    # Apply versioned Alembic migrations before serving requests.
-    import asyncio, subprocess, sys
-    await asyncio.to_thread(subprocess.run, [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"], check=True)
-
-    import asyncio
+    # Schema migrations run once before the server starts (container command / scripts/dev.sh),
+    # never here: every worker would race to apply them.
     last_qdrant_error = None
     for attempt in range(30):
         try:
@@ -103,8 +101,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    # allow_origins=settings.origins,
-    allow_origins=['*'],
+    **cors_options(),  # strict FRONTEND_ORIGINS in production/staging (app/core/origins.py)
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
@@ -117,16 +114,13 @@ app.include_router(chat.router)
 app.include_router(memory.router)
 app.include_router(products.router)
 app.include_router(withdrawals.router)
+app.include_router(receipts.router)
 app.include_router(batch_copies.router)
 app.include_router(dev_assistant.router)
 app.include_router(internal_chat.router)
 
 settings.media_dir.mkdir(parents=True, exist_ok=True)
 app.mount("/media", StaticFiles(directory=settings.media_dir), name="media")
-
-# Starlette-Admin is mounted at /backend-admin (kept separate from Nuxt /admin/*).
-# It uses the existing SQLAlchemy models, user table, and server-side role checks.
-install_admin_panel(app)
 
 
 @app.get("/health", tags=["Health"])
