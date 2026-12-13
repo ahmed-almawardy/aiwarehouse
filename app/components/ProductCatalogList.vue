@@ -224,7 +224,7 @@ function showVariants(product: { id: string }, page: number) {
     </div>
 
     <div class="overview-actions">
-      <div v-if="hint" class="overview-hint"><ShieldCheck :size="15" />{{ hint }}</div>
+<!--      <div v-if="hint" class="overview-hint"><ShieldCheck :size="15" />{{ hint }}</div>-->
       <slot name="overview-actions" />
     </div>
   </section>
@@ -241,7 +241,7 @@ function showVariants(product: { id: string }, page: number) {
 
       <label class="stock-filter">
         <span>{{ t('status') }}</span>
-        <select v-model="stockFilter" :aria-label="t('filterStock')">
+        <select style="text-align: center;" v-model="stockFilter" :aria-label="t('filterStock')">
           <option value="">{{ t('allProducts') }}</option>
           <option value="in_stock">{{ t('inStockOption') }}</option>
           <option value="sold_out">{{ t('soldOutOption') }}</option>
@@ -362,24 +362,24 @@ function showVariants(product: { id: string }, page: number) {
 
           <slot name="product-notice" :product="product" />
 
-          <div class="detail-meta-grid">
-            <div>
-              <span>{{ t('brand') }}</span>
-              <strong dir="auto">{{ product.brand || '—' }}</strong>
-            </div>
-            <div>
-              <span>{{ t('invTotalUnits') }}</span>
-              <strong>{{ formatNumber(totalUnits(product)) }} · {{ t('unassignedQuantity') }} {{ formatNumber(product.quantity) }}</strong>
-            </div>
-            <div>
-              <span>{{ t('createdOn') }}</span>
-              <strong><CalendarDays :size="13" />{{ formatDate(product.created_at) }}</strong>
-            </div>
-            <div>
-              <span>{{ t('lastUpdated') }}</span>
-              <strong><CalendarClock :size="13" />{{ formatDate(product.updated_at) }}</strong>
-            </div>
-          </div>
+<!--          <div class="detail-meta-grid">-->
+<!--            <div>-->
+<!--              <span>{{ t('brand') }}</span>-->
+<!--              <strong dir="auto">{{ product.brand || '—' }}</strong>-->
+<!--            </div>-->
+<!--            <div>-->
+<!--              <span>{{ t('invTotalUnits') }}</span>-->
+<!--              <strong>{{ formatNumber(totalUnits(product)) }} · {{ t('unassignedQuantity') }} {{ formatNumber(product.quantity) }}</strong>-->
+<!--            </div>-->
+<!--            <div>-->
+<!--              <span>{{ t('createdOn') }}</span>-->
+<!--              <strong><CalendarDays :size="13" />{{ formatDate(product.created_at) }}</strong>-->
+<!--            </div>-->
+<!--            <div>-->
+<!--              <span>{{ t('lastUpdated') }}</span>-->
+<!--              <strong><CalendarClock :size="13" />{{ formatDate(product.updated_at) }}</strong>-->
+<!--            </div>-->
+<!--          </div>-->
 
           <section class="product-batches-panel">
             <header>
@@ -392,10 +392,10 @@ function showVariants(product: { id: string }, page: number) {
               >
                 <span>
                   <strong>{{ t('productBatches') }}</strong>
-                  <small>{{ t('productBatchesHint') }}</small>
-                  <small class="product-total-inline">
-                    {{ t('productTotalValue') }}: <strong>{{ formatInventoryValue(product) }}</strong>
-                  </small>
+<!--                  <small>{{ t('productBatchesHint') }}</small>-->
+<!--                  <small class="product-total-inline">-->
+<!--                    {{ t('productTotalValue') }}: <strong>{{ formatInventoryValue(product) }}</strong>-->
+<!--                  </small>-->
                 </span>
                 <ChevronDown :class="{ 'collapse-chevron-open': batchesExpanded }" :size="17" />
               </button>

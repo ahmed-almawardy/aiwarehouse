@@ -318,7 +318,7 @@ async function signOut() {
 
       <main class="admin-content">
         <div class="admin-page-heading">
-          <div><p class="admin-eyebrow">{{ t('catalogEyebrow') }}</p><h1>{{ title }}</h1><p>{{ subtitle }}</p></div>
+          <div><h1>{{ title }}</h1></div>
           <div class="admin-heading-status"><span v-if="isReadOnly" class="admin-readonly-indicator"><ShieldCheck :size="13" /> {{ t('readOnlyUpper') }}</span><span class="admin-live-indicator"><span /> {{ t('liveCatalogUpper') }}</span></div>
         </div>
 
