@@ -487,11 +487,6 @@ function showVariants(product: { id: string }, page: number) {
           </section>
 
 
-          <div class="product-color-line">
-            <span class="color-dot" :style="{ backgroundColor: product.color_hex || 'var(--muted-2)' }" />
-            <strong><bdi>{{ product.color_name || t('colorNotSet') }}</bdi></strong>
-            <code v-if="product.color_hex">{{ product.color_hex }}</code>
-          </div>
 
           <div class="detail-description">
             <div class="detail-block-title"><FileImage :size="15" />{{ t('productDescription') }}</div>
