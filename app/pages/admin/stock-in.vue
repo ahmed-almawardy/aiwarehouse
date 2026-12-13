@@ -270,7 +270,7 @@ onBeforeUnmount(() => {
           <CollapseTransition>
           <div v-if="expandedId === product.id" :id="`variants-${product.id}`" class="so-batches">
             <header class="so-batches-title">
-              <strong>{{ t('variants') }} ({{ formatNumber(product.product_props.length) }})</strong><small>{{ t('stockInHint') }}</small>
+              <strong>{{ t('variants') }} ({{ formatNumber(product.product_props.length) }})</strong>
               <MiniPager class="so-pager-inline" :page="stock.variantPage[product.id] ?? 0" :pages="stock.variantPages(product)" :label="t('variants')" @update:page="stock.showVariantPage(product, $event)" />
             </header>
             <p v-if="!product.product_props.length" class="so-state small">{{ t('noProductBatches') }}</p>
