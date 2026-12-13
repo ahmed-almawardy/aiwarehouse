@@ -52,13 +52,13 @@ async function submit() {
       </section>
       <form v-else class="register-form" @submit.prevent="submit">
         <label for="phone">Phone number</label>
-        <div class="field"><Phone :size="18" /><input id="phone" v-model="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="+20 1XX XXX XXXX" minlength="7" maxlength="32" required /></div>
+        <div class="field"><Phone :size="18" /><input id="phone" v-model="phone" type="tel" dir="ltr" autocomplete="tel" inputmode="tel" placeholder="+20 1XX XXX XXXX" minlength="7" maxlength="32" required /></div>
         <label for="email">Email address</label>
-        <div class="field"><Mail :size="18" /><input id="email" v-model="email" type="email" autocomplete="email" placeholder="you@company.com" required /></div>
+        <div class="field"><Mail :size="18" /><input id="email" v-model="email" type="email" dir="ltr" autocomplete="email" placeholder="you@company.com" required /></div>
         <label for="password">Password</label>
-        <div class="field"><LockKeyhole :size="18" /><input id="password" v-model="password" type="password" autocomplete="new-password" minlength="10" maxlength="128" placeholder="At least 10 characters" required /></div>
+        <div class="field"><LockKeyhole :size="18" /><input id="password" v-model="password" type="password" dir="ltr" autocomplete="new-password" minlength="10" maxlength="128" placeholder="At least 10 characters" required /></div>
         <label for="confirm-password">Confirm password</label>
-        <div class="field"><LockKeyhole :size="18" /><input id="confirm-password" v-model="confirmPassword" type="password" autocomplete="new-password" minlength="10" maxlength="128" placeholder="Re-enter your password" required /></div>
+        <div class="field"><LockKeyhole :size="18" /><input id="confirm-password" v-model="confirmPassword" type="password" dir="ltr" autocomplete="new-password" minlength="10" maxlength="128" placeholder="Re-enter your password" required /></div>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <button type="submit" :disabled="busy || !phone.trim() || !email.trim() || password.length < 10 || !confirmPassword">
           {{ busy ? 'Creating account…' : 'Create account' }}

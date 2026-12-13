@@ -81,7 +81,7 @@ watch(() => Boolean(state.value), async (open) => {
             <button type="button" :aria-label="zoomed ? t('lightboxZoomOut') : t('lightboxZoomIn')" :title="zoomed ? t('lightboxZoomOut') : t('lightboxZoomIn')" @click="toggleZoom()">
               <ZoomOut v-if="zoomed" :size="18" /><ZoomIn v-else :size="18" />
             </button>
-            <a :href="current.src" target="_blank" rel="noopener" :aria-label="t('lightboxOpenOriginal')" :title="t('lightboxOpenOriginal')"><ExternalLink :size="18" /></a>
+            <a :href="current.src" target="_blank" rel="noopener" :aria-label="t('lightboxOpenOriginal')" :title="t('lightboxOpenOriginal')"><ExternalLink class="rtl-flip" :size="18" /></a>
             <button ref="closeButton" type="button" :aria-label="t('lightboxClose')" :title="t('lightboxClose')" @click="close"><X :size="20" /></button>
           </div>
         </header>

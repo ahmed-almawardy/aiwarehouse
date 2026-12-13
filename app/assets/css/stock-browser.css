@@ -138,10 +138,8 @@ html[dir="rtl"] .so-facts dt { text-transform: none; font-size: 12.5px; }
 .so-withdraw.small { height: 30px; padding-inline: 10px; font-size: 12.5px; }
 
 /* Folding blocks (a variant's stock rows, the stock search results): the height animates through the grid row size. */
-.si-collapse { display: grid; grid-template-rows: 1fr; opacity: 1; transform: translateY(0); transition: grid-template-rows var(--dur-base) var(--ease-out), opacity var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out); }
-.si-collapse.closed { grid-template-rows: 0fr; opacity: 0; transform: translateY(-4px); pointer-events: none; }
-.si-collapse-inner { min-height: 0; overflow: hidden; }
-.si-collapse.closed .si-collapse-inner { visibility: hidden; transition: visibility 0s var(--dur-base); }
+/* Folding blocks (a variant's stock rows, the stock search results) open and close with <CollapseTransition>. */
+.si-collapse-inner { min-width: 0; }
 .si-toggle { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .si-toggle strong { color: var(--text); font-size: 12.5px; }
 .si-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }

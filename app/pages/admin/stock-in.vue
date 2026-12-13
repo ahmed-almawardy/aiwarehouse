@@ -324,8 +324,8 @@ onBeforeUnmount(() => {
                   <span v-if="rowsOf(batch)?.total">{{ t('rowsInStock') }}: <AnimatedNumber :value="rowsOf(batch)!.remaining" :format="formatCount" :from-zero="false" /></span>
                   <MiniPager v-if="!stock.collapsed[batch.id]" class="so-pager-inline" :page="rowsOf(batch)?.page ?? 0" :pages="stock.pages(batch.id)" :label="t('stockRecords')" @update:page="stock.load(batch.id, $event)" />
                 </p>
-                <div class="si-collapse" :class="{ closed: stock.collapsed[batch.id] }">
-                <div :id="`stocks-${batch.id}`" class="si-collapse-inner" v-bind="stock.collapsed[batch.id] ? { inert: true } : {}">
+                <CollapseTransition>
+                <div v-show="!stock.collapsed[batch.id]" :id="`stocks-${batch.id}`" class="si-collapse-inner">
                 <p v-if="!rowsOf(batch) || (rowsOf(batch)!.loading && !rowsOf(batch)!.items.length)" class="so-muted si-stock-empty"><LoaderCircle class="spin" :size="13" /> {{ t('loading') }}</p>
                 <p v-else-if="!rowsOf(batch)!.items.length" class="so-muted si-stock-empty">{{ t('noOpenStockRows') }}</p>
                 <Transition v-else :name="`page-${rowsOf(batch)!.direction}`" mode="out-in">
@@ -341,7 +341,7 @@ onBeforeUnmount(() => {
                 </TransitionGroup>
                 </Transition>
                 </div>
-                </div>
+                </CollapseTransition>
               </div>
               </template>
               </div>
@@ -419,7 +419,7 @@ onBeforeUnmount(() => {
             <div class="si-row">
               <label class="so-field">
                 <span>{{ t('stockInQuantity') }} *</span>
-                <input v-model="form.quantity" type="number" lang="en-US" min="1" step="1" inputmode="numeric" required>
+                <input v-model="form.quantity" type="number" dir="ltr" lang="en-US" min="1" step="1" inputmode="numeric" required>
               </label>
               <label class="so-field">
                 <span>{{ t('stockInPrice') }} ({{ target.batch.currency }}) *</span>

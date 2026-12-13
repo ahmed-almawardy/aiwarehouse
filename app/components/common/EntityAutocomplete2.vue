@@ -494,7 +494,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Dropdown -->
-    <CollapseTransition cascade-selector="[role='option']">
+    <CollapseTransition>
     <div
       v-if="isOpen"
       :id="id ? `${id}-listbox` : undefined"
@@ -697,7 +697,7 @@ onBeforeUnmount(() => {
 
 .entity-autocomplete-search-icon {
   flex-shrink: 0;
-  margin-left: 11px;
+  margin-inline-start: 11px;
   color: var(--muted-2);
 }
 
@@ -737,7 +737,7 @@ onBeforeUnmount(() => {
   place-items: center;
   width: 25px;
   height: 25px;
-  margin-right: 2px;
+  margin-inline-end: 2px;
   padding: 0;
   border: 0;
   border-radius: 6px;
@@ -769,7 +769,7 @@ onBeforeUnmount(() => {
   position: absolute;
   z-index: 120;
   top: calc(100% + 6px);
-  left: 0;
+  inset-inline-start: 0;
   width: 100%;
   max-height: min(270px, 45vh);
   overflow-y: auto;
@@ -793,7 +793,7 @@ onBeforeUnmount(() => {
   border-radius: 7px;
   background: transparent;
   color: var(--muted);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition:
     background 0.12s ease,
@@ -866,7 +866,7 @@ onBeforeUnmount(() => {
   border-radius: 0 0 7px 7px;
   background: var(--panel);
   color: var(--accent-text);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: background 0.12s ease;
 }
@@ -939,7 +939,7 @@ onBeforeUnmount(() => {
   display: inline-block;
   width: 12px;
   height: 12px;
-  margin-right: 5px;
+  margin-inline-end: 5px;
   border: 2px solid var(--accent-border);
   border-top-color: var(--accent);
   border-radius: 50%;

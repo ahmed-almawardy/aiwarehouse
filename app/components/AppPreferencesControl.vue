@@ -42,7 +42,7 @@ function closeThemePicker(event: KeyboardEvent) {
         <span class="theme-trigger-copy"><small>{{ t('theme') }}</small><strong>{{ selectedThemeLabel() }}</strong></span>
         <ChevronDown :size="13" aria-hidden="true" />
       </button>
-      <CollapseTransition cascade-selector=".theme-picker-option">
+      <CollapseTransition>
       <div v-if="themePickerOpen" id="theme-picker-menu" class="theme-picker-menu" role="group" :aria-label="t('theme')">
         <header class="theme-picker-heading">
           <span class="theme-picker-heading-icon"><Sparkles :size="16" /></span>

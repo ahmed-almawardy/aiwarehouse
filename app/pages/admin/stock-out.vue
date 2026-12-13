@@ -342,8 +342,8 @@ onBeforeUnmount(() => {
                 <span v-if="rowsOf(batch)?.total">{{ t('rowsInStock') }}: <AnimatedNumber :value="rowsOf(batch)!.remaining" :format="formatCount" :from-zero="false" /></span>
                 <MiniPager v-if="!stock.collapsed[batch.id]" class="so-pager-inline" :page="rowsOf(batch)?.page ?? 0" :pages="stock.pages(batch.id)" :label="t('stockRecords')" @update:page="stock.load(batch.id, $event)" />
               </p>
-              <div class="si-collapse" :class="{ closed: stock.collapsed[batch.id] }">
-              <div :id="`stocks-${batch.id}`" class="si-collapse-inner" v-bind="stock.collapsed[batch.id] ? { inert: true } : {}">
+              <CollapseTransition>
+              <div v-show="!stock.collapsed[batch.id]" :id="`stocks-${batch.id}`" class="si-collapse-inner">
               <p v-if="!rowsOf(batch) || (rowsOf(batch)!.loading && !rowsOf(batch)!.items.length)" class="so-muted si-stock-empty"><LoaderCircle class="spin" :size="13" /> {{ t('loading') }}</p>
               <Transition v-else :name="`page-${rowsOf(batch)!.direction}`" mode="out-in">
               <TransitionGroup :key="rowsOf(batch)!.page" tag="ol" name="stock-row" :class="{ busy: rowsOf(batch)!.loading }">
@@ -362,7 +362,7 @@ onBeforeUnmount(() => {
               </TransitionGroup>
               </Transition>
               </div>
-              </div>
+              </CollapseTransition>
             </div>
             </template>
             </div>
@@ -439,7 +439,7 @@ onBeforeUnmount(() => {
             </label>
             <label class="so-field">
               <span>{{ t('withdrawQuantity') }} *</span>
-              <input v-model="form.quantity" type="number" lang="en-US" min="1" :max="withdrawable(target)" step="1" required>
+              <input v-model="form.quantity" type="number" dir="ltr" lang="en-US" min="1" :max="withdrawable(target)" step="1" required>
             </label>
             <p v-if="formError" class="so-error" role="alert">{{ formError }}</p>
             <footer>

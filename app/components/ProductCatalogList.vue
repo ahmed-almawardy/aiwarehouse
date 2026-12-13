@@ -427,6 +427,17 @@ function showVariants(product: { id: string }, page: number) {
                     </li>
                   </ul>
 
+                  <!-- Every variant has its own CODE-128 barcode, created with the variant (the image is drawn on first request). -->
+                  <div v-if="batch.barcode && batch.barcode_image" class="product-batch-barcode">
+                    <span class="product-batch-barcode-art">
+                      <img :src="api.apiUrl(batch.barcode_image)" :alt="`${t('barcode')} ${batch.barcode}`" loading="lazy">
+                    </span>
+                    <span class="product-batch-barcode-copy">
+                      <small>{{ t('barcode') }}</small>
+                      <code dir="ltr">{{ batch.barcode }}</code>
+                    </span>
+                  </div>
+
                   <div v-if="batch.description_ar || batch.description_en" class="product-batch-descriptions">
                     <p v-if="batch.description_ar" class="product-batch-description" lang="ar" dir="rtl">{{ batch.description_ar }}</p>
                     <p v-if="batch.description_en" class="product-batch-description" lang="en" dir="ltr">{{ batch.description_en }}</p>
@@ -1759,5 +1770,50 @@ function showVariants(product: { id: string }, page: number) {
 .product-batch-skus code {
   color: var(--text);
   font-weight: 700;
+}
+
+/* The variant's barcode: the bars always sit on white so they scan in every theme. */
+.product-batch-barcode {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  margin-top: 8px;
+}
+
+.product-batch-barcode-art {
+  display: grid;
+  place-items: center;
+  width: 160px;
+  height: 56px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.product-batch-barcode-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.product-batch-barcode-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.product-batch-barcode-copy small {
+  color: var(--muted-2);
+  font-size: 11.5px;
+}
+
+.product-batch-barcode-copy code {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  overflow-wrap: anywhere;
 }
 </style>

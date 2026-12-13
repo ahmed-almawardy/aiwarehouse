@@ -31,7 +31,7 @@ button { color: inherit; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 .app-shell { min-height: 100vh; display: flex; background: radial-gradient(ellipse at 68% -20%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 45%), var(--bg); }
-.sidebar { width: 258px; flex: 0 0 258px; min-height: 100vh; display: flex; flex-direction: column; padding: 25px 17px 18px; background: rgba(14,17,24,.94); border-right: 1px solid var(--line); position: relative; z-index: 5; }
+.sidebar { width: 258px; flex: 0 0 258px; min-height: 100vh; display: flex; flex-direction: column; padding: 25px 17px 18px; background: rgba(14,17,24,.94); border-inline-end: 1px solid var(--line); position: relative; z-index: 5; }
 .brand-lockup { display: flex; align-items: center; gap: 11px; padding: 2px 7px 28px; }
 .brand-mark { display: grid; place-items: center; width: 39px; height: 39px; border-radius: 13px; color: var(--text); background: var(--accent); box-shadow: 0 5px 24px color-mix(in srgb, var(--warning) 14%, transparent); }
 .brand-lockup strong { display: block; font: 800 19px 'Manrope', sans-serif; letter-spacing: -.8px; }
@@ -283,11 +283,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
   .delete-chat-button { opacity: 1; }
   .modal-backdrop { align-items: end; padding: 0; }
   .memory-modal { width: 100%; max-height: 88vh; border-radius: 17px 17px 0 0; }
-  .memory-modal-header, .memory-toggle-row { padding-left: 17px; padding-right: 17px; }
-  .memory-separation-note { margin-left: 17px; margin-right: 17px; }
-  .saved-memory-header { padding-left: 17px; padding-right: 17px; }
-  .memory-list { padding-left: 17px; padding-right: 17px; }
-  .memory-modal-footer { padding-left: 17px; padding-right: 17px; }
+  .memory-modal-header, .memory-toggle-row { padding-inline: 17px; }
+  .memory-separation-note { margin-inline: 17px; }
+  .saved-memory-header { padding-inline: 17px; }
+  .memory-list { padding-inline: 17px; }
+  .memory-modal-footer { padding-inline: 17px; }
   .topbar-actions { gap: 7px; }
 }
 
@@ -321,7 +321,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
 .admin-user-row select { max-width: 125px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 7px; color: var(--on-ink); background: var(--ink); font-size: 11.5px; }
 .admin-user-row select:disabled { opacity: .55; }
 .role-modal { width: min(680px, 100%); }
-@media (max-width: 640px) { .role-policy-note, .admin-user-list { padding-left: 17px; padding-right: 17px; } .admin-user-row { grid-template-columns: minmax(0,1fr) auto; } .admin-user-copy small { display: none; } }
+@media (max-width: 640px) { .role-policy-note, .admin-user-list { padding-inline: 17px; } .admin-user-row { grid-template-columns: minmax(0,1fr) auto; } .admin-user-copy small { display: none; } }
 
 
 /* Conversation message actions: only rendered to Admin/Dev by the page. */
@@ -371,7 +371,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
 }
 body { background:var(--panel-2); color:var(--text); }
 .app-shell { background:linear-gradient(135deg,var(--panel) 0%,var(--panel-2) 58%,var(--panel-2) 100%); color:var(--text); }
-.sidebar { background:var(--ink); border-right:1px solid var(--muted-2); box-shadow:5px 0 24px rgba(19,35,60,.05); }
+.sidebar { background:var(--ink); border-inline-end:1px solid var(--muted-2); box-shadow:5px 0 24px rgba(19,35,60,.05); }
 .brand-mark { color:var(--accent-contrast); background:linear-gradient(145deg,color-mix(in srgb, var(--accent) 40%, var(--panel)),color-mix(in srgb, var(--accent) 55%, var(--panel))); box-shadow:0 7px 22px color-mix(in srgb, var(--accent) 25%, transparent); }
 .brand-lockup strong span { color:var(--accent-text); }
 .brand-lockup small,.sidebar-label,.recent-group-label { color:var(--muted); }
@@ -507,7 +507,7 @@ body { background:var(--panel-2); color:var(--text); }
 .report-quick-actions button { padding:6px 9px; border:1px solid var(--line); border-radius:999px; color:var(--muted); background:var(--panel); font-size:11px; font-weight:700; cursor:pointer; transition:background .16s ease,border-color .16s ease,color .16s ease; }
 .report-quick-actions button:hover:not(:disabled) { color:var(--accent-text); border-color:var(--accent-border); background:var(--accent-soft); }
 .report-quick-actions button:disabled { opacity:.5; cursor:wait; }
-@media(max-width:640px) { .report-quick-actions { padding-left:12px; padding-right:12px; } .report-quick-actions>span { width:100%; } }
+@media(max-width:640px) { .report-quick-actions { padding-inline:12px; } .report-quick-actions>span { width:100%; } }
 
 .report-date-picker { display:inline-flex; align-items:center; gap:6px; padding:4px 7px; border:1px solid var(--line); border-radius:999px; color:var(--muted); background:var(--panel); }
 .report-date-picker input { width:120px; border:0; outline:0; color:var(--muted); background:transparent; font:inherit; font-size:11px; }
@@ -521,11 +521,8 @@ body { background:var(--panel-2); color:var(--text); }
    dashboard look (dark navigation + light workspace) as the default.
    ------------------------------------------------------------------------- */
 html[dir="rtl"] body { font-family: var(--font-sans); }
-html[dir="rtl"] .app-shell, html[dir="rtl"] .admin-shell { direction:rtl; }
-html[dir="rtl"] .sidebar { border-right:0; border-left:1px solid var(--line); }
-/* .admin-shell already has direction:rtl, so its grid mirrors by itself (sidebar on the right). */
+/* The grid mirrors by itself because direction is inherited from <html dir>; never force direction on a shell. */
 html[dir="rtl"] .admin-nav-link.active { box-shadow:inset -3px 0 color-mix(in srgb, var(--accent) 100%, transparent); }
-html[dir="rtl"] .admin-live-indicator, html[dir="rtl"] .admin-readonly-indicator { direction:rtl; }
 
 .app-preferences-control { display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap; }
 .preference-select { min-height:32px; display:inline-flex; align-items:center; gap:6px; padding:0 8px; border:1px solid var(--line-strong); border-radius:9px; color:var(--muted); background:var(--panel); }
@@ -542,20 +539,12 @@ html[dir="rtl"] .admin-live-indicator, html[dir="rtl"] .admin-readonly-indicator
 /* Pure white mode changes the navigation as well as the workspace. */
 
 /* Dark mode is applied to chat, admin views, report cards and form surfaces. */
-html[dir="rtl"] .app-preferences-control { direction:rtl; }
 @media(max-width:720px) { .app-preferences-control { gap:4px; } .preference-select { min-height:30px; padding:0 6px; } .preference-select select { max-width:76px; font-size:11px; } }
 
 /* Consistent global theme coverage for chat, admin, catalog cards and reports. */
-html[dir="rtl"] .product-list-toolbar,
-html[dir="rtl"] .product-row,
-html[dir="rtl"] .detail-heading,
-html[dir="rtl"] .dashboard-section-heading,
-html[dir="rtl"] .dashboard-toolbar,
-html[dir="rtl"] .admin-topbar,
-html[dir="rtl"] .topbar { direction:rtl; }
-html[dir="rtl"] .product-form-field,
-html[dir="rtl"] .memory-modal,
-html[dir="rtl"] .activity-report-card { text-align:right; }
+.product-form-field,
+.memory-modal,
+.activity-report-card { text-align:start; }
 @media (prefers-reduced-motion: reduce) {
   html:focus-within { scroll-behavior:auto; }
   *, *::before, *::after { scroll-behavior:auto !important; transition-duration:.01ms !important; animation-duration:.01ms !important; animation-iteration-count:1 !important; }
@@ -720,7 +709,7 @@ html[data-theme] .metric-value { font-size:clamp(29px,2.5vw,36px); line-height:1
 html[data-theme] .metric-footnote, html[data-theme] .metric-period, html[data-theme] .metric-trend { color:var(--muted) !important; font-size:11px; }
 html[data-theme] .metric-trend.good { color:var(--success) !important; }
 html[data-theme] .metric-trend.danger { color:var(--danger) !important; }
-html[data-theme] .metric-accent { height:3px; left:18px; right:18px; bottom:0; border-radius:4px 4px 0 0; background:var(--accent) !important; }
+html[data-theme] .metric-accent { height:3px; inset-inline:18px; bottom:0; border-radius:4px 4px 0 0; background:var(--accent) !important; }
 html[data-theme] .metric-stock .metric-accent { background:var(--success) !important; }
 html[data-theme] .metric-sold .metric-accent { background:var(--danger) !important; }
 html[data-theme] .metric-total .metric-accent { background:var(--chart-3) !important; }
@@ -947,7 +936,7 @@ html[dir="rtl"] .theme-picker-menu { inset-inline-end:0; }
   html[data-theme] .metric-card { min-height:154px; padding:14px; }
   html[data-theme] .metric-value { font-size:27px; }
   html[data-theme] .users-overview { grid-template-columns:1fr; }
-  html[data-theme] .users-total-panel { border-right:0; border-bottom:1px solid var(--line); }
+  html[data-theme] .users-total-panel { border-inline-end:0; border-bottom:1px solid var(--line); }
 }
 @media(max-width:560px) {
   .theme-picker-copy small { font-size:11px; }

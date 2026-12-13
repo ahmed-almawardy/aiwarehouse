@@ -8,7 +8,7 @@ import { useAutosave } from '../composables/useAutosave'
 const props = defineProps<{ requestId: string | null }>()
 const emit = defineEmits<{ close: []; decided: [] }>()
 const api = useAdminApi()
-const { locale } = useAppPreferences()
+const { locale, intlLocale, direction } = useAppPreferences()
 const isArabic = computed(() => locale.value === 'ar')
 const request = ref<AdminProductApproval | null>(null)
 const loading = ref(false)
@@ -144,7 +144,7 @@ function imageUrl(path: string) {
 
 <template>
   <div v-if="requestId" class="approval-modal-backdrop" @click.self="emit('close')">
-    <section class="approval-modal" role="dialog" aria-modal="true" :aria-label="labels.title" :dir="isArabic ? 'rtl' : 'ltr'">
+    <section class="approval-modal" role="dialog" aria-modal="true" :aria-label="labels.title" :dir="direction">
       <header class="approval-modal-header">
         <div class="approval-modal-title-wrap">
           <span class="approval-modal-icon"><ShieldCheck :size="20" /></span>
@@ -158,7 +158,7 @@ function imageUrl(path: string) {
         <div class="approval-meta-row">
           <span class="approval-status" :data-status="request.status">{{ request.status === 'pending' ? labels.pending : request.status }}</span>
           <span>{{ labels.moderator }}: <strong>{{ request.moderator.name }} ({{ request.moderator.email }})</strong></span>
-          <small v-if="request.created_at">{{ labels.created }}: {{ new Date(request.created_at).toLocaleString('en-US') }}</small>
+          <small v-if="request.created_at">{{ labels.created }}: {{ new Date(request.created_at).toLocaleString(intlLocale) }}</small>
         </div>
 
         <section class="approval-section">
@@ -179,7 +179,7 @@ function imageUrl(path: string) {
         <section class="approval-section">
           <h3>{{ labels.details }}</h3>
           <div class="approval-facts">
-            <div><small>{{ labels.price }}</small><strong>{{ Number(request.price).toLocaleString('en-US', { minimumFractionDigits: 2 }) }} {{ request.currency }}</strong></div>
+            <div><small>{{ labels.price }}</small><strong>{{ Number(request.price).toLocaleString(intlLocale, { minimumFractionDigits: 2 }) }} {{ request.currency }}</strong></div>
             <div><small>{{ labels.quantity }}</small><strong>{{ request.quantity }}</strong></div>
             <div><small>{{ labels.color }}</small><strong class="approval-color-value"><i :style="{ background: request.color_hex }" />{{ request.color_name }} · {{ request.color_hex }}</strong></div>
           </div>

@@ -381,7 +381,7 @@ onBeforeUnmount(() => {
               <div class="internal-chat-composer-tools">
                 <div class="internal-chat-emoji-wrap">
                   <button type="button" class="chat-tool-button" :aria-label="t('chatEmoji')" @click="emojiOpen = !emojiOpen"><Smile :size="19" /></button>
-                  <CollapseTransition cascade-selector="button">
+                  <CollapseTransition>
                   <div v-if="emojiOpen" class="internal-chat-emoji-picker"><button v-for="emoji in emojis" :key="emoji" type="button" @click="appendEmoji(emoji)">{{ emoji }}</button></div>
                   </CollapseTransition>
                 </div>
@@ -394,7 +394,7 @@ onBeforeUnmount(() => {
               </div>
               <div class="internal-chat-composer">
                 <textarea v-model="draft" :placeholder="t('chatWriteMessage')" rows="2" @keydown="onComposerKeydown" />
-                <button type="button" class="internal-chat-send" :disabled="sending || (!draft.trim() && !selectedFile)" :aria-label="t('send')" @click="send"><Send :size="18" /></button>
+                <button type="button" class="internal-chat-send" :disabled="sending || (!draft.trim() && !selectedFile)" :aria-label="t('send')" @click="send"><Send class="rtl-flip" :size="18" /></button>
               </div>
               <small class="internal-chat-enter-hint">{{ t('chatEnterHint') }}</small>
             </div>

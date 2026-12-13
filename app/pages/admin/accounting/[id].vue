@@ -329,7 +329,7 @@ onBeforeUnmount(() => { document.removeEventListener('mousedown', closeDownloads
           <button type="button" class="ac-btn" :aria-expanded="downloadOpen" aria-haspopup="menu" :disabled="Boolean(downloading)" @click="downloadOpen = !downloadOpen">
             <LoaderCircle v-if="downloading" class="ac-spin" :size="15" /><Download v-else :size="15" />{{ t('acDownload') }}<ChevronDown :size="14" />
           </button>
-          <CollapseTransition cascade-selector="[role='menuitem']">
+          <CollapseTransition>
           <div v-if="downloadOpen" class="sp-menu" role="menu">
             <button type="button" role="menuitem" @click="download('export')"><FileSpreadsheet :size="15" />{{ t('acDownloadSheet') }}</button>
             <button type="button" role="menuitem" @click="download('calc')"><Calculator :size="15" />{{ t('acDownloadCalc') }}</button>

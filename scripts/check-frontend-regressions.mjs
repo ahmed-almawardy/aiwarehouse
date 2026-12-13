@@ -67,6 +67,7 @@ assert.match(productsPage, /item\.added_by/, 'each variant shows who added it')
 assert.doesNotMatch(productsPage, /add-product-button|ProductInventoryModal|api\.(create|update|delete|stock|copy|upload)/, 'the products page must not add or edit anything')
 const catalogList = read('app/components/ProductCatalogList.vue')
 assert.doesNotMatch(catalogList, /api\.(create|update|delete|stock|copy|upload|withdraw)\w*\(/, 'the shared catalogue list never writes')
+assert.match(catalogList, /v-if="batch\.barcode && batch\.barcode_image" class="product-batch-barcode"/, 'every variant card in the inventory list shows its barcode')
 
 const addInventory = read('app/pages/admin/productInventory.vue')
 assert.match(addInventory, /v-if="canManage" type="button" class="add-product-button"/, 'adding products is Admin/Dev only')
@@ -227,7 +228,8 @@ for (const page of ['stock-in', 'stock-out']) {
   assert.match(source, /<StockSearchResults[\s\S]*hits\.rows\.value\.length/, `${page}: search results list the matching stock rows`)
   assert.match(source, /hits\.load\(search\.value\)/, `${page}: the search also looks up stock rows`)
   assert.match(source, /stock\.toggleCollapsed\(batch\.id\)/, `${page}: a variant's stock rows can be folded`)
-  assert.match(source, /class="si-collapse" :class="\{ closed: stock\.collapsed\[batch\.id\] \}"/, `${page}: the folded block is hidden`)
+  assert.match(source, /<CollapseTransition>\s*<div v-show="!stock\.collapsed\[batch\.id\]"/, `${page}: the folded block is hidden by the shared collapse motion`)
+  assert.ok(!/class="si-collapse"/.test(source), `${page}: the old CSS collapse is gone`)
 }
 assert.match(read('app/composables/useStockSearch.ts'), /openOnly: true/, 'only stock rows that still hold units are found')
 // Numbers and dates are English digits in every language: Intl formats use en-US, the browser's own date and number inputs

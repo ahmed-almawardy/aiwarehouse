@@ -1080,7 +1080,7 @@ onMounted(async () => {
             <BrainCircuit :size="14" /> {{ t('memory') }} {{ memoryEnabled ? t('memoryOn') : t('memoryOff') }}
           </button>
           <span v-if="currentUser" class="role-chip" :data-role="userRole">{{ t(userRole) }}</span>
-          <button v-if="currentUser" class="memory-status" type="button" @click="signOut"><LogOut :size="14" /> {{ t('signOut') }}</button>
+          <button v-if="currentUser" class="memory-status" type="button" @click="signOut"><LogOut class="rtl-flip" :size="14" /> {{ t('signOut') }}</button>
           <span class="secure-label"><ShieldCheck :size="14" /> {{ t('privateWorkspace') }}</span>
           <button class="new-chat-compact" @click="startNewChat">
             <MessageSquarePlus :size="16" /><span>{{ t('newChat') }}</span>

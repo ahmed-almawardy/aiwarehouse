@@ -1,134 +1,111 @@
 <script setup lang="ts">
 /**
- * Height-aware motion for dropdowns and expandable sections.
- * Optional cascadeSelector animates menu items from the middle outward on open,
- * then retracts the outer items toward the middle on close.
+ * One smooth motion for every dropdown, menu and expandable section.
+ *
+ * The block opens and closes as a whole: its height, vertical padding, margins and borders grow from (or shrink to)
+ * nothing while it fades and drifts a few pixels, so nothing jumps at the start or the end. The fade runs ahead of
+ * the height on the way in and finishes before the height on the way out, which keeps the text from being squashed.
+ * It is quick: 150 ms for a short block, 240 ms at most for a tall one, and closing is faster than opening. If the user toggles it again mid-way, the new motion starts
+ * from the exact point the old one reached instead of snapping.
+ *
+ * Use it around ONE element, with v-if or v-show:  <CollapseTransition><div v-if="open">…</div></CollapseTransition>
+ * It does nothing when the visitor prefers reduced motion.
  */
-const props = defineProps<{ cascadeSelector?: string }>()
+const OPEN_EASE = 'cubic-bezier(.16, 1, .3, 1)' // starts fast, settles softly
+const CLOSE_EASE = 'cubic-bezier(.2, .8, .2, 1)' // leaves at once, no slow start
 
-const activeAnimations = new WeakMap<HTMLElement, Animation[]>()
-const originalOverflow = new WeakMap<HTMLElement, string>()
+/** The properties that make up the box of the block, collapsed to 0 when it is closed. */
+const BOX = [
+  'height', 'paddingTop', 'paddingBottom', 'marginTop', 'marginBottom', 'borderTopWidth', 'borderBottomWidth',
+] as const
 
-function stopActive(node: HTMLElement) {
-  const previous = activeAnimations.get(node)
-  if (!previous) return
-  activeAnimations.delete(node)
-  for (const animation of previous) {
-    animation.onfinish = null
-    animation.oncancel = null
-    animation.cancel()
-  }
+const running = new WeakMap<HTMLElement, Animation>()
+const overflowBefore = new WeakMap<HTMLElement, string>()
+const willChangeBefore = new WeakMap<HTMLElement, string>()
+
+const reducedMotion = () =>
+  typeof window === 'undefined' || typeof window.matchMedia !== 'function' ||
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+/** The block as it looks right now (also in the middle of a motion), as keyframe values. */
+function snapshot(node: HTMLElement): Keyframe {
+  const style = getComputedStyle(node)
+  const frame: Keyframe = { opacity: style.opacity, transform: style.transform === 'none' ? 'translateY(0px)' : style.transform }
+  for (const key of BOX) frame[key] = style[key]
+  return frame
 }
 
-function createCascadeAnimations(node: HTMLElement, direction: 'enter' | 'leave') {
-  if (!props.cascadeSelector) return { animations: [] as Animation[], duration: 0 }
-
-  let items: HTMLElement[] = []
-  try {
-    items = Array.from(node.querySelectorAll<HTMLElement>(props.cascadeSelector))
-  } catch {
-    // An invalid optional selector should never prevent the dropdown itself from opening.
-    return { animations: [] as Animation[], duration: 0 }
-  }
-  if (!items.length) return { animations: [] as Animation[], duration: 0 }
-
-  const center = (items.length - 1) / 2
-  const ordered = items
-    .map((item, index) => ({ item, index, distance: Math.abs(index - center) }))
-    .sort((a, b) => direction === 'enter'
-      ? a.distance - b.distance || a.index - b.index
-      : b.distance - a.distance || a.index - b.index)
-
-  // Keep the full cascade within a short, controlled window, even for long lists.
-  const step = items.length > 1 ? Math.min(26, 180 / (items.length - 1)) : 0
-  const itemDuration = direction === 'enter' ? 245 : 215
-  const rankByItem = new Map<HTMLElement, number>()
-  ordered.forEach(({ item }, rank) => rankByItem.set(item, rank))
-
-  const animations = items.map((item, index) => {
-    // Items begin/end a few pixels toward the menu's center, then settle into their row.
-    const inwardOffset = index < center ? 6 : index > center ? -6 : 0
-    const frames: Keyframe[] = direction === 'enter'
-      ? [
-          { opacity: 0, transform: `translate3d(0, ${inwardOffset}px, 0) scale(.88)`, filter: 'blur(1px)' },
-          { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)', filter: 'blur(0)' },
-        ]
-      : [
-          { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)', filter: 'blur(0)' },
-          { opacity: 0, transform: `translate3d(0, ${inwardOffset}px, 0) scale(.88)`, filter: 'blur(1px)' },
-        ]
-
-    return item.animate(frames, {
-      duration: itemDuration,
-      delay: (rankByItem.get(item) ?? 0) * step,
-      easing: 'cubic-bezier(.2, .75, .25, 1)',
-      fill: 'both',
-    })
-  })
-
-  return {
-    animations,
-    duration: itemDuration + Math.max(0, ordered.length - 1) * step,
-  }
+/** The block with every box property at 0: how it looks when it is closed. */
+function closedFrame(lift: number): Keyframe {
+  const frame: Keyframe = { opacity: 0, transform: `translateY(${lift}px)` }
+  for (const key of BOX) frame[key] = '0px'
+  return frame
 }
 
-function run(element: Element, frames: Keyframe[], done: () => void, baseDuration: number, direction: 'enter' | 'leave') {
-  const node = element as HTMLElement
-  stopActive(node)
+/** A longer block takes a little longer: 150 ms for a short one, at most 240 ms. */
+const durationFor = (height: number) => Math.round(Math.min(240, Math.max(150, 110 + Math.sqrt(height) * 6)))
 
-  if (typeof window === 'undefined' || typeof node.animate !== 'function' || (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
-    node.style.overflow = originalOverflow.get(node) ?? node.style.overflow
-    originalOverflow.delete(node)
+function release(node: HTMLElement) {
+  node.style.overflow = overflowBefore.get(node) ?? ''
+  node.style.willChange = willChangeBefore.get(node) ?? ''
+  overflowBefore.delete(node)
+  willChangeBefore.delete(node)
+}
+
+/** Drop the motion that is running and give back where it had got to (null when nothing was running). */
+function interrupt(node: HTMLElement): Keyframe | null {
+  const animation = running.get(node)
+  if (!animation) return null
+  const reached = snapshot(node)
+  running.delete(node)
+  animation.cancel()
+  return reached
+}
+
+function play(node: HTMLElement, direction: 'enter' | 'leave', done: () => void) {
+  const reached = interrupt(node)
+  if (reached === null) {
+    overflowBefore.set(node, node.style.overflow)
+    willChangeBefore.set(node, node.style.willChange)
+  }
+  if (reducedMotion() || typeof node.animate !== 'function') {
+    release(node)
     done()
     return
   }
 
-  if (!originalOverflow.has(node)) originalOverflow.set(node, node.style.overflow)
+  const natural = snapshot(node) // measured with no motion applied: the open size
+  const naturalHeight = node.getBoundingClientRect().height // only used to pick the duration
+  const open: Keyframe = { ...natural, opacity: 1, transform: 'translateY(0px)' }
   node.style.overflow = 'hidden'
+  node.style.willChange = 'height, opacity, transform'
 
-  const cascade = createCascadeAnimations(node, direction)
-  const duration = Math.max(baseDuration, cascade.duration)
-  const containerAnimation = node.animate(frames, {
-    duration,
-    easing: 'cubic-bezier(.22, 1, .36, 1)',
-    fill: 'none',
+  const entering = direction === 'enter'
+  const from: Keyframe = entering ? (reached ?? closedFrame(-8)) : (reached ?? open)
+  const to: Keyframe = entering ? open : closedFrame(-6)
+  // The fade is a separate key frame: in front of the height on the way in, finished early on the way out.
+  const fade: Keyframe = entering ? { opacity: 1, offset: 0.55 } : { opacity: 0, offset: 0.5 }
+  const base = entering ? 1 : 0.75
+  const animation = node.animate([{ ...from, offset: 0 }, fade, { ...to, offset: 1 }], {
+    duration: Math.round(durationFor(naturalHeight) * base),
+    easing: entering ? OPEN_EASE : CLOSE_EASE,
+    fill: entering ? 'none' : 'forwards', // closing holds its last frame until the element is hidden or removed
   })
-  const animations = [containerAnimation, ...cascade.animations]
-  activeAnimations.set(node, animations)
+  running.set(node, animation)
 
-  void Promise.all(animations.map(animation => animation.finished.catch(() => undefined))).then(() => {
-    if (activeAnimations.get(node) !== animations) return
-    activeAnimations.delete(node)
-    // Remove finished WAAPI effects so hover/focus styles return to normal.
-    for (const animation of cascade.animations) animation.cancel()
-    node.style.overflow = originalOverflow.get(node) ?? ''
-    originalOverflow.delete(node)
+  animation.finished.then(() => {
+    if (running.get(node) !== animation) return // a newer motion took over
+    running.delete(node)
+    release(node)
     done()
-  })
+    if (!entering) animation.cancel() // the element is gone or hidden: drop the held frame
+  }, () => { /* cancelled by a newer motion: it calls done itself */ })
 }
 
-function enter(element: Element, done: () => void) {
-  const height = (element as HTMLElement).getBoundingClientRect().height
-  run(element, [
-    { height: '0px', opacity: 0, transform: 'translateY(-7px) scale(.992)' },
-    { height: `${height}px`, opacity: 1, transform: 'translateY(0) scale(1)' },
-  ], done, 260, 'enter')
-}
-
-function leave(element: Element, done: () => void) {
-  const height = (element as HTMLElement).getBoundingClientRect().height
-  run(element, [
-    { height: `${height}px`, opacity: 1, transform: 'translateY(0) scale(1)' },
-    { height: '0px', opacity: 0, transform: 'translateY(-5px) scale(.992)' },
-  ], done, 210, 'leave')
-}
-
-function cancel(element: Element) {
-  const node = element as HTMLElement
-  stopActive(node)
-  node.style.overflow = originalOverflow.get(node) ?? ''
-  originalOverflow.delete(node)
-}
+const enter = (element: Element, done: () => void) => play(element as HTMLElement, 'enter', done)
+const leave = (element: Element, done: () => void) => play(element as HTMLElement, 'leave', done)
+// A cancelled motion is followed at once by the opposite one, which continues from where this one stopped.
+const cancelled = () => {}
 </script>
 
 <template>
@@ -136,8 +113,8 @@ function cancel(element: Element) {
     :css="false"
     @enter="enter"
     @leave="leave"
-    @enter-cancelled="cancel"
-    @leave-cancelled="cancel"
+    @enter-cancelled="cancelled"
+    @leave-cancelled="cancelled"
   >
     <slot />
   </Transition>

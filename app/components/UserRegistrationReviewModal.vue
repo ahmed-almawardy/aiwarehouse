@@ -4,10 +4,12 @@ import { Check, LoaderCircle, Mail, Phone, ShieldCheck, UserRound, X } from '@lu
 import { useAdminApi } from '../composables/useAdminApi'
 import type { AdminUser } from '../types/catalog'
 import { useAutosave } from '../composables/useAutosave'
+import { useAppPreferences } from '../composables/useAppPreferences'
 
 const props = defineProps<{ userId: string | null }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const api = useAdminApi()
+const { intlLocale } = useAppPreferences()
 const user = ref<AdminUser | null>(null)
 const role = ref<'normal' | 'moderator' | 'admin'>('normal')
 const isActive = ref(false)
@@ -92,7 +94,7 @@ async function save() {
         <div class="user-review-identity">
           <div class="user-review-field"><span><Mail :size="14" /> Email address</span><strong>{{ user.email }}</strong></div>
           <div class="user-review-field"><span><Phone :size="14" /> Phone number</span><strong>{{ user.phone || 'Not provided' }}</strong></div>
-          <div class="user-review-field"><span>Registered</span><strong>{{ user.created_at ? new Date(user.created_at).toLocaleString('en-US') : '—' }}</strong></div>
+          <div class="user-review-field"><span>Registered</span><strong>{{ user.created_at ? new Date(user.created_at).toLocaleString(intlLocale) : '—' }}</strong></div>
         </div>
 
         <div class="user-review-divider" />

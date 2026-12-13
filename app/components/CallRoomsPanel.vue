@@ -115,7 +115,7 @@ onBeforeUnmount(() => calls.release())
       <label>
         <span>{{ t('callPassword') }}</span>
         <span class="call-password">
-          <input v-model="createForm.password" :type="showPassword ? 'text' : 'password'" required minlength="4" maxlength="128" autocomplete="new-password">
+          <input v-model="createForm.password" :type="showPassword ? 'text' : 'password'" dir="ltr" required minlength="4" maxlength="128" autocomplete="new-password">
           <button type="button" :aria-label="showPassword ? t('callHidePassword') : t('callShowPassword')" @click="showPassword = !showPassword"><EyeOff v-if="showPassword" :size="15" /><Eye v-else :size="15" /></button>
         </span>
         <small>{{ t('callPasswordHint') }}</small>
@@ -146,7 +146,7 @@ onBeforeUnmount(() => calls.release())
         <div v-if="openRoomId === room.id" class="call-room-actions">
           <button v-if="calls.activeRoom.value?.id === room.id" type="button" class="call-primary" @click="calls.expanded.value = true"><Maximize2 :size="15" />{{ t('callOpen') }}</button>
           <form v-else class="call-join" @submit.prevent="submitJoin(room)">
-            <input v-model="joinPassword" type="password" required :placeholder="t('callPassword')" :aria-label="t('callPassword')" autocomplete="off">
+            <input v-model="joinPassword" type="password" dir="ltr" required :placeholder="t('callPassword')" :aria-label="t('callPassword')" autocomplete="off">
             <button type="submit" class="call-primary" :disabled="busy || !joinPassword || !secure || room.participant_count >= room.max_participants">
               <LoaderCircle v-if="busy" class="spin" :size="15" />{{ room.participant_count >= room.max_participants ? t('callFull') : t('callJoin') }}
             </button>

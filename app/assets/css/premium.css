@@ -153,9 +153,10 @@ html[data-theme] input[type="file"] { color: var(--muted); font: inherit; font-s
 html[data-theme] input[type="file"]::file-selector-button { margin-inline-end: 12px; padding: 7px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 html[data-theme] input[type="file"]::file-selector-button:hover { border-color: var(--accent); color: var(--accent-text); }
 
-/* 9 · Motion for windows, menus and lists ----------------------------------
-   Short and quiet: windows fade in and lift, menu groups unfold, opened rows slide down, list rows arrive in a
-   light cascade. Everything here is switched off by the prefers-reduced-motion rule in section 7. */
+/* 9 · Motion for windows and lists ------------------------------------------
+   Short and quiet: windows fade in and lift, list rows arrive in a light cascade. Dropdowns, menus and folding
+   blocks are not animated here: they all use <CollapseTransition> (components/CollapseTransition.vue).
+   Everything here is switched off by the prefers-reduced-motion rule in section 7. */
 @keyframes motion-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes motion-lift { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
 @keyframes motion-drop { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
@@ -166,12 +167,6 @@ html[data-theme] :is(.so-backdrop, .ld-backdrop, .inv-backdrop) { animation: mot
 html[data-theme] :is(.so-modal, .ld-modal, .inv-modal) { animation: motion-lift .32s var(--ease-out) both; }
 /* Switching tabs inside Add/Edit product */
 html[data-theme] .inv-modal :is(.inv-grid[role="tabpanel"], .inv-variant) { animation: motion-drop var(--dur-base) var(--ease-out) both; }
-
-/* Opened product rows (Stock In, Stock Out) and their stock records */
-html[data-theme] .si-stock { animation: motion-drop var(--dur-base) var(--ease-out) backwards; } /* backwards: no held transform, so moves can animate */
-html[data-theme] .si-stock:nth-child(2) { animation-delay: 40ms; }
-html[data-theme] .si-stock:nth-child(3) { animation-delay: 80ms; }
-html[data-theme] .si-stock:nth-child(n+4) { animation-delay: 110ms; }
 
 /* Lists arrive in a light cascade (first rows only, so long lists are not slowed down) */
 html[data-theme] :is(.wd-row, .so-product) { animation: motion-drop var(--dur-base) var(--ease-out) both; }
@@ -184,7 +179,7 @@ html[data-theme] :is(.wd-row, .so-product):nth-child(n+7) { animation-delay: 150
 /* Notices and the side menu */
 html[data-theme] :is(.so-notice, .page-notice, .wd-error, .so-error) { animation: motion-drop var(--dur-base) var(--ease-out) both; }
 html[data-theme] .admin-nav-link > span { transition: opacity var(--dur-base) var(--ease-out); }
-html[data-theme] .nav-collapsed .admin-nav-link svg { animation: motion-scale var(--dur-base) var(--ease-out) both; }
+html[data-theme] .nav-collapsed .admin-nav-link svg { animation: motion-scale var(--dur-fast) var(--ease-out) both; }
 
 /* Pages of a list (a product's variants, a variant's stock rows) slide the way the pager went; Arabic mirrors it */
 .page-next-enter-active, .page-next-leave-active, .page-prev-enter-active, .page-prev-leave-active { transition: opacity .22s var(--ease-out), transform .22s var(--ease-out); }

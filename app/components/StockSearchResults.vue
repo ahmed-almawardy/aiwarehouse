@@ -49,8 +49,8 @@ function money(value: string | number, currency = 'EGP') {
       </button>
       <MiniPager v-if="open" class="so-pager-inline" :page="page" :pages="pages" :label="t('stockSearchResults')" @update:page="emit('update:page', $event)" />
     </header>
-    <div class="si-collapse" :class="{ closed: !open }">
-      <div id="stock-search-results" class="si-collapse-inner" v-bind="open ? {} : { inert: true }">
+    <CollapseTransition>
+      <div v-show="open" id="stock-search-results" class="si-collapse-inner">
         <ol class="sh-list" :class="{ busy: loading }">
           <li v-for="row in rows" :key="row.id" class="sh-row" :class="{ fresh: row.id === highlightId }">
             <span class="so-thumb small" :class="{ fallback: !row.photo_url }">
@@ -75,7 +75,7 @@ function money(value: string | number, currency = 'EGP') {
           </li>
         </ol>
       </div>
-    </div>
+    </CollapseTransition>
   </section>
 </template>
 

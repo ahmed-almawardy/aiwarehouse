@@ -123,9 +123,15 @@ Page-specific styles go in the component's `<style scoped>`.
   for words and sorting (list "and", collation).
 - **Barcodes:** every product and every variant has its own CODE-128 barcode (internal `AW…` value), created with the variant and drawn
   on first request (`GET /api/v1/products/{id}/props/{variant}/barcode.svg`). Scanning a variant barcode finds its product.
-- **Average price:** always the quantity-weighted mean of the unit prices of the stock-ins (`initial` and `stock_in` rows) of a variant,
-  or of all variants of a product, per currency (`services/stock_pricing.py`); it never comes from the variants' list prices, and
-  corrections do not count. Shown on Products, Product inventory, Stock in/out and the dashboard; "—" until a stock-in exists.
+  The product inventory list shows each variant's barcode (image and code) on its variant card (`.product-batch-barcode` in `ProductCatalogList.vue`).
+- **Prices come from the stock rows** (`services/stock_pricing.py`), never from a variant's own list price:
+  - A variant's **price** (Products, Product inventory, Stock in/out) is the unit price of its newest stock row, `0.00` when it has none.
+    On Products and Product inventory it is also `0.00` while the variant's quantity is 0.
+  - **Average price** = sum(unit price × units left) ÷ sum(units left) over the stock rows (`initial` and `stock_in`, never corrections)
+    that still hold units, per currency; a product's average does the same over all its variants. “—” when nothing is in stock.
+  - **Total value** (a variant, a product, the dashboard's “Stock on hand now”) = sum(unit price × units left) over those same rows,
+    for example 50×1 + 100×1 + 112×1 = 262.
+  - A variant whose quantity is 0 shows a small **Sold out** badge (`UBadge`, class `sold-out-badge`) beside its quantity.
 - **Deleting:** anything the user deletes asks first in one dialog (`ConfirmDialog.vue`, `useConfirm()`): products, saved or chosen
   photos and videos, unsaved variants, conversations, memories, accounting rows/columns/templates, and closing a call room. The object
   is deleted only after the confirm button; Cancel, Escape or a click outside only close the dialog. Never use the browser `confirm()`.
@@ -150,6 +156,10 @@ Page-specific styles go in the component's `<style scoped>`.
 - Entrances: `premium-rise` (sections and cards) and `premium-pop` (menus and small items). Stagger them in 70–80ms steps.
 - KPI values count up with `<AnimatedNumber :value :format>`. Blocks below the fold use `v-reveal`.
 - Hover effects: 2–3px lift, accent border, a small scale on icons. Avoid bounce, spin (except loaders) or anything over 1s.
+- Dropdowns, menus and folding blocks all use **one** motion, `<CollapseTransition>` (`components/CollapseTransition.vue`): height, padding,
+  margins and borders grow from (or shrink to) nothing while the block fades and drifts a few pixels; it continues from where it was if
+  toggled mid-way and does nothing under reduced motion. Wrap one element with `v-if` or `v-show`. Don't write CSS animations for opening
+  or closing a menu or section, and don't add per-item cascades.
 - Paged lists slide in the direction of the pager (`page-next` / `page-prev` transitions; Arabic mirrors them).
 - A list row that goes away leaves through a `TransitionGroup` (`stock-row`): it slides out on a warning tint and the rows below glide up.
   Row entrance animations use `backwards` fill so moves can animate.

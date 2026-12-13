@@ -58,9 +58,9 @@ async function submit() {
       <p class="intro">Sign in to continue to your product intelligence workspace.</p>
       <form class="login-form" @submit.prevent="submit">
         <label for="email">Email address</label>
-        <div class="field"><Mail :size="18" /><input id="email" v-model="email" type="email" autocomplete="username" placeholder="you@company.com" required /></div>
+        <div class="field"><Mail :size="18" /><input id="email" v-model="email" type="email" dir="ltr" autocomplete="username" placeholder="you@company.com" required /></div>
         <label for="password">Password</label>
-        <div class="field"><LockKeyhole :size="18" /><input id="password" v-model="password" type="password" autocomplete="current-password" placeholder="Enter your password" required /></div>
+        <div class="field"><LockKeyhole :size="18" /><input id="password" v-model="password" type="password" dir="ltr" autocomplete="current-password" placeholder="Enter your password" required /></div>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <button type="submit" :disabled="busy || logoutRetryPending || route.query.logout_pending === '1' || !email.trim() || !password">
           {{ logoutRetryPending ? 'Completing sign out…' : busy ? 'Signing in…' : 'Sign in securely' }}
