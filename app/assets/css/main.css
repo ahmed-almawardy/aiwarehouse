@@ -108,7 +108,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
 .small { font-size: 11.5px; }
 .product-title-row .small { margin: 4px 0 0; }
 .confidence { flex: 0 0 auto; padding: 4px 6px; border-radius: 6px; color: var(--warning); background: color-mix(in srgb, color-mix(in srgb, var(--warning) 45%, var(--panel)) 10%, transparent); font-size: 11px; font-weight: 700; }
-.product-description { margin: 9px 0; color: var(--muted-2); font-size: 13.5px; font-weight: 600; line-height: 1.6; }
+.product-description { margin: 9px 0; color: var(--muted-2); font-size: 14.5px; font-weight: 700; line-height: 1.8; letter-spacing: 0; }
 /* Small "Sold out" badge (Nuxt UI UBadge) shown beside a variant quantity of 0. */
 .sold-out-badge { margin-inline-start: 8px; vertical-align: middle; white-space: nowrap; }
 .product-meta { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
@@ -864,8 +864,6 @@ html[data-theme] .text-link, html[data-theme] .dashboard-footer a { color:var(--
 /* Theme selection: a compact design-system showroom, not a plain settings dropdown. */
 .app-preferences-control { display:inline-flex; align-items:center; gap:9px; flex-wrap:wrap; }
 .theme-picker { position:relative; z-index:120; }
-.theme-picker > summary { list-style:none; }
-.theme-picker > summary::-webkit-details-marker { display:none; }
 .theme-picker-trigger {
   min-height:42px; display:inline-flex; align-items:center; gap:9px; padding:4px 12px 4px 7px;
   border:1px solid var(--line-strong); border-radius:13px; color:var(--text); background:var(--panel);
@@ -873,6 +871,8 @@ html[data-theme] .text-link, html[data-theme] .dashboard-footer a { color:var(--
   transition:transform .16s ease,border-color .16s ease,box-shadow .16s ease;
 }
 .theme-picker-trigger:hover { transform:translateY(-1px); border-color:var(--accent); box-shadow:0 9px 24px color-mix(in srgb,var(--accent) 13%,transparent); }
+.theme-picker-trigger > svg:last-child { transition:transform var(--dur-base) var(--ease-out); }
+.theme-picker-trigger[aria-expanded="true"] > svg:last-child { transform:rotate(180deg); }
 .theme-trigger-icon { width:30px; height:30px; display:grid; place-items:center; border-radius:10px; color:var(--accent); background:var(--accent-soft); }
 .theme-trigger-copy { display:grid; gap:1px; text-align:start; }
 .theme-trigger-copy small { color:var(--muted-2); font-size:11px; font-weight:650; }

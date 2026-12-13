@@ -20,7 +20,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  Check, CloudCheck, Lock, Package, Plus, RotateCcw, Tag, Trash2, TriangleAlert, X
+  Check, CloudCheck, Globe, Lock, Package, Plus, RotateCcw, Tag, Trash2, TriangleAlert, X
 } from '@lucide/vue'
 import EntityAutocomplete from './common/EntityAutocomplete.vue'
 import MediaPicker from './MediaPicker.vue'
@@ -55,7 +55,9 @@ if (!resumed) store.start(props.product ?? null)
 const MERCHANT_TYPE_KEYS: Record<string, string> = {
   marketplace: 'marketplace', website: 'websiteMerchant', dealer: 'dealer', other: 'otherMerchant', legacy: 'legacyUnassigned',
 }
+// Product variant SKU rows can select dealers only; other merchant types remain available in their own workflows.
 const merchantItems = computed<EntityAutocompleteItem[]>(() => merchants.items
+  .filter(merchant => merchant.merchant_type === 'dealer')
   .map(merchant => ({ id: String(merchant.id), label: merchant.name, description: t(MERCHANT_TYPE_KEYS[merchant.merchant_type] || 'otherMerchant') }))
   .sort((a, b) => a.label.localeCompare(b.label, locale.value)))
 
@@ -145,13 +147,17 @@ const savedTime = computed(() => autosave.savedAt.value
   ? new Intl.DateTimeFormat(intlLocale.value, { hour: '2-digit', minute: '2-digit' }).format(autosave.savedAt.value)
   : '')
 
-/** Valid: hand a copy to the page and close at once (the page saves it in the background). Not valid: show why. */
-async function submit() {
+/** Valid: hand a copy to the page and close at once (the page saves it in the background). Not valid: show why.
+ *  With `sendToWebsite` (Add product only) the page also sends the saved product to the website. */
+async function submit(sendToWebsite = false) {
   if (!store.validate()) { void nudge(); return focusFirstInvalid() }
-  const job = store.detach()
+  const job = store.detach(sendToWebsite)
   await autosave.clear() // a failed save reopens this dialog with the job's copy, which is then saved again
   emit('submitted', job)
 }
+
+/** "Send to website": the same save as "Add product", then the page sends it on. Off until the form is complete. */
+const sendToWebsite = () => store.canSendToWebsite ? submit(true) : undefined
 
 /** "Add variant" is locked until the product (and every variant so far) is complete: then it shows what is missing. */
 async function addVariant() {
@@ -218,9 +224,17 @@ onBeforeUnmount(() => {
           <p dir="auto">{{ product ? product.name : t('addInventory') }}</p>
           <h2 id="inv-title">{{ store.isEdit ? t('invEditTitle') : t('invAddTitle') }}</h2>
         </div>
-        <button type="button" class="inv-icon" :aria-label="t('close')" :title="t('close')" @click="close">
-          <X :size="18" />
-        </button>
+        <div class="inv-header-actions">
+          <!-- Add product only: save the product and send it to the website (needs a variant and no errors). -->
+          <span v-if="!store.isEdit" class="inv-send" :title="store.sendToWebsiteBlocker ? t(store.sendToWebsiteBlocker) : undefined">
+            <button type="button" class="inv-outline" :disabled="!store.canSendToWebsite" @click="sendToWebsite">
+              <Globe :size="15" />{{ t('invSendToWebsite') }}
+            </button>
+          </span>
+          <button type="button" class="inv-icon" :aria-label="t('close')" :title="t('close')" @click="close">
+            <X :size="18" />
+          </button>
+        </div>
       </header>
 
       <nav class="inv-tabs" role="tablist" :aria-label="t('invTabsLabel')">
@@ -264,7 +278,7 @@ onBeforeUnmount(() => {
         </button>
       </nav>
 
-      <form class="inv-form" novalidate @submit.prevent="submit">
+      <form class="inv-form" novalidate @submit.prevent="submit()">
         <div ref="body" :class="['inv-body', { nudge: nudging }]">
         <p v-if="autosave.restored.value" class="inv-restored" role="status">
           <RotateCcw :size="14" />{{ t('invDraftRestored') }}
@@ -484,6 +498,8 @@ onBeforeUnmount(() => {
 .inv-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 20px 22px 14px; }
 .inv-header p { margin: 0 0 2px; color: var(--muted); font-size: 12.5px; }
 .inv-header h2 { margin: 0; font-size: 19px; }
+.inv-header-actions { display: flex; align-items: center; gap: 10px; flex: none; }
+.inv-header .inv-outline { height: 34px; padding-inline: 12px; font-size: 13px; } /* same height as the close button beside it */
 
 .inv-tabs { display: flex; align-items: center; gap: 8px; padding: 0 22px 12px; overflow-x: auto; border-bottom: 1px solid var(--line); scrollbar-width: thin; }
 .inv-tab, .inv-chip { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 38px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--muted); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; transition: border-color var(--dur-fast), background var(--dur-fast), color var(--dur-fast); }
@@ -509,7 +525,7 @@ onBeforeUnmount(() => {
   width: 100%; min-height: 40px; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm);
   background: var(--input-bg); color: var(--text); font: inherit; font-weight: 500;
 }
-.inv-field textarea { resize: vertical; line-height: 1.7; font-size: 15px; font-weight: 600; }
+.inv-field textarea { resize: vertical; line-height: 1.8; font-size: 15.5px; font-weight: 700; letter-spacing: 0; }
 .inv-field input:focus-visible, .inv-field textarea:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); }
 /* A wrong field: red border and tint, red label, its message right under it (!important: the theme styles every
    .admin-content input with !important, and its focus ring too). */
@@ -585,11 +601,15 @@ onBeforeUnmount(() => {
 .inv-footer { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; padding: 14px 22px; border-top: 1px solid var(--line); background: var(--panel); }
 .inv-autosave { display: inline-flex; align-items: center; gap: 6px; margin-inline-end: auto; color: var(--muted); font-size: 12.5px; }
 .inv-autosave svg { color: var(--success); }
-.inv-secondary, .inv-primary { display: inline-flex; align-items: center; gap: 7px; height: 40px; padding-inline: 16px; border-radius: var(--radius-sm); font: inherit; font-weight: 700; cursor: pointer; }
+.inv-secondary, .inv-primary, .inv-outline { display: inline-flex; align-items: center; gap: 7px; height: 40px; padding-inline: 16px; border-radius: var(--radius-sm); font: inherit; font-weight: 700; cursor: pointer; }
 .inv-secondary { border: 1px solid var(--line); background: var(--panel); color: var(--text); }
 .inv-secondary.danger { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
 .inv-primary { border: 1px solid var(--accent-dark); background: var(--accent); color: var(--accent-contrast); }
-.inv-primary:disabled, .inv-secondary:disabled { opacity: .55; cursor: not-allowed; }
+.inv-outline { border: 1px solid var(--accent); background: transparent; color: var(--accent-text); transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast); }
+.inv-outline:hover:not(:disabled) { background: var(--accent-soft); }
+.inv-outline:disabled { border-color: var(--line-strong); color: var(--muted-2); }
+.inv-send { display: inline-flex; } /* carries the "why it is off" tooltip: a disabled button shows none of its own */
+.inv-primary:disabled, .inv-secondary:disabled, .inv-outline:disabled { opacity: .55; cursor: not-allowed; }
 @keyframes inv-pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
 .inv-duplicate { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin: 0; padding: 10px 12px; border: 1px solid var(--warning); border-radius: var(--radius-sm); background: var(--warning-soft); color: var(--warning); font-size: 13px; font-weight: 650; }
@@ -606,5 +626,7 @@ onBeforeUnmount(() => {
   .inv-sku-actions { justify-content: flex-end; }
   .inv-footer { padding-inline: 16px; }
   .inv-footer .inv-primary { flex: 1; justify-content: center; }
+  .inv-header { flex-wrap: wrap; } /* a narrow screen: the button wraps under the title instead of squeezing it */
+  .inv-header-actions { margin-inline-start: auto; }
 }
 </style>

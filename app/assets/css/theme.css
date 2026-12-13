@@ -24,7 +24,7 @@ html[data-theme] {
   --ui-bg: var(--panel); --ui-bg-muted: var(--panel-2); --ui-bg-elevated: var(--panel-2); --ui-bg-accented: var(--panel-3); --ui-bg-inverted: var(--text);
   --ui-text: var(--text); --ui-text-highlighted: var(--text); --ui-text-toned: var(--text); --ui-text-muted: var(--muted); --ui-text-dimmed: var(--muted-2); --ui-text-inverted: var(--panel);
   --ui-border: var(--line); --ui-border-muted: var(--line); --ui-border-accented: var(--line-strong); --ui-border-inverted: var(--text);
-  --ui-primary: var(--accent);
+  --ui-primary: var(--accent); --ui-success: var(--success); --ui-error: var(--danger);
   --ui-chart-1: var(--chart-1); --ui-chart-2: var(--chart-2); --ui-chart-3: var(--chart-3); --ui-chart-4: var(--chart-4); --ui-chart-5: var(--chart-5); --ui-chart-6: var(--chart-6);
 }
 

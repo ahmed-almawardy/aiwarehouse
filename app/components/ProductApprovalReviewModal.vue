@@ -198,11 +198,13 @@ function imageUrl(path: string) {
 
         <p v-if="error" class="approval-error" role="alert">{{ error }}</p>
         <p v-if="success" class="approval-success" role="status"><Check :size="16" /> {{ success }}</p>
+        <CollapseTransition>
         <section v-if="declineFormOpen && request.status === 'pending'" class="approval-decline-form">
           <label for="approval-rejection-reason">{{ labels.reason }}</label>
           <textarea id="approval-rejection-reason" v-model="rejectionReason" rows="3" maxlength="2000" :placeholder="labels.reasonPlaceholder" />
           <div><button type="button" class="approval-secondary-button" :disabled="submitting" @click="declineFormOpen = false">{{ labels.cancel }}</button><button type="button" class="approval-danger-button" :disabled="submitting" @click="confirmDecline">{{ submitting ? '…' : labels.confirmDecline }}</button></div>
         </section>
+        </CollapseTransition>
       </div>
       <p v-else-if="error" class="approval-error approval-load-error" role="alert">{{ error }}</p>
 

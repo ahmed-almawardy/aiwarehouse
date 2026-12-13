@@ -6,6 +6,7 @@ import AnimatedNumber from '../../components/AnimatedNumber.vue'
 import MiniPager from '../../components/common/MiniPager.vue'
 import StockSearchResults from '../../components/StockSearchResults.vue'
 import { useAdminApi, type AdminCurrentUser, type AdminProduct, type MerchantReceipt, type MerchantSku, type ProductPropBatch } from '../../composables/useAdminApi'
+import { useActionToast } from '../../composables/useActionToast'
 import { useStockRows } from '../../composables/useStockRows'
 import { useStockSearch } from '../../composables/useStockSearch'
 import { useCurrentUser } from '../../composables/useCurrentUser'
@@ -30,7 +31,7 @@ const page = ref(0)
 const search = ref('')
 const loading = ref(true)
 const error = ref('')
-const notice = ref('')
+const actionToast = useActionToast()
 const expandedId = ref<string | null>(null)
 const activeMerchantIds = ref<Set<string> | null>(null) // null: not loaded, the server still validates
 const target = ref<VariantRef | null>(null)
@@ -176,7 +177,7 @@ async function confirmStockIn() {
     })
     const index = products.value.findIndex(item => item.id === product.id)
     if (index >= 0 && result.product) products.value.splice(index, 1, result.product)
-    notice.value = t('stockInSuccess').replace('{count}', formatNumber(quantity)).replace('{merchant}', merchant.merchant_name || '')
+    actionToast.done('stockIn', { name: product.name, count: formatNumber(quantity), merchant: merchant.merchant_name || '' })
     target.value = null
     newRowId.value = result.receipt.id // the new stock row is highlighted (newest first: page 1)
     await Promise.all([stock.load(batch.id, 0), hits.reload()])
@@ -233,7 +234,6 @@ onBeforeUnmount(() => {
       </button>
     </section>
 
-    <Transition name="notice-fade"><p v-if="notice" class="so-notice" role="status">{{ notice }}<button type="button" :aria-label="t('cancel')" @click="notice = ''"><X :size="14" /></button></p></Transition>
     <p v-if="error" class="so-error" role="alert">{{ error }}</p>
 
     <StockSearchResults
@@ -267,6 +267,7 @@ onBeforeUnmount(() => {
             <ChevronDown class="so-chevron" :size="18" />
           </button>
 
+          <CollapseTransition>
           <div v-if="expandedId === product.id" :id="`variants-${product.id}`" class="so-batches">
             <header class="so-batches-title">
               <strong>{{ t('variants') }} ({{ formatNumber(product.product_props.length) }})</strong><small>{{ t('stockInHint') }}</small>
@@ -347,6 +348,7 @@ onBeforeUnmount(() => {
               </Transition>
             </template>
           </div>
+          </CollapseTransition>
         </article>
       </template>
 

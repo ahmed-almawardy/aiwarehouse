@@ -61,6 +61,18 @@ Page-specific styles go in the component's `<style scoped>`.
   - A server error clears when its input changes.
   - A dialog whose fields are all valid closes at once and saves in the background, with a "Saving …" pill on the page. If the save fails, the dialog opens again with the data and the errors.
   - A step that depends on earlier fields (such as **Add variant**) is locked (`aria-disabled`) until they are complete. Clicking it says what is missing.
+- **Send to website** (Add product only, never Edit): an outline button in the dialog header, beside the close button (the footer keeps only **Discard draft** and **Add product**).
+  - It is off (`disabled`, with the reason as its tooltip) until the product has at least one variant and nothing in the form is wrong,
+    now or from the server (`canSendToWebsite` in `stores/productDraft.ts`).
+  - It saves the product exactly like **Add product** (dialog closes at once, saved in the background); the page then calls
+    `POST /api/v1/products/{id}/send-to-website`, which stores a `product.sent_to_website` notification for every active Admin/Dev
+    (the bell in `AdminShell`). That endpoint is where a real website publish call goes once one exists.
+- **Toasts:** `useToast()` from Nuxt UI, rendered by the single `<UToaster>` in `app.vue` (end side of the page: right in English, left in
+  Arabic). Use `duration: 5000` with `progress: true`: the bar below the message shrinks and everything pauses while the pointer or focus is on it.
+  Success is `color: 'success'`, a failure `color: 'error'`; the text is an i18n key, like every other string.
+  Every save, edit, delete, stock-in, withdrawal and send-to-website ends with `useActionToast().done(kind, values)`
+  (`composables/useActionToast.ts`): the title says what happened and a short audit line under it says who did it and when
+  (the same actor the audit triggers store). Don't add inline success notices next to it.
 - **Icons:** `@lucide/vue` only, at 14–18px. Use `class="rtl-flip"` on icons that point a direction (see §5).
 - **Shared building blocks:** `EntityAutocomplete`, `HoverBarChart` (bar charts), `LazyDonutChart`, `AnimatedNumber` (KPI values),
   `v-reveal` (`utils/reveal.ts`), `ProductCatalogList` (the read-only catalogue; pages add actions through its slots).

@@ -105,6 +105,7 @@ onBeforeUnmount(() => calls.release())
 
     <p v-if="!secure" class="call-warning">{{ t('callHttpsRequired') }}</p>
 
+    <CollapseTransition>
     <form v-if="creating" class="call-form" @submit.prevent="submitCreate">
       <label><span>{{ t('callRoomName') }}</span><input v-model="createForm.name" required minlength="2" maxlength="80" :placeholder="t('callRoomNamePlaceholder')"></label>
       <div class="call-kind" role="radiogroup" :aria-label="t('callRoomType')">
@@ -123,6 +124,7 @@ onBeforeUnmount(() => calls.release())
         <LoaderCircle v-if="busy" class="spin" :size="15" />{{ t('callCreateAndJoin') }}
       </button>
     </form>
+    </CollapseTransition>
 
     <p v-if="error" class="call-error" role="alert">{{ error }}</p>
     <p v-if="notice" class="call-notice" role="status">{{ notice }}</p>
@@ -140,6 +142,7 @@ onBeforeUnmount(() => calls.release())
           <span v-if="calls.activeRoom.value?.id === room.id" class="call-live-badge">{{ t('callInCall') }}</span>
           <Lock v-else :size="14" class="call-lock" />
         </button>
+        <CollapseTransition>
         <div v-if="openRoomId === room.id" class="call-room-actions">
           <button v-if="calls.activeRoom.value?.id === room.id" type="button" class="call-primary" @click="calls.expanded.value = true"><Maximize2 :size="15" />{{ t('callOpen') }}</button>
           <form v-else class="call-join" @submit.prevent="submitJoin(room)">
@@ -150,6 +153,7 @@ onBeforeUnmount(() => calls.release())
           </form>
           <button v-if="room.can_close" type="button" class="call-close" @click="closeRoom(room)"><Trash2 :size="14" />{{ t('callClose') }}</button>
         </div>
+        </CollapseTransition>
       </article>
     </div>
   </div>

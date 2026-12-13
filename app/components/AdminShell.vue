@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import {
-  Bell, BellRing, ChartNoAxesCombined, ChevronDown, CircleUserRound, LogOut, PanelLeftClose, PanelLeftOpen,
+  Bell, BellRing, ChartNoAxesCombined, ChevronDown, CircleUserRound, Globe, LogOut, PanelLeftClose, PanelLeftOpen,
   PackageMinus, PackageOpen, PackagePlus, PackageSearch, ScrollText, Truck, ShieldCheck, Sparkles, Store, UserRound, Users, Volume2, VolumeX, X, MessageCircle, Calculator } from '@lucide/vue'
 import { ACCOUNTING_PATH, PRODUCT_INVENTORY_PATH, ASSISTANT_PATH, canManageInventory, canUseAccounting, canUseAssistant, canViewDashboard, landingPathFor } from '../utils/access'
 import { clearUserDrafts, useAutosave } from '../composables/useAutosave'
@@ -138,7 +138,8 @@ function notificationTitle(item: AdminNotification) {
     'product.out_of_stock': 'notificationOutTitle',
     'product.restocked': 'notificationRestockedTitle',
     'product.sold': 'notificationSoldTitle',
-    'product.stock_increased': 'notificationStockIncreasedTitle'
+    'product.stock_increased': 'notificationStockIncreasedTitle',
+    'product.sent_to_website': 'notificationSentToWebsiteTitle'
   }
   const key = keys[item.event_type]
   return key ? t(key) : item.title
@@ -153,17 +154,20 @@ function notificationMessage(item: AdminNotification) {
   const amount = typeof payload.units_removed === 'number' ? payload.units_removed :
     typeof payload.units_added === 'number' ? payload.units_added : 0
   const number = (value: number) => new Intl.NumberFormat(intlLocale.value).format(value)
+  const actor = typeof payload.actor_name === 'string' ? payload.actor_name : ''
   const keyByEvent: Record<string, string> = {
     'product.created': 'notificationNewMessage',
     'product.out_of_stock': 'notificationOutMessage',
     'product.restocked': 'notificationRestockedMessage',
     'product.sold': 'notificationSoldMessage',
-    'product.stock_increased': 'notificationStockIncreasedMessage'
+    'product.stock_increased': 'notificationStockIncreasedMessage',
+    'product.sent_to_website': 'notificationSentToWebsiteMessage'
   }
   const key = keyByEvent[item.event_type]
   if (!key) return item.message
   return t(key)
     .replaceAll('{name}', name)
+    .replaceAll('{actor}', actor)
     .replaceAll('{quantity}', number(quantity))
     .replaceAll('{amount}', number(amount))
 }
@@ -252,13 +256,13 @@ async function signOut() {
             >
               <component :is="entry.icon" :size="18" /><span>{{ entry.label }}</span><ChevronDown class="admin-nav-chevron" :size="16" />
             </button>
-            <Transition name="nav-group">
+            <CollapseTransition cascade-selector=".admin-nav-child">
             <div v-show="groupOpen(entry.key)" :id="`nav-group-${entry.key}`" class="admin-nav-children">
               <NuxtLink v-for="item in entry.items" :key="item.key" :to="item.to!" :title="item.label" :class="['admin-nav-link', 'admin-nav-child', { active: active === item.key }]">
                 <component :is="item.icon" :size="16" /><span>{{ item.label }}</span><span v-if="active === item.key" class="nav-current-dot" />
               </NuxtLink>
             </div>
-            </Transition>
+            </CollapseTransition>
           </div>
         </template>
         <button v-if="user" type="button" class="admin-nav-link admin-chat-nav-link" :title="t('chatTitle')" @click="internalChatOpen = true">
@@ -286,18 +290,20 @@ async function signOut() {
               <Bell v-else :size="18" />
               <span v-if="notificationApi.unreadCount.value" class="admin-notification-count">{{ notificationApi.unreadCount.value > 99 ? '99+' : notificationApi.unreadCount.value }}</span>
             </button>
+            <CollapseTransition cascade-selector=".notification-item">
             <section v-if="notificationsOpen" class="admin-notification-panel" :aria-label="t('notifications')">
               <header><div><strong>{{ t('notifications') }}</strong><small><span :class="['notification-connection-dot', { online: notificationApi.connected.value }]" />{{ notificationApi.connected.value ? t('notificationLive') : t('notificationReconnect') }}</small></div><button v-if="notificationApi.unreadCount.value" class="notification-mark-all" @click="markAllNotificationsRead">{{ t('markAllRead') }}</button><button class="notification-close" :aria-label="t('closeNotifications')" @click="notificationsOpen = false"><X :size="15" /></button></header>
               <p v-if="notificationError" class="notification-error" role="alert">{{ notificationError }}</p>
               <div v-if="notificationApi.loading.value && !recentNotifications.length" class="notification-empty">{{ t('notificationsLoading') }}</div>
               <div v-else-if="!recentNotifications.length" class="notification-empty"><Bell :size="22" /><strong>{{ t('notificationsEmpty') }}</strong><span>{{ t('notificationActivity') }}</span></div>
               <button v-for="item in recentNotifications" :key="item.id" class="notification-item" :class="{ unread: !item.read_at }" @click="openNotification(item)">
-                <span class="notification-item-icon" :class="item.event_type.replaceAll('.', '-')"><UserRound v-if="item.event_type === 'user.registration_pending'" :size="16" /><PackageSearch v-else-if="item.event_type === 'product.created'" :size="16" /><ShieldCheck v-else-if="item.event_type === 'product.out_of_stock' || item.event_type.startsWith('product.approval.')" :size="16" /><BellRing v-else :size="16" /></span>
+                <span class="notification-item-icon" :class="item.event_type.replaceAll('.', '-')"><UserRound v-if="item.event_type === 'user.registration_pending'" :size="16" /><PackageSearch v-else-if="item.event_type === 'product.created'" :size="16" /><Globe v-else-if="item.event_type === 'product.sent_to_website'" :size="16" /><ShieldCheck v-else-if="item.event_type === 'product.out_of_stock' || item.event_type.startsWith('product.approval.')" :size="16" /><BellRing v-else :size="16" /></span>
                 <span class="notification-item-copy"><strong>{{ notificationTitle(item) }}</strong><span>{{ notificationMessage(item) }}</span><small>{{ formatNotificationDate(item.created_at) }}</small></span>
                 <span v-if="!item.read_at" class="notification-unread-dot" />
               </button>
               <footer><span>{{ notificationApi.unreadCount.value }} {{ t('notificationsUnread') }}</span><span>{{ t('notificationsSaved') }}</span></footer>
             </section>
+            </CollapseTransition>
           </div>
           <button class="admin-sound-toggle" type="button" :aria-pressed="notificationApi.soundEnabled.value" :title="notificationApi.soundEnabled.value ? t('disableSound') : t('enableSound')" @click="notificationApi.setSoundEnabled(!notificationApi.soundEnabled.value)">
             <Volume2 v-if="notificationApi.soundEnabled.value" :size="16" /><VolumeX v-else :size="16" /><span>{{ notificationApi.soundEnabled.value ? t('soundOn') : t('soundOff') }}</span>

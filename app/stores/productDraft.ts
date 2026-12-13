@@ -31,6 +31,8 @@ export interface SaveJob {
   name: string
   /** What was being saved when it failed (edit mode saves the product, then each variant). */
   step: Scope | null
+  /** Created with "Send to website": once the product is saved the page sends it to the website. */
+  sendToWebsite?: boolean
 }
 /** A server message under one input; it disappears once the input's value changes. */
 interface ServerError { text?: string; key?: string; value: string; values: string[] }
@@ -273,10 +275,23 @@ export const useProductDraftStore = defineStore('productDraft', () => {
     return false
   }
 
+  /** "Send to website" (Add product only): there is a variant and nothing in the form is wrong, now or from the server. */
+  const canSendToWebsite = computed(() => !isEdit.value
+    && draft.variants.length > 0
+    && productComplete.value
+    && !ui.duplicate
+    && !hasServerError('product')
+    && draft.variants.every(v => isComplete(v) && !hasServerError(v.key)))
+  /** Why "Send to website" is off (i18n key), or '' when it is on. */
+  const sendToWebsiteBlocker = computed(() => {
+    if (canSendToWebsite.value) return ''
+    return draft.variants.length ? 'invSendFixErrors' : 'invSendNeedVariant'
+  })
+
   /** The validated draft as a save job: from now on the dialog can close while the job is sent. */
-  function detach(): SaveJob {
+  function detach(sendToWebsite = false): SaveJob {
     ui.server = noServerErrors()
-    return { id: ++jobCount, product: product.value, draft: cloneDraft(toRaw(draft)), name: draft.product.name.trim(), step: null }
+    return { id: ++jobCount, product: product.value, draft: cloneDraft(toRaw(draft)), name: draft.product.name.trim(), step: null, ...(sendToWebsite ? { sendToWebsite } : {}) }
   }
 
   /** Create the product (one transaction) or apply the edits. Throws on failure; the job keeps what was saved. */
@@ -387,7 +402,7 @@ export const useProductDraftStore = defineStore('productDraft', () => {
 
   return {
     draft, product, ui, isEdit, draftKey, activeVariant, errors, productComplete, isComplete, serverError, scopeInvalid,
-    addVariantBlocker, start, takeResumed, replace, addVariant, removeVariant, confirmSku, openSkuRow, removeSku,
+    addVariantBlocker, canSendToWebsite, sendToWebsiteBlocker, start, takeResumed, replace, addVariant, removeVariant, confirmSku, openSkuRow, removeSku,
     cancelPending, setColor, setColorName, addMedia, removePending, deleteSaved, setDescription, checkDuplicate, validate, detach, runSave, resume,
   }
 })

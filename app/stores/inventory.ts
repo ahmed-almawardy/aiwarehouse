@@ -1,6 +1,6 @@
 /**
  * Add inventory page: which modal is open (and for which product), the products being saved in the background
- * (their dialog closed at once) and the confirmation notice. A save that fails reopens its dialog with the data
+ * (their dialog closed at once); the confirmation is a toast. A save that fails reopens its dialog with the data
  * and errors: at once, or when the dialog open at that moment closes.
  */
 import { defineStore } from 'pinia'
@@ -12,13 +12,16 @@ export type InventoryPanel = { kind: 'add' } | { kind: 'edit'; product: AdminPro
 
 export const useInventoryStore = defineStore('inventory', () => {
   const panel = ref<InventoryPanel | null>(null)
+  /** Brief success notice; the backend records the corresponding audit entry. */
   const notice = ref('')
   /** Names of the products being saved right now. */
   const saving = ref<Array<{ id: number; name: string }>>([])
   const failures: Array<{ job: SaveJob; cause: unknown }> = []
-  let noticeTimer: ReturnType<typeof setTimeout> | undefined
 
   const open = (next: InventoryPanel) => { panel.value = next }
+  /** Show the result of a completed save; audit details remain recorded server-side. */
+  function announce(message: string) { notice.value = message }
+
   function close() {
     panel.value = null
     if (failures.length) void reopenFailed()
@@ -29,12 +32,6 @@ export const useInventoryStore = defineStore('inventory', () => {
     const value = saved as InventoryPanel | null
     // Older drafts may hold the removed Restock / Receive-at-merchant windows: only Add and Edit are restored.
     if (value && (value.kind === 'add' || (value.kind === 'edit' && value.product?.id))) panel.value = value
-  }
-
-  function announce(text: string) {
-    notice.value = text
-    clearTimeout(noticeTimer)
-    noticeTimer = setTimeout(() => { notice.value = '' }, 6000)
   }
 
   /** While a save is on its way, closing or reloading the tab asks first (it would cut the save short). */
@@ -62,5 +59,5 @@ export const useInventoryStore = defineStore('inventory', () => {
     panel.value = next.job.product ? { kind: 'edit', product: next.job.product } : { kind: 'add' }
   }
 
-  return { panel, notice, saving, open, close, restore, announce, track, untrack, fail }
+  return { panel, notice, saving, open, close, restore, track, untrack, fail, announce }
 })

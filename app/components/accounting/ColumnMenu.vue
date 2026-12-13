@@ -127,7 +127,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', outside))
 </template>
 
 <style>
-.ac-colmenu { position: fixed; z-index: 70; overflow: auto; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--panel); box-shadow: 0 22px 60px rgb(0 0 0 / .28); animation: motion-drop var(--dur-base) var(--ease-out) both; }
+.ac-colmenu { position: fixed; z-index: 70; overflow: auto; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--panel); box-shadow: 0 22px 60px rgb(0 0 0 / .28); }
 .ac-colmenu header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
 .ac-colmenu-body { display: grid; gap: 12px; padding: 12px; }
 .ac-colmenu-body .ac-seg { width: 100%; }

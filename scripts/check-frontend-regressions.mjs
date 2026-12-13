@@ -88,7 +88,21 @@ assert.doesNotMatch(inventoryModal, /\{\{ store\.ui\.(skuErrors|photoErrors)[^}]
 assert.match(inventoryModal, /useAutosave\(store\.draftKey, \(\) => store\.draft,/, 'the add-product form is auto-saved')
 // Save: checks run in the browser first (wrong field red + focused, message under it); a valid draft closes the dialog at
 // once and is saved in the background; a failed save reopens the dialog with the data and the server's errors.
-assert.match(inventoryModal, /if \(!store\.validate\(\)\) \{ void nudge\(\); return focusFirstInvalid\(\) \}\s*\n\s*const job = store\.detach\(\)\s*\n\s*await autosave\.clear\(\)[^\n]*\n\s*emit\('submitted', job\)/)
+assert.match(inventoryModal, /if \(!store\.validate\(\)\) \{ void nudge\(\); return focusFirstInvalid\(\) \}\s*\n\s*const job = store\.detach\((?:sendToWebsite)?\)\s*\n\s*await autosave\.clear\(\)[^\n]*\n\s*emit\('submitted', job\)/)
+
+// "Send to website": Add product only, off until a variant exists and nothing is wrong, 5-second toast with progress.
+assert.match(inventoryModal, /v-if="!store\.isEdit" class="inv-send"/)
+assert.match(inventoryModal, /:disabled="!store\.canSendToWebsite"/)
+assert.ok(inventoryModal.indexOf('class="inv-send"') < inventoryModal.indexOf('<nav class="inv-tabs"'), '"Send to website" sits in the header; the footer keeps two buttons')
+assert.match(read('app/stores/productDraft.ts'), /const canSendToWebsite = computed\(\(\) => !isEdit\.value\s*\n\s*&& draft\.variants\.length > 0/)
+assert.match(read('app/app.vue'), /<UToaster[^>]*:duration="5000"/)
+assert.match(read('app/pages/admin/productInventory.vue'), /sendProductToWebsite\(product\.id\)[\s\S]*actionToast\.done\('sentToWebsite'/)
+// Every save, edit, delete, stock-in and withdrawal ends with the same 5-second toast and an audit line.
+assert.match(read('app/composables/useActionToast.ts'), /duration: 5000, progress: true/)
+assert.match(read('app/pages/admin/productInventory.vue'), /actionToast\.done\(created \? 'created' : 'updated'/)
+assert.match(read('app/pages/admin/productInventory.vue'), /actionToast\.done\('deleted'/)
+assert.match(read('app/pages/admin/stock-in.vue'), /actionToast\.done\('stockIn'/)
+assert.match(read('app/pages/admin/stock-out.vue'), /actionToast\.done\('withdrawn'/)
 assert.match(inventoryModal, /querySelector<HTMLElement>\('\[aria-invalid="true"\], \[data-invalid="true"\]'\)/, 'the first wrong field gets the focus')
 assert.match(inventoryModal, /const resumed = store\.takeResumed\(\)\s*\nif \(!resumed\) store\.start/, 'a reopened dialog keeps the failed draft')
 assert.match(inventoryModal, /:aria-disabled="Boolean\(store\.addVariantBlocker\)"/, 'Add variant is locked while the product is incomplete')

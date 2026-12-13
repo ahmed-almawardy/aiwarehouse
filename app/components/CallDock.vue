@@ -64,6 +64,7 @@ onBeforeUnmount(() => clearTimeout(toastTimer))
         </button>
       </header>
 
+      <CollapseTransition>
       <div v-if="calls.expanded.value" :class="['call-grid', `count-${Math.min(tiles.length, 6)}`]">
         <figure v-for="tile in tiles" :key="tile.key" :class="['call-tile', { self: tile.self, 'no-video': !tile.video }]">
           <video v-if="isVideoRoom && tile.stream" v-show="tile.video" :ref="el => bindStream(el, tile.stream)" autoplay playsinline muted :class="{ mirror: tile.self }" />
@@ -76,6 +77,7 @@ onBeforeUnmount(() => clearTimeout(toastTimer))
         </figure>
         <p v-if="tiles.length === 1" class="call-waiting">{{ t('callWaiting') }}</p>
       </div>
+      </CollapseTransition>
 
       <footer class="call-controls">
         <button type="button" :class="['call-control', { off: !calls.micOn.value }]" :aria-pressed="!calls.micOn.value" :title="calls.micOn.value ? t('callMute') : t('callUnmute')" @click="calls.toggleMic()">

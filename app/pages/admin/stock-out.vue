@@ -8,6 +8,7 @@ import StockSearchResults from '../../components/StockSearchResults.vue'
 import { prefetchOnIdle } from '../../utils/prefetchOnIdle'
 import type { EntityAutocompleteItem } from '~/types/catalog'
 import { useAdminApi, type AdminCurrentUser, type AdminMerchant, type AdminProduct, type MerchantReceipt, type ProductPropBatch } from '../../composables/useAdminApi'
+import { useActionToast } from '../../composables/useActionToast'
 import { useStockRows } from '../../composables/useStockRows'
 import { useStockSearch } from '../../composables/useStockSearch'
 import { useMerchantsStore } from '../../stores/merchants'
@@ -35,7 +36,7 @@ const page = ref(0)
 const search = ref('')
 const loading = ref(true)
 const error = ref('')
-const notice = ref('')
+const actionToast = useActionToast()
 const expandedId = ref<string | null>(null)
 const merchants = ref<AdminMerchant[]>([])
 const detail = ref<BatchRef | null>(null)
@@ -192,7 +193,7 @@ async function confirmWithdraw() {
     const result = await api.withdrawBatch(product.id, batch.id, { merchant_id: merchant.id, quantity, receipt_id: row?.id })
     const index = products.value.findIndex(item => item.id === product.id)
     if (index >= 0 && result.product) products.value.splice(index, 1, result.product)
-    notice.value = `${t('withdrawSuccess')} ${formatNumber(quantity)} ${t('units')} · ${merchant.name}`
+    actionToast.done('withdrawn', { name: product.name, count: formatNumber(quantity), merchant: merchant.name })
     target.value = null
     await Promise.all([stock.load(batch.id), hits.reload()]) // a row withdrawn to 0 leaves the lists
   } catch (cause) {
@@ -252,7 +253,6 @@ onBeforeUnmount(() => {
       </button>
     </section>
 
-    <Transition name="notice-fade"><p v-if="notice" class="so-notice" role="status">{{ notice }}<button type="button" :aria-label="t('cancel')" @click="notice = ''"><X :size="14" /></button></p></Transition>
     <p v-if="error" class="so-error" role="alert">{{ error }}</p>
 
     <StockSearchResults
@@ -287,6 +287,7 @@ onBeforeUnmount(() => {
           <ChevronDown class="so-chevron" :size="18" />
         </button>
 
+        <CollapseTransition>
         <div v-if="expandedId === product.id" :id="`batches-${product.id}`" class="so-batches">
           <header class="so-batches-title">
             <strong>{{ t('variants') }} ({{ formatNumber(product.product_props.length) }})</strong><small>{{ t('stockOutRowsHint') }}</small>
@@ -368,6 +369,7 @@ onBeforeUnmount(() => {
             </Transition>
           </template>
         </div>
+        </CollapseTransition>
       </article>
       </template>
 

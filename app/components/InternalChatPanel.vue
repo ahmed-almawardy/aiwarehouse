@@ -381,7 +381,9 @@ onBeforeUnmount(() => {
               <div class="internal-chat-composer-tools">
                 <div class="internal-chat-emoji-wrap">
                   <button type="button" class="chat-tool-button" :aria-label="t('chatEmoji')" @click="emojiOpen = !emojiOpen"><Smile :size="19" /></button>
+                  <CollapseTransition cascade-selector="button">
                   <div v-if="emojiOpen" class="internal-chat-emoji-picker"><button v-for="emoji in emojis" :key="emoji" type="button" @click="appendEmoji(emoji)">{{ emoji }}</button></div>
+                  </CollapseTransition>
                 </div>
                 <button type="button" class="chat-tool-button" :aria-label="t('chatAttach')" :title="t('chatAttach')" @click="fileInput?.click()"><FilePlus2 :size="19" /></button>
                 <input ref="fileInput" type="file" class="internal-chat-hidden-input" @change="onFileSelected" />

@@ -494,6 +494,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Dropdown -->
+    <CollapseTransition cascade-selector="[role='option']">
     <div
       v-if="isOpen"
       :id="id ? `${id}-listbox` : undefined"
@@ -615,6 +616,7 @@ onBeforeUnmount(() => {
         </div>
       </template>
     </div>
+    </CollapseTransition>
 
     <!-- Hint -->
     <small
@@ -776,20 +778,8 @@ onBeforeUnmount(() => {
   border-radius: 10px;
   background: var(--panel);
   box-shadow: 0 12px 30px #172b4b18;
-  animation: entity-dropdown-enter 0.14s ease-out;
 }
 
-@keyframes entity-dropdown-enter {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
 
 /* Existing option */
 .entity-autocomplete-option {

@@ -345,6 +345,7 @@ function showVariants(product: { id: string }, page: number) {
           </button>
         </div>
 
+        <CollapseTransition>
         <div v-if="expandedId === product.id" class="product-detail-panel">
           <div class="detail-heading">
             <div>
@@ -401,6 +402,7 @@ function showVariants(product: { id: string }, page: number) {
               <slot name="batches-actions" :product="product" />
             </header>
 
+            <CollapseTransition>
             <div v-show="batchesExpanded" :id="`product-batches-${product.id}`">
               <MiniPager class="product-variant-pager" :page="variantPager.variantPage[product.id] ?? 0" :pages="variantPager.variantPages(product)" :label="t('variants')" @update:page="showVariants(product, $event)" />
               <Transition :name="`page-${variantPager.variantDirection[product.id] ?? 'next'}`" mode="out-in">
@@ -470,6 +472,7 @@ function showVariants(product: { id: string }, page: number) {
               <p v-else class="inventory-empty">{{ t('noProductBatches') }}</p>
               </Transition>
             </div>
+            </CollapseTransition>
           </section>
 
 
@@ -560,6 +563,7 @@ function showVariants(product: { id: string }, page: number) {
             <div v-else class="no-media">{{ t('barcodeMissing') }}</div>
           </section>
         </div>
+        </CollapseTransition>
       </article>
     </div>
 
@@ -1157,8 +1161,9 @@ function showVariants(product: { id: string }, page: number) {
 }
 
 .detail-description p {
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: 0;
   color: var(--text);
   line-height: 1.8;
   margin: 8px 0 0;
@@ -1180,8 +1185,17 @@ function showVariants(product: { id: string }, page: number) {
 
 .bilingual-description p {
   color: var(--text);
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: 0;
+  line-height: 1.85;
+}
+
+/* Arabic glyphs read small at the same size: give them a little more room. */
+.bilingual-description-ar p,
+.product-batch-description[lang="ar"] {
+  font-size: 17px;
+  line-height: 2;
 }
 
 .bilingual-description-en {
@@ -1502,9 +1516,10 @@ function showVariants(product: { id: string }, page: number) {
   border-radius: 7px;
   background: var(--panel-2);
   color: var(--text);
-  font-size: 14.5px;
-  font-weight: 600;
-  line-height: 1.6;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0;
+  line-height: 1.75;
   white-space: pre-wrap;
 }
 

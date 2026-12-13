@@ -18,7 +18,7 @@ from app.api.dependencies import (
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.entities import (
-    Product, ProductProp, ProductBarcode, ProductImage, ProductMedia, User, Merchant, initial_product_status,
+    AdminNotification, Product, ProductProp, ProductBarcode, ProductImage, ProductMedia, User, Merchant, initial_product_status,
 )
 from app.schemas import (
     InventoryProductIn, ProductCreate, ProductPropCreate, ProductPropUpdate, ProductStockReceive, ProductUpdate,
@@ -581,6 +581,42 @@ async def edit_product_prop(
     serialized = await serialize_product_priced(db, refreshed)
     prop_data = next((row for row in (serialized or {}).get("product_props", []) if row["id"] == str(prop_id)), None)
     return {"product_prop": prop_data, "product": serialized}
+
+
+@router.post("/{product_id}/send-to-website")
+async def send_product_to_website(
+    product_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin_or_dev),
+):
+    """Send to website (Add product dialog): record the action and tell every active Admin and Dev about it.
+
+    The notification is stored per recipient (``product.sent_to_website``), so it reaches the admin bell live and stays
+    in each admin's notification history. The product needs at least one variant. This is the single place to call the
+    website's own publish API from, once there is one.
+    """
+    product = await _load_product(db, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    if not product.product_props:
+        raise HTTPException(status_code=422, detail="Add at least one variant before sending the product to the website.")
+    recipients = set((await db.scalars(
+        select(User.id).where(func.lower(User.role).in_(("admin", "dev")), User.is_active.is_(True))
+    )).all())
+    recipients.add(user.id)  # the sender always sees their own action in the log
+    actor_name = user.email.split("@", 1)[0]
+    for recipient_id in recipients:
+        db.add(AdminNotification(
+            recipient_user_id=recipient_id,
+            event_type="product.sent_to_website",
+            title="Product sent to the website",
+            message=f"{actor_name} sent {product.name} to the website.",
+            resource_type="product", resource_id=product.id,
+            payload={"product_name": product.name, "actor_name": actor_name, "actor_user_id": str(user.id),
+                     "variants": len(product.product_props)},
+        ))
+    await db.commit()
+    return {"status": "sent", "product_id": str(product.id), "notified": len(recipients)}
 
 
 @router.delete("/{product_id}", status_code=204)

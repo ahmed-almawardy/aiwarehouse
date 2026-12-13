@@ -4,6 +4,8 @@
  * with its variants, photos and videos, edit it and delete it (stock is added on Stock In, removed on Stock Out). Which modal is open lives
  * in the Pinia store `stores/inventory.ts` and, like everything typed in it, survives a refresh (auto-save).
  * A valid product closes its dialog at once and is saved in the background; if the save fails the dialog reopens.
+ * "Send to website" (Add product only) saves the product and sends it to the website as one action with one combined toast.
+ * Every save, edit and delete ends with a 5-second toast and an audit line (composables/useActionToast.ts).
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -13,6 +15,7 @@ import ProductCatalogList from '~/components/ProductCatalogList.vue'
 import ProductInventoryModal from '~/components/ProductInventoryModal.vue'
 import { useAdminApi, type AdminProduct } from '~/composables/useAdminApi'
 import { useAppPreferences } from '~/composables/useAppPreferences'
+import { useActionToast } from '~/composables/useActionToast'
 import { useConfirm } from '~/composables/useConfirm'
 import { useAutosave } from '~/composables/useAutosave'
 import { useCurrentUser } from '~/composables/useCurrentUser'
@@ -26,9 +29,10 @@ const api = useAdminApi()
 const { t, intlLocale, locale } = useAppPreferences()
 const { confirm } = useConfirm()
 const currentUser = useCurrentUser()
+const actionToast = useActionToast()
 const inventory = useInventoryStore()
 const productDraft = useProductDraftStore()
-const { panel, notice, saving } = storeToRefs(inventory)
+const { panel, saving } = storeToRefs(inventory)
 const list = ref<InstanceType<typeof ProductCatalogList> | null>(null)
 const canManage = computed(() => canManageInventory(currentUser.role.value))
 const pageError = ref('')
@@ -48,13 +52,34 @@ function closePanel() {
   void panelDraft.flush()
 }
 
-/** The dialog passed every check: close it now and save in the background (it reopens if the save fails). */
+/** Save-and-send is one user action, so show one combined toast after both steps finish. */
+async function sendToWebsite(product: AdminProduct, createdDetail?: string) {
+  try {
+    await api.sendProductToWebsite(product.id)
+    actionToast.done('sentToWebsite', {
+      name: product.name,
+      detail: [t('auditCreated'), createdDetail].filter(Boolean).join(' · '),
+    })
+  } catch (cause) {
+    const creationAudit = actionToast.auditLine('created', { detail: createdDetail })
+    const reason = cause instanceof Error ? cause.message : undefined
+    actionToast.failed(t('invSendToWebsiteFailed'), [creationAudit, reason].filter(Boolean).join(' · '))
+  }
+}
+
+/** The dialog passed every check: close it now and save it in the background (it reopens if the save fails). */
 async function onSubmitted(job: SaveJob) {
   closePanel()
   inventory.track(job)
   try {
     const { product, created } = await productDraft.runSave(job)
-    inventory.announce(t(created ? 'invCreated' : 'invUpdated').replace('{name}', product.name))
+    const variants = job.draft.variants.length
+    const detail = variants ? t('auditVariantCount').replace('{count}', String(variants)) : undefined
+    if (created && job.sendToWebsite) {
+      await sendToWebsite(product, detail)
+    } else {
+      actionToast.done(created ? 'created' : 'updated', { name: product.name, detail })
+    }
     await list.value?.reload(product.id)
   } catch (cause) {
     inventory.fail(job, cause)
@@ -72,6 +97,7 @@ async function removeProduct(product: AdminProduct) {
   pageError.value = ''
   try {
     await api.deleteProduct(product.id)
+    actionToast.done('deleted', { name: product.name })
     await list.value?.reload()
   } catch (cause) {
     pageError.value = cause instanceof Error ? cause.message : t('invDeleteFailed')
@@ -86,7 +112,6 @@ onMounted(() => { currentUser.load().catch(() => undefined) })
     <Transition name="notice-fade">
       <p v-if="saving.length" class="page-saving" role="status"><LoaderCircle :size="14" class="page-spin" />{{ savingText }}</p>
     </Transition>
-    <Transition name="notice-fade"><p v-if="notice" class="page-notice" role="status">{{ notice }}</p></Transition>
     <p v-if="pageError" class="page-error" role="alert">{{ pageError }}</p>
 
     <ProductCatalogList ref="list" draft-key="addInventory.filters" :hint="t('addInventoryHint')">
@@ -140,18 +165,12 @@ onMounted(() => { currentUser.load().catch(() => undefined) })
 .page-spin { animation: page-spin 1s linear infinite; }
 @keyframes page-spin { to { transform: rotate(360deg); } }
 
-.page-notice,
 .page-error {
   margin: 0 0 14px;
   padding: 10px 14px;
   border-radius: var(--radius-sm);
   font-size: 13.5px;
   animation: premium-pop var(--dur-base) var(--ease-out);
-}
-
-.page-notice {
-  background: var(--success-soft);
-  color: var(--success);
 }
 
 .page-error {

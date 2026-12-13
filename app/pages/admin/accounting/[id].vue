@@ -329,10 +329,12 @@ onBeforeUnmount(() => { document.removeEventListener('mousedown', closeDownloads
           <button type="button" class="ac-btn" :aria-expanded="downloadOpen" aria-haspopup="menu" :disabled="Boolean(downloading)" @click="downloadOpen = !downloadOpen">
             <LoaderCircle v-if="downloading" class="ac-spin" :size="15" /><Download v-else :size="15" />{{ t('acDownload') }}<ChevronDown :size="14" />
           </button>
+          <CollapseTransition cascade-selector="[role='menuitem']">
           <div v-if="downloadOpen" class="sp-menu" role="menu">
             <button type="button" role="menuitem" @click="download('export')"><FileSpreadsheet :size="15" />{{ t('acDownloadSheet') }}</button>
             <button type="button" role="menuitem" @click="download('calc')"><Calculator :size="15" />{{ t('acDownloadCalc') }}</button>
           </div>
+          </CollapseTransition>
         </div>
         <button type="button" class="ac-btn primary sp-calc" :title="t('acCalcHint')" @click="runCalc"><Calculator :size="16" />{{ t('acCalc') }}</button>
       </div>
@@ -371,6 +373,7 @@ onBeforeUnmount(() => { document.removeEventListener('mousedown', closeDownloads
       </div>
     </template>
 
+    <CollapseTransition>
     <ColumnMenu
       v-if="menu && template"
       :key="menu.columnId ?? 'new'"
@@ -385,6 +388,7 @@ onBeforeUnmount(() => { document.removeEventListener('mousedown', closeDownloads
       @move="moveColumn"
       @remove="removeColumn"
     />
+    </CollapseTransition>
 
     <CalcPanel
       v-if="calc.open"
@@ -455,7 +459,7 @@ onBeforeUnmount(() => { document.removeEventListener('mousedown', closeDownloads
 .sp-upload input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .sp-upload.busy { pointer-events: none; opacity: .7; }
 .sp-download { position: relative; }
-.sp-menu { position: absolute; top: calc(100% + 6px); inset-inline-end: 0; z-index: 30; min-width: 230px; display: grid; padding: 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--panel); box-shadow: 0 18px 50px rgb(0 0 0 / .25); animation: motion-drop var(--dur-base) var(--ease-out) both; }
+.sp-menu { position: absolute; top: calc(100% + 6px); inset-inline-end: 0; z-index: 30; min-width: 230px; display: grid; padding: 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--panel); box-shadow: 0 18px 50px rgb(0 0 0 / .25); }
 .sp-menu button { display: flex; align-items: center; gap: 9px; min-height: 38px; padding: 0 11px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font: inherit; font-size: 13.5px; font-weight: 650; text-align: start; cursor: pointer; }
 .sp-menu button:hover, .sp-menu button:focus-visible { background: var(--accent-soft); color: var(--accent-text); }
 .sp-calc { min-width: 104px; }
