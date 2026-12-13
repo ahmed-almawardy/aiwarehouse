@@ -14,7 +14,6 @@ pytest.importorskip("transformers")
 from app.core.config import settings
 from app.models.entities import Product, ProductProp, ProductImage
 from app.services.catalog import create_draft_product, serialize_product
-from app.services.product_descriptions import format_bilingual_description
 
 
 def test_product_serializer_uses_original_photo_as_canonical_image(tmp_path, monkeypatch):
@@ -29,10 +28,8 @@ def test_product_serializer_uses_original_photo_as_canonical_image(tmp_path, mon
 
     product = Product(
         id=uuid4(), name="Test item", sku="T-1",
-        description=format_bilingual_description(
-            "كرسي مكتب مبطن بظهر قابل للتعديل.",
-            "An upholstered office chair with an adjustable backrest.",
-        ),
+        description_ar="كرسي مكتب مبطن بظهر قابل للتعديل.",
+        description_en="An upholstered office chair with an adjustable backrest.",
         price=Decimal("12.50"), quantity=4, status="in_stock",
         created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc),
     )
@@ -91,7 +88,7 @@ def test_product_without_original_photo_does_not_promote_generated_variant(tmp_p
     monkeypatch.setattr(settings, "data_dir", tmp_path)
 
     product = Product(
-        id=uuid4(), name="Generated-only item", sku="T-2", description="No source photo",
+        id=uuid4(), name="Generated-only item", sku="T-2", description_en="No source photo",
         price=Decimal("2.00"), quantity=1, status="in_stock",
         created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc),
     )
@@ -110,7 +107,7 @@ def test_product_without_original_photo_does_not_promote_generated_variant(tmp_p
 def test_product_serializer_preserves_multiple_commercial_batches_under_one_product():
     now = datetime.now(timezone.utc)
     product = Product(
-        id=uuid4(), name="Samsung TV", sku="TV-SAM-01", description="Bilingual description",
+        id=uuid4(), name="Samsung TV", sku="TV-SAM-01", description_en="Bilingual description",
         price=Decimal("666.00"), quantity=8, status="in_stock",
         created_at=now, updated_at=now,
     )
@@ -156,7 +153,7 @@ def test_product_serializer_preserves_multiple_commercial_batches_under_one_prod
 def test_product_serializer_sums_all_batches_when_currency_matches():
     now = datetime.now(timezone.utc)
     product = Product(
-        id=uuid4(), name="Samsung TV", sku="TV-SAM-02", description="Bilingual description",
+        id=uuid4(), name="Samsung TV", sku="TV-SAM-02", description_en="Bilingual description",
         price=Decimal("666.00"), quantity=8, status="in_stock", created_at=now, updated_at=now,
     )
     product.images = []

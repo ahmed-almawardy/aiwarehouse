@@ -158,7 +158,7 @@ function imageUrl(path: string) {
         <div class="approval-meta-row">
           <span class="approval-status" :data-status="request.status">{{ request.status === 'pending' ? labels.pending : request.status }}</span>
           <span>{{ labels.moderator }}: <strong>{{ request.moderator.name }} ({{ request.moderator.email }})</strong></span>
-          <small v-if="request.created_at">{{ labels.created }}: {{ new Date(request.created_at).toLocaleString() }}</small>
+          <small v-if="request.created_at">{{ labels.created }}: {{ new Date(request.created_at).toLocaleString('en-US') }}</small>
         </div>
 
         <section class="approval-section">
@@ -179,7 +179,7 @@ function imageUrl(path: string) {
         <section class="approval-section">
           <h3>{{ labels.details }}</h3>
           <div class="approval-facts">
-            <div><small>{{ labels.price }}</small><strong>{{ Number(request.price).toLocaleString(isArabic ? 'ar-EG' : 'en-US', { minimumFractionDigits: 2 }) }} {{ request.currency }}</strong></div>
+            <div><small>{{ labels.price }}</small><strong>{{ Number(request.price).toLocaleString('en-US', { minimumFractionDigits: 2 }) }} {{ request.currency }}</strong></div>
             <div><small>{{ labels.quantity }}</small><strong>{{ request.quantity }}</strong></div>
             <div><small>{{ labels.color }}</small><strong class="approval-color-value"><i :style="{ background: request.color_hex }" />{{ request.color_name }} · {{ request.color_hex }}</strong></div>
           </div>

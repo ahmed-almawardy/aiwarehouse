@@ -1,0 +1,61 @@
+/* Accounting pages (templates list, new template, sheet). Global, every class starts with "ac-". */
+.ac-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 16px; }
+.ac-search { flex: 1 1 260px; display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--input-bg); color: var(--muted); }
+.ac-search input { flex: 1; min-width: 0; border: 0 !important; background: transparent !important; box-shadow: none !important; outline: none; color: var(--text); font: inherit; }
+.ac-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 0 15px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--panel); color: var(--text); font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; white-space: nowrap; text-decoration: none; transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.ac-btn:hover:not(:disabled) { border-color: var(--accent-border); color: var(--accent-text); }
+.ac-btn:disabled { opacity: .55; cursor: not-allowed; }
+.ac-btn.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-contrast, #111); }
+.ac-btn.primary:hover:not(:disabled) { filter: brightness(1.06); color: var(--accent-contrast, #111); }
+.ac-btn.danger { border-color: var(--danger); color: var(--danger); }
+.ac-btn.ghost { border-color: transparent; background: transparent; }
+.ac-btn.small { min-height: 32px; padding: 0 10px; font-size: 12.5px; }
+.ac-icon-btn { width: 34px; height: 34px; display: inline-grid; place-items: center; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--muted); cursor: pointer; }
+.ac-icon-btn:hover:not(:disabled) { color: var(--accent-text); border-color: var(--accent-border); }
+.ac-icon-btn.danger:hover:not(:disabled) { color: var(--danger); border-color: var(--danger); }
+.ac-icon-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+.ac-card { margin: 0 0 16px; padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); }
+.ac-card-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 16px; margin: 0 0 14px; }
+.ac-card-head h2 { margin: 0; font-size: 16px; font-weight: 800; }
+.ac-card-head p { margin: 4px 0 0; color: var(--muted); font-size: 13px; max-width: 70ch; }
+.ac-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ac-field { display: grid; align-content: start; gap: 6px; min-width: 0; color: var(--muted); font-size: 13px; font-weight: 650; }
+.ac-field > span { color: var(--muted); }
+.ac-field input, .ac-field select, .ac-input, .ac-select { width: 100%; min-height: 40px; padding: 0 11px; border-radius: var(--radius-sm); font: inherit; font-size: 13.5px; color: var(--text); }
+.ac-field.invalid > span { color: var(--danger); }
+/* A wrong field: red border, tint and focus ring (html[data-theme]: the theme styles inputs with !important too). */
+html[data-theme] :is(.ac-invalid, .ac-field [aria-invalid='true'], .ac-invalid-wrap input) {
+  border-color: var(--danger) !important; background: color-mix(in srgb, var(--danger-soft) 55%, var(--input-bg)) !important;
+}
+html[data-theme] :is(.ac-field [aria-invalid='true'], .ac-invalid-wrap input):focus {
+  border-color: var(--danger) !important; box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 22%, transparent) !important;
+}
+html[data-theme] .ac-error, .ac-error { display: flex; align-items: flex-start; gap: 5px; margin: 0; color: var(--danger); font-size: 12.5px; font-weight: 650; }
+.ac-hint { margin: 0; color: var(--muted); font-size: 12px; font-weight: 500; }
+
+/* Two-way choices: Required / Optional, Nullable / Not nullable, Per unit / Line total */
+.ac-seg { display: inline-flex; padding: 3px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); }
+.ac-seg button { min-height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.ac-seg button[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-border); }
+
+.ac-notice, .ac-alert { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 14px; padding: 10px 14px; border-radius: var(--radius-md); font-size: 13px; font-weight: 600; }
+.ac-notice { background: var(--success-soft, var(--accent-soft)); color: var(--success, var(--accent-text)); }
+.ac-alert { background: var(--danger-soft); color: var(--danger); }
+.ac-alert ul, .ac-notice ul { margin: 4px 0 0; padding-inline-start: 18px; }
+
+/* Windows */
+.ac-backdrop { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 18px; background: rgb(0 0 0 / .45); backdrop-filter: blur(2px); animation: motion-fade var(--dur-base) var(--ease-out) both; }
+.ac-modal { width: min(520px, 100%); max-height: calc(100dvh - 36px); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); box-shadow: 0 30px 80px rgb(0 0 0 / .3); animation: motion-lift .32s var(--ease-out) both; }
+.ac-modal.wide { width: min(980px, 100%); }
+.ac-modal header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 22px 12px; border-bottom: 1px solid var(--line); }
+.ac-modal header h2 { margin: 0; font-size: 17px; font-weight: 800; }
+.ac-modal header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.ac-modal-body { display: grid; gap: 14px; padding: 18px 22px; }
+.ac-modal footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 14px 22px 18px; border-top: 1px solid var(--line); }
+.ac-modal .ac-card { margin: 0; padding: 0; border: 0; }
+
+.ac-empty { display: grid; justify-items: center; gap: 8px; padding: 46px 20px; color: var(--muted); text-align: center; }
+.ac-empty svg { color: var(--accent-text); }
+.ac-spin { animation: page-spin 1s linear infinite; }
+@keyframes page-spin { to { transform: rotate(360deg); } }

@@ -1,8 +1,8 @@
-"""Bilingual product-description helpers.
+"""Bilingual product-description helpers for the AI pipeline.
 
-AI-generated catalog descriptions use one canonical, backwards-compatible
-storage field with Arabic first and English second. Structured language fields
-are also exposed in API responses without requiring a database migration.
+Products and variants store their descriptions in two columns, ``description_ar`` and ``description_en``. The
+canonical "Arabic section, then English section" text below is only how the AI pipeline and the moderator approval
+requests carry a generated description around; it is split into the two columns when a product is created.
 """
 
 from __future__ import annotations

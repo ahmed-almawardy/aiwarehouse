@@ -18,6 +18,7 @@ OBSOLETE=(
   backend/app/services/civitai_source_media.py                    # removed Civitai provider
   backend/tests/test_modelscope_image_generation.py               # tests of the removed ModelScope provider
   backend/tests/test_civitai_image_generation.py                  # tests of the removed Civitai provider
+  app/pages/admin/addInventory.vue                                # renamed: productInventory.vue (the old address redirects)
 )
 
 found=()

@@ -17,14 +17,16 @@ class ProductReadInlined(BaseModel):
     id: UUID
     name: str
     brand: str | None
-    description: str | None
+    description_ar: str | None
+    description_en: str | None
 
 
 
 class ProductCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     brand: str | None = Field(default=None, max_length=160)
-    description: str | None = None
+    description_ar: str | None = Field(default=None, max_length=10000)
+    description_en: str | None = Field(default=None, max_length=10000)
     color_name: str = Field(min_length=1, max_length=80)
     color_hex: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
     currency: str = Field(default="EGP", min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
@@ -42,8 +44,11 @@ class ProductCreate(BaseModel):
 
 class ProductUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
+    name_ar: str | None = Field(default=None, min_length=1, max_length=255)
     brand: str | None = Field(default=None, max_length=160)
-    description: str | None = None
+    # The Arabic and English descriptions; one alone changes only that one.
+    description_ar: str | None = Field(default=None, min_length=1, max_length=10000)
+    description_en: str | None = Field(default=None, min_length=1, max_length=10000)
     color_name: str | None = Field(default=None, min_length=1, max_length=80)
     color_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
     price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
@@ -68,24 +73,37 @@ class InventoryVariantIn(BaseModel):
     color_name: str = Field(min_length=1, max_length=80)
     color_hex: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
     currency: str = Field(default="EGP", min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
-    description: str = Field(min_length=1, max_length=5000)
+    description_ar: str = Field(min_length=1, max_length=5000)
+    description_en: str = Field(min_length=1, max_length=5000)
     merchant_skus: list[MerchantSkuIn] = Field(min_length=1, max_length=50)
+    # How many of the uploaded ``variant_photos`` (taken in order, variant after variant) belong to this variant.
+    photo_count: int = Field(ge=1, le=20)
 
 
 class InventoryProductIn(BaseModel):
     """Add Inventory payload (sent as the JSON ``payload`` part next to the photos)."""
     model_config = ConfigDict(extra="forbid")
 
-    name: str = Field(min_length=1, max_length=255)
-    brand: str = Field(min_length=1, max_length=160)
-    description: str = Field(min_length=1, max_length=20000)
+    name: str = Field(min_length=1, max_length=255)  # the English title
+    name_ar: str = Field(min_length=1, max_length=255)
+    brand: str | None = Field(default=None, max_length=160)  # optional
+    description_ar: str = Field(min_length=1, max_length=10000)
+    description_en: str = Field(min_length=1, max_length=10000)
     variants: list[InventoryVariantIn] = Field(min_length=1, max_length=50)
+    # How many ``product_photos`` are uploaded (at least one: the photo is required; videos are sent afterwards).
+    photo_count: int = Field(ge=1, le=20)
 
     @model_validator(mode="after")
     def _strip_and_check(self):
-        self.name, self.brand, self.description = self.name.strip(), self.brand.strip(), self.description.strip()
-        if not (self.name and self.brand and self.description):
-            raise ValueError("Product name, brand and description are required.")
+        self.name, self.name_ar = self.name.strip(), self.name_ar.strip()
+        self.description_ar, self.description_en = self.description_ar.strip(), self.description_en.strip()
+        self.brand = (self.brand or "").strip() or None
+        if not (self.name and self.name_ar and self.description_ar and self.description_en):
+            raise ValueError("The Arabic and English titles and descriptions are required.")
+        for variant in self.variants:
+            variant.description_ar, variant.description_en = variant.description_ar.strip(), variant.description_en.strip()
+            if not (variant.description_ar and variant.description_en):
+                raise ValueError("Every variant needs an Arabic and an English description.")
         skus = [entry.sku.strip().lower() for variant in self.variants for entry in variant.merchant_skus]
         if len(skus) != len(set(skus)):
             raise ValueError("Every SKU must be unique.")

@@ -19,7 +19,7 @@ from app.db.session import AsyncSessionLocal, get_db
 from app.models.entities import AdminNotification, GeneratedReport, Product, ProductProp, ProductBarcode, ProductImage, User, Merchant, ProductMerchantStock, ProductPropsMerchantsSku, AccountSession, ProductCreationRequest, ChatMessage, Conversation
 from app.schemas import UserRoleUpdate, UserSuperadminUpdate, UserAccessUpdate, ProductApprovalDecline, UserView, MerchantCreate, MerchantUpdate
 from app.services.barcodes import write_code128_svg
-from app.services.catalog import serialize_product, create_draft_product, index_product_images, product_load_options
+from app.services.catalog import serialize_product, serialize_products_priced, create_draft_product, index_product_images, product_load_options
 from app.services.product_aggregates import product_quantity_sql, sku_search_condition
 from app.services.product_approvals import serialize_approval_request
 from app.services.inventory import merchant_dict, list_product_inventory, serialize_inventory_value_totals
@@ -348,49 +348,42 @@ async def dashboard_metrics(
 ):
     """Return catalog counts for Admin/Dev/Moderator dashboard sessions.
 
-    User counts are added only for Admin and Dev accounts. `in_stock` and
-    `sold_out` are derived from quantity, not the separate
-    publication lifecycle field (`draft`, `active`, `inactive`). `new_products`
-    means products created during the trailing 30 days, including drafts.
+    User counts are added only for Admin and Dev accounts. Every catalog count is per variant (a product with
+    three colours counts three times). `in_stock` and `sold_out` are derived from the variant quantity, not the
+    separate publication lifecycle field (`draft`, `active`, `inactive`). `new_last_30_days` means variants
+    created during the trailing 30 days.
     """
     now = datetime.now(timezone.utc)
     period_start = now - timedelta(days=30)
 
-    # Product counts: a product is in stock when the units of all its variants add up to more than zero.
-    # (Each product is aggregated once; joining products to variants without a key multiplied every total.)
-    per_product = (
-        select(Product.created_at, func.coalesce(func.sum(ProductProp.quantity), 0).label("units"))
-        .outerjoin(ProductProp, ProductProp.product_id == Product.id)
-        .group_by(Product.id)
-        .subquery()
-    )
-    total_products, in_stock, sold_out, new_products = (int(value or 0) for value in (await db.execute(
+    total_variants, in_stock, sold_out, new_variants = (int(value or 0) for value in (await db.execute(
         select(
             func.count(),
-            func.count().filter(per_product.c.units > 0),
-            func.count().filter(per_product.c.units == 0),
-            func.count().filter(per_product.c.created_at >= period_start),
-        ).select_from(per_product)
+            func.count().filter(ProductProp.quantity > 0),
+            func.count().filter(ProductProp.quantity <= 0),
+            func.count().filter(ProductProp.created_at >= period_start),
+        ).select_from(ProductProp)
     )).one())
 
-    # Current on-hand inventory value is price × remaining batch quantity.
+    # Current on-hand inventory value: sum(stock row unit price × units left) over the stock rows that still hold units.
     # Keep currencies grouped; never add EGP, USD, SAR, etc. into one amount.
+    from app.models.entities import StockReceipt
+    from app.services.stock_pricing import average_conditions, on_hand_value
+
     inventory_value_rows = (await db.execute(
-        select(
-            ProductProp.currency,
-            func.sum(ProductProp.price * ProductProp.quantity),
-        )
-        .group_by(ProductProp.currency)
-        .order_by(ProductProp.currency)
+        select(StockReceipt.currency, on_hand_value())
+        .where(*average_conditions(), StockReceipt.product_prop_id.is_not(None))
+        .group_by(StockReceipt.currency)
+        .order_by(StockReceipt.currency)
     )).all()
     inventory_value_by_currency = serialize_inventory_value_totals(inventory_value_rows)
 
     response = {
         "generated_at": now.isoformat(),
         "new_products_period_days": 30,
-        "products": {
-            "total": total_products,
-            "new_last_30_days": new_products,
+        "variants": {
+            "total": total_variants,
+            "new_last_30_days": new_variants,
             "in_stock": in_stock,
             "sold_out": sold_out,
         },
@@ -453,20 +446,26 @@ async def dashboard_stock_analytics(
 async def admin_list_products(
     search: str | None = Query(default=None, max_length=160),
     stock_status: str | None = Query(default=None, pattern="^(in_stock|sold_out)$"),
+    order: str = Query(default="desc", pattern="^(asc|desc)$", description="created_at order: desc = newest first"),
+    product_ids: list[UUID] | None = Query(default=None, description="Only these products (a stock row found by search opens its own product)"),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(require_roles("admin", "dev", "moderator", "normal")),
 ):
-    """Paginated product list with image, barcode and audit metadata."""
+    """Paginated product list with image, barcode and audit metadata (newest first unless ``order=asc``)."""
     conditions = []
+    # Called directly (realtime socket, tests) `product_ids` may be the unevaluated Query default: only a list filters.
+    if isinstance(product_ids, list) and product_ids:
+        conditions.append(Product.id.in_(product_ids))
     if search and search.strip():
         term = f"%{search.strip()}%"
         conditions.append(or_(
             Product.name.ilike(term),
             Product.brand.ilike(term),
             sku_search_condition(term),
-            Product.description.ilike(term),
+            Product.description_ar.ilike(term),
+            Product.description_en.ilike(term),
         ))
     if stock_status == "in_stock":
         conditions.append(product_quantity_sql() > 0)
@@ -479,7 +478,11 @@ async def admin_list_products(
         statement = statement.where(*conditions)
         count_statement = count_statement.where(*conditions)
 
-    ordered_statement = statement.order_by(Product.created_at.desc(), Product.id.desc()).offset(offset)
+    # Called directly (realtime socket, tests) `order` may be the unevaluated Query default: only "asc" flips the order.
+    oldest_first = order == "asc"
+    ordered_statement = statement.order_by(
+        *((Product.created_at.asc(), Product.id.asc()) if oldest_first else (Product.created_at.desc(), Product.id.desc()))
+    ).offset(offset)
     if actor.role == "normal":
         # A read-only account may browse the catalog, but receives no aggregate
         # catalog counts or total-page metric from the admin API.
@@ -493,12 +496,31 @@ async def admin_list_products(
         has_more = offset + len(rows) < total
 
     return {
-        "items": [serialize_product(item) for item in rows],
+        "items": await serialize_products_priced(db, rows),
         "total": total,
         "limit": limit,
         "offset": offset,
         "has_more": has_more,
     }
+
+
+@router.get("/variants")
+async def admin_list_variants(
+    search: str | None = Query(default=None, max_length=160),
+    stock_status: str | None = Query(default=None, pattern="^(in_stock|sold_out)$"),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: AsyncSession = Depends(get_db),
+    actor: User = Depends(require_roles("admin", "dev", "moderator", "normal")),
+):
+    """The Products page: every variant with its photo, price, quantity, date added and who added it."""
+    from app.services.variants import list_variants
+
+    read_only = actor.role == "normal"  # like the product list: no catalog totals and no staff e-mail addresses
+    return await list_variants(
+        db, search=search, stock_status=stock_status, limit=limit, offset=offset,
+        with_total=not read_only, show_actor=not read_only,
+    )
 
 
 def _merchant_slug(name: str) -> str:
@@ -993,6 +1015,15 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                         result = await admin_list_products(
                             search=str(payload.get("search") or "") or None,
                             stock_status=str(payload.get("stock_status") or "") or None,
+                            order="asc" if payload.get("order") == "asc" else "desc",
+                            product_ids=[UUID(str(value)) for value in (payload.get("product_ids") or [])][:100] or None,
+                            limit=max(1, min(int(payload.get("limit", 25)), 100)),
+                            offset=max(0, int(payload.get("offset", 0))), db=db, actor=actor,
+                        )
+                    elif command_type == "products.variants":
+                        result = await admin_list_variants(
+                            search=str(payload.get("search") or "")[:160] or None,
+                            stock_status=str(payload.get("stock_status") or "") or None,
                             limit=max(1, min(int(payload.get("limit", 25)), 100)),
                             offset=max(0, int(payload.get("offset", 0))), db=db, actor=actor,
                         )
@@ -1066,6 +1097,7 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                             product_id=UUID(str(payload["product_id"])) if payload.get("product_id") else None,
                             product_prop_id=UUID(str(payload["product_prop_id"])) if payload.get("product_prop_id") else None,
                             open_only=bool(payload.get("open_only")),
+                            order="asc" if payload.get("order") == "asc" else "desc",
                             limit=max(1, min(int(payload.get("limit", 25)), 100)),
                             offset=max(0, int(payload.get("offset", 0))), db=db, actor=actor,
                         )

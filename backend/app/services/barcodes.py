@@ -27,3 +27,21 @@ def decode_barcodes(image_path: Path) -> list[dict]:
     with Image.open(image_path) as image:
         decoded = zxingcpp.read_barcodes(image.convert("RGB"))
     return [{"value": item.text.strip(), "format": str(item.format)} for item in decoded if item.text]
+
+
+async def assign_variant_barcode(db, prop) -> "ProductBarcode":
+    """Give a variant its own internal CODE-128 barcode (every new variant gets one; the SVG is drawn on first request)."""
+    from sqlalchemy import select
+
+    from app.models.entities import ProductBarcode
+
+    value = new_internal_barcode()
+    while await db.scalar(select(ProductBarcode.id).where(ProductBarcode.value == value)):
+        value = new_internal_barcode()
+    barcode = ProductBarcode(
+        product_id=prop.product_id, product_prop_id=prop.id, value=value,
+        symbology="CODE_128", source="internal", is_primary=False,
+    )
+    db.add(barcode)
+    await db.flush()
+    return barcode

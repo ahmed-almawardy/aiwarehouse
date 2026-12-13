@@ -2,9 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import {
   Bell, BellRing, ChartNoAxesCombined, ChevronDown, CircleUserRound, LogOut, PanelLeftClose, PanelLeftOpen,
-  PackageMinus, PackageOpen, PackagePlus, PackageSearch, ScrollText, Truck, ShieldCheck, Sparkles, Store, UserRound, Users, Volume2, VolumeX, X, MessageCircle
-} from '@lucide/vue'
-import { ADD_INVENTORY_PATH, ASSISTANT_PATH, canManageInventory, canUseAssistant, canViewDashboard, landingPathFor } from '../utils/access'
+  PackageMinus, PackageOpen, PackagePlus, PackageSearch, ScrollText, Truck, ShieldCheck, Sparkles, Store, UserRound, Users, Volume2, VolumeX, X, MessageCircle, Calculator } from '@lucide/vue'
+import { ACCOUNTING_PATH, PRODUCT_INVENTORY_PATH, ASSISTANT_PATH, canManageInventory, canUseAccounting, canUseAssistant, canViewDashboard, landingPathFor } from '../utils/access'
 import { clearUserDrafts, useAutosave } from '../composables/useAutosave'
 import { useCurrentUser } from '../composables/useCurrentUser'
 import { useAdminApi } from '../composables/useAdminApi'
@@ -17,7 +16,7 @@ import InternalChatPanel from './InternalChatPanel.vue'
 import CallDock from './CallDock.vue'
 
 const props = defineProps<{
-  active: 'dashboard' | 'products' | 'add-inventory' | 'stock-in' | 'stock-out' | 'withdrawals' | 'received' | 'merchants' | 'users' | 'test'
+  active: 'dashboard' | 'products' | 'product-inventory' | 'stock-in' | 'stock-out' | 'withdrawals' | 'received' | 'merchants' | 'users' | 'accounting' | 'test'
   title: string
   subtitle: string
 }>()
@@ -36,6 +35,7 @@ const homePath = computed(() => (user.value ? landingPathFor(user.value.role) : 
 const canUseProducts = computed(() => ['admin', 'dev', 'moderator', 'normal'].includes(user.value?.role || ''))
 const canManageMerchants = computed(() => ['admin', 'dev'].includes(user.value?.role || ''))
 const canAddInventory = computed(() => canManageInventory(user.value?.role))
+const canOpenAccounting = computed(() => canUseAccounting(user.value?.role))
 const canManageUsers = computed(() => ['admin', 'dev'].includes(user.value?.role || ''))
 const isReadOnly = computed(() => user.value?.role === 'normal')
 const notificationApi = useAdminNotifications()
@@ -62,10 +62,9 @@ const navEntries = computed<NavEntry[]>(() => {
     items.length > 1 ? [{ key, label, icon, items }] : items
   return [
     ...link('dashboard', '/admin/dashboard', t('dashboard'), ChartNoAxesCombined, canViewMetrics.value),
-    ...group('catalog', t('products'), PackageSearch, [
-      ...link('products', '/admin/products', t('products'), PackageSearch, true),
-      ...link('add-inventory', ADD_INVENTORY_PATH, t('addInventory'), PackagePlus, canAddInventory.value),
-    ]),
+    // Products (every variant) and Product inventory (add, edit and delete products) are two separate menu items.
+    ...link('products', '/admin/products', t('products'), PackageSearch, true),
+    ...link('product-inventory', PRODUCT_INVENTORY_PATH, t('navProductInventory'), PackagePlus, canAddInventory.value),
     ...group('add-stock', t('navAddStock'), PackageOpen, [
       ...link('stock-in', '/admin/stock-in', t('stockIn'), PackageOpen, canManageMerchants.value),
       ...link('received', '/admin/receivedFromMerchants', t('receivedFromMerchants'), Truck, canViewMetrics.value),
@@ -74,6 +73,7 @@ const navEntries = computed<NavEntry[]>(() => {
       ...link('stock-out', '/admin/stock-out', t('stockOut'), PackageMinus, canManageMerchants.value),
       ...link('withdrawals', '/admin/withdrawals', t('withdrawals'), ScrollText, canViewMetrics.value),
     ]),
+    ...link('accounting', ACCOUNTING_PATH, t('accounting'), Calculator, canOpenAccounting.value),
     ...link('merchants', '/admin/merchants', t('merchants'), Store, canManageMerchants.value),
     ...link('users', '/admin/users', t('users'), Users, canManageUsers.value),
   ]
@@ -106,7 +106,8 @@ onMounted(async () => {
     const allowed = props.active === 'dashboard' || props.active === 'received' ? canViewMetrics.value
       : props.active === 'merchants' ? canManageMerchants.value
         : props.active === 'users' ? canManageUsers.value
-          : props.active === 'add-inventory' ? canAddInventory.value
+          : props.active === 'product-inventory' ? canAddInventory.value
+            : props.active === 'accounting' ? canOpenAccounting.value
             : canUseProducts.value
     if (!allowed) {
       authMessage.value = props.active === 'dashboard' && !canViewMetrics.value

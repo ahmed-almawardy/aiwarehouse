@@ -77,7 +77,7 @@ onMounted(() => { currentUser.load().catch(() => undefined) })
 </script>
 
 <template>
-  <AdminShell active="add-inventory" :title="t('addInventory')" :subtitle="t('addInventorySubtitle')">
+  <AdminShell active="product-inventory" :title="t('addInventory')" :subtitle="t('addInventorySubtitle')">
     <Transition name="notice-fade">
       <p v-if="saving.length" class="page-saving" role="status"><LoaderCircle :size="14" class="page-spin" />{{ savingText }}</p>
     </Transition>

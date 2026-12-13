@@ -2,10 +2,12 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Eye, EyeOff, LoaderCircle, Lock, Maximize2, Phone, Plus, Trash2, Video, X } from '@lucide/vue'
 import { useAppPreferences } from '../composables/useAppPreferences'
+import { useConfirm } from '../composables/useConfirm'
 import { useAutosave } from '../composables/useAutosave'
 import { useCallRooms, type CallRoomSummary } from '../composables/useCallRooms'
 
 const { t, intlLocale } = useAppPreferences()
+const { confirm } = useConfirm()
 const calls = useCallRooms()
 const creating = ref(false)
 const createForm = ref({ name: '', kind: 'video' as 'voice' | 'video', password: '' })
@@ -80,7 +82,7 @@ async function submitJoin(room: CallRoomSummary) {
 }
 
 async function closeRoom(room: CallRoomSummary) {
-  if (!window.confirm(t('callConfirmClose'))) return
+  if (!await confirm({ title: t('confirmCloseTitle'), message: t('callConfirmClose'), confirmLabel: t('confirmCloseAction') })) return
   error.value = ''
   try { await calls.closeRoom(room.id) } catch (cause) { error.value = friendlyError(cause, t('callJoinFailed')) }
 }

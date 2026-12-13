@@ -29,7 +29,6 @@ export interface CatalogProduct {
   sku?: string | null
   brand?: string | null
   name?: string
-  description?: string | null
   description_ar?: string | null
   description_en?: string | null
   price?: number | string
@@ -193,7 +192,8 @@ export type ProductForm = {
   name: string
   brand: string
   merchant: string
-  description: string
+  descriptionAr: string
+  descriptionEn: string
 }
 
 
@@ -212,13 +212,14 @@ export interface ProductBatchDraft {
   /** Existing batches: units held by merchant balances (the quantity floor), current photo and the loaded values. */
   allocated?: number
   photoUrl?: string | null
-  original?: { quantity: number; colorName: string; colorHex: string; price: string; description: string }
+  original?: { quantity: number; colorName: string; colorHex: string; price: string; descriptionAr: string; descriptionEn: string }
   // Vue's v-model on type="number" can produce numbers at runtime.
   quantity: string | number
   colorName: string
   colorHex: string
   price: string | number
   priceManuallySet: boolean
-  description: string
+  descriptionAr: string
+  descriptionEn: string
   photo: File | null
 }

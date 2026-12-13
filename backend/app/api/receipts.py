@@ -47,6 +47,7 @@ async def admin_list_receipts(
     product_id: UUID | None = Query(default=None),
     product_prop_id: UUID | None = Query(default=None),
     open_only: bool = Query(default=False, description="Only stock rows that still hold units"),
+    order: str = Query(default="desc", pattern="^(asc|desc)$", description="created_at order: desc = newest first"),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
@@ -55,5 +56,5 @@ async def admin_list_receipts(
     """Every stock-in (opening stock, stock added, quantity corrections), newest first."""
     return await list_receipts(
         db, search=search, merchant_id=merchant_id, product_id=product_id, product_prop_id=product_prop_id,
-        open_only=open_only, limit=limit, offset=offset,
+        open_only=open_only, limit=limit, offset=offset, oldest_first=order == "asc",
     )

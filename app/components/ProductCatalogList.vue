@@ -5,17 +5,18 @@
  * controls through slots:
  *   #overview-actions · #product-actions="{ product }" · #product-notice="{ product }"
  *   #batches-actions="{ product }" · #inventory-actions="{ product }"
- * Used by /admin/products (view only) and /admin/addInventory (Admin/Dev management).
+ * Used by /admin/productInventory (Admin/Dev management; /admin/products lists variants instead).
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Barcode, Boxes, CalendarClock, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleCheck,
   Download, FileImage, Image as ImageIcon, LoaderCircle, Package, PackageOpen, PackageX, RefreshCw,
-  Search, ShieldCheck, Tag, X
+  Search, ShieldCheck, Tag, Video, X
 } from '@lucide/vue'
 import {
   useAdminApi, type AdminProduct, type AdminProductsResponse, type ProductPropBatch
 } from '~/composables/useAdminApi'
+import MediaAlbum from './MediaAlbum.vue'
 import MiniPager from './common/MiniPager.vue'
 import { useAppPreferences } from '~/composables/useAppPreferences'
 import { useAutosave } from '~/composables/useAutosave'
@@ -29,7 +30,7 @@ const props = withDefaults(defineProps<{
 }>(), { hint: '' })
 
 const api = useAdminApi()
-const { t, intlLocale } = useAppPreferences()
+const { t, intlLocale, locale } = useAppPreferences()
 const route = useRoute()
 const pageSize = 20
 
@@ -65,17 +66,11 @@ function formatMoney(value: string | number, currency = 'EGP') {
 }
 const formatNumber = (value: number | null | undefined) => new Intl.NumberFormat(intlLocale.value).format(value ?? 0)
 
-/** Average variant price: sum of prices / number of variants (per currency when variants differ). */
+/** Average price: the mean unit price of the units in stock of the product's variants (per currency), "—" before any stock-in. */
 function averageBatchPrice(product: AdminProduct) {
-  const groups = new Map<string, { sum: number; count: number }>()
-  for (const batch of product.product_props || []) {
-    const group = groups.get(batch.currency) ?? { sum: 0, count: 0 }
-    group.sum += Number(batch.price) || 0
-    group.count += 1
-    groups.set(batch.currency, group)
-  }
-  if (!groups.size) return '—'
-  return [...groups].map(([currency, group]) => formatMoney(group.sum / group.count, currency)).join(' · ')
+  const averages = product.avg_price_by_currency || []
+  if (!averages.length) return '—'
+  return averages.map(item => formatMoney(Number(item.amount), item.currency)).join(' · ')
 }
 
 function formatInventoryValue(product: AdminProduct) {
@@ -88,7 +83,7 @@ function formatInventoryValue(product: AdminProduct) {
 }
 
 const formatBatchTotal = (batch: ProductPropBatch) =>
-  formatMoney(batch.batch_total_value ?? (Number(batch.price) * batch.quantity).toFixed(2), batch.currency)
+  formatMoney(batch.batch_total_value ?? '0.00', batch.currency)
 
 function formatDate(value: string | null) {
   const date = value ? new Date(value) : null
@@ -101,6 +96,17 @@ function formatDate(value: string | null) {
 const productOriginal = (product: AdminProduct) =>
   product.images.find(image => image.image_type === 'original') || product.images[0]
 const generatedImages = (product: AdminProduct) => product.images.filter(image => image.image_type === 'generated')
+
+/* Albums: one photo is shown as a plain image; two or more are grouped in a small album that opens like the iPhone's. */
+const productPhotoItems = (product: AdminProduct) => product.images
+  .filter(image => image.image_type === 'original')
+  .map((image, index) => ({ id: image.id, url: api.apiUrl(image.url), alt: `${product.name} ${index + 1}` }))
+const productVideoItems = (product: AdminProduct) => (product.videos || [])
+  .map((video, index) => ({ id: video.id, url: api.apiUrl(video.url), alt: `${product.name} · ${index + 1}` }))
+const batchPhotoItems = (product: AdminProduct, batch: ProductPropBatch) => (batch.photos || [])
+  .map((photo, index) => ({ id: photo.id, url: api.apiUrl(photo.url), alt: `${product.name} · ${batch.color_name} ${index + 1}` }))
+const batchVideoItems = (product: AdminProduct, batch: ProductPropBatch) => (batch.videos || [])
+  .map((video, index) => ({ id: video.id, url: api.apiUrl(video.url), alt: `${product.name} · ${batch.color_name} · ${index + 1}` }))
 const totalUnits = (product: AdminProduct) =>
   product.total_quantity ?? (product.product_props || []).reduce((sum, batch) => sum + (batch.quantity || 0), 0)
 
@@ -277,7 +283,9 @@ function showVariants(product: { id: string }, page: number) {
       <article v-for="product in products" :key="product.id" class="product-entry">
         <div class="product-row">
           <div class="product-identity">
+            <MediaAlbum v-if="productPhotoItems(product).length > 1" :items="productPhotoItems(product)" :label="product.name" :size="52" />
             <button
+              v-else
               type="button"
               class="product-thumb"
               :aria-label="`${t('viewProductDetails')}: ${product.name}`"
@@ -400,8 +408,8 @@ function showVariants(product: { id: string }, page: number) {
                 <article v-for="batch in variantPager.visibleVariants(product)" :key="batch.id" class="product-batch-card">
                   <div class="product-batch-top">
                     <span class="color-dot" :style="{ backgroundColor: batch.color_hex || 'var(--muted-2)' }" />
-                    <strong>{{ formatMoney(batch.price, batch.currency) }}</strong>
-                    <span class="batch-quantity">{{ formatNumber(batch.quantity) }} {{ t('units') }}</span>
+                    <strong>{{ formatMoney(batch.quantity > 0 ? (batch.stock_price ?? '0.00') : '0.00', batch.currency) }}</strong>
+                    <span class="batch-quantity">{{ formatNumber(batch.quantity) }} {{ t('units') }}<UBadge v-if="batch.quantity <= 0" :label="t('soldOut')" color="error" variant="subtle" size="sm" class="sold-out-badge" /></span>
                   </div>
 
                   <div class="product-batch-meta">
@@ -417,16 +425,29 @@ function showVariants(product: { id: string }, page: number) {
                     </li>
                   </ul>
 
-                  <p v-if="batch.description" class="product-batch-description" dir="auto">{{ batch.description }}</p>
+                  <div v-if="batch.description_ar || batch.description_en" class="product-batch-descriptions">
+                    <p v-if="batch.description_ar" class="product-batch-description" lang="ar" dir="rtl">{{ batch.description_ar }}</p>
+                    <p v-if="batch.description_en" class="product-batch-description" lang="en" dir="ltr">{{ batch.description_en }}</p>
+                  </div>
 
-                  <img
-                    v-if="batch.photo_url"
-                    v-lightbox="`product-${product.id}`"
-                    class="product-batch-photo"
-                    :src="api.apiUrl(batch.photo_url)"
-                    :alt="`${product.name} · ${batch.color_name}`"
-                    loading="lazy"
-                  >
+                  <div v-if="batch.photo_url || batchPhotoItems(product, batch).length || batchVideoItems(product, batch).length" class="product-batch-media">
+                    <MediaAlbum
+                      v-if="batchPhotoItems(product, batch).length > 1" :items="batchPhotoItems(product, batch)"
+                      :label="`${product.name} · ${batch.color_name}`" :size="96"
+                    />
+                    <img
+                      v-else-if="batch.photo_url"
+                      v-lightbox="`product-${product.id}`"
+                      class="product-batch-photo"
+                      :src="api.apiUrl(batch.photo_url)"
+                      :alt="`${product.name} · ${batch.color_name}`"
+                      loading="lazy"
+                    >
+                    <MediaAlbum
+                      v-if="batchVideoItems(product, batch).length" kind="video" :items="batchVideoItems(product, batch)"
+                      :label="`${product.name} · ${batch.color_name} · ${t('invVideos')}`" :size="96"
+                    />
+                  </div>
 
                   <div class="product-batch-total">
                     <span>{{ t('batchTotalValue') }}</span>
@@ -470,19 +491,33 @@ function showVariants(product: { id: string }, page: number) {
                 <p>{{ product.description_en }}</p>
               </section>
             </template>
-            <p v-else dir="auto">{{ product.description || t('noDescription') }}</p>
+            <p v-else dir="auto">{{ t('noDescription') }}</p>
           </div>
 
           <div class="detail-media-grid">
             <section class="media-section">
               <div class="detail-block-title"><ImageIcon :size="15" />{{ t('originalPhoto') }}</div>
-              <div v-if="productOriginal(product)" class="original-image-card">
+              <div v-if="productPhotoItems(product).length > 1" class="original-album-card">
+                <MediaAlbum :items="productPhotoItems(product)" :label="t('originalPhoto')" :size="132" />
+                <a :href="api.imageDownloadUrl(product.id, productOriginal(product)!.id)" :download="`${product.id}-original`">
+                  <Download :size="14" />{{ t('downloadOriginal') }}
+                </a>
+              </div>
+              <div v-else-if="productOriginal(product)" class="original-image-card">
                 <img v-lightbox="`product-${product.id}`" :src="api.apiUrl(productOriginal(product)!.url)" :alt="product.name" loading="lazy">
                 <a :href="api.imageDownloadUrl(product.id, productOriginal(product)!.id)" :download="`${product.id}-original`">
                   <Download :size="14" />{{ t('downloadOriginal') }}
                 </a>
               </div>
               <div v-else class="no-media">{{ t('originalPhotoStored') }}</div>
+            </section>
+
+            <section v-if="productVideoItems(product).length" class="media-section">
+              <div class="detail-block-title">
+                <Video :size="15" />{{ t('invVideos') }}
+                <span class="media-count">{{ productVideoItems(product).length }}</span>
+              </div>
+              <MediaAlbum kind="video" :items="productVideoItems(product)" :label="`${product.name} · ${t('invVideos')}`" :size="132" />
             </section>
 
             <section class="media-section">
@@ -1122,8 +1157,9 @@ function showVariants(product: { id: string }, page: number) {
 }
 
 .detail-description p {
-  font-size: 14px;
-  color: var(--muted);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
   line-height: 1.8;
   margin: 8px 0 0;
   white-space: pre-wrap;
@@ -1143,7 +1179,9 @@ function showVariants(product: { id: string }, page: number) {
 }
 
 .bilingual-description p {
-  color: var(--muted);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
 }
 
 .bilingual-description-en {
@@ -1457,17 +1495,22 @@ function showVariants(product: { id: string }, page: number) {
   font-size: 12.5px;
 }
 
+.product-batch-descriptions { display: grid; gap: 4px; }
 .product-batch-description {
   margin: 8px 0;
   padding: 8px 10px;
   border-radius: 7px;
   background: var(--panel-2);
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.55;
+  color: var(--text);
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.6;
   white-space: pre-wrap;
 }
 
+.product-batch-media { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; }
+.original-album-card { display: grid; justify-items: start; gap: 8px; }
+.original-album-card a { display: inline-flex; align-items: center; gap: 6px; color: var(--accent-text); font-size: 13px; font-weight: 700; text-decoration: none; }
 .product-batch-photo {
   display: block;
   max-width: 180px;

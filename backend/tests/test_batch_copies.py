@@ -52,7 +52,7 @@ async def world(tmp_path, monkeypatch):
         db.add_all([product, other])
         await db.flush()
         white = ProductProp(id=uuid4(), product_id=product.id, price=Decimal("100"), quantity=10, color_name="Pearl White",
-                            color_hex="#F5F5F0", currency="USD", description="512 GB, dual SIM", photo_path=str(photo))
+                            color_hex="#F5F5F0", currency="USD", description_ar="512 جيجا، شريحتان", description_en="512 GB, dual SIM", photo_path=str(photo))
         black = ProductProp(id=uuid4(), product_id=product.id, price=Decimal("90"), quantity=2, color_name="Black",
                             color_hex="#111111", currency="EGP")
         foreign = ProductProp(id=uuid4(), product_id=other.id, price=Decimal("5"), quantity=1, color_name="Grey", color_hex="#888888")
@@ -74,8 +74,9 @@ async def test_restock_copies_everything_but_quantity_and_price(world):
     async with world.factory() as db:
         props = {str(p.id): p for p in (await db.scalars(select(ProductProp).where(ProductProp.product_id == world.product.id))).all()}
     new_white, new_black = (props[i] for i in result["created_batch_ids"])
-    assert (new_white.quantity, new_white.price, new_white.color_name, new_white.color_hex, new_white.currency, new_white.description) == \
-        (5, Decimal("120.00"), "Pearl White", "#F5F5F0", "USD", "512 GB, dual SIM")
+    assert (new_white.quantity, new_white.price, new_white.color_name, new_white.color_hex, new_white.currency,
+            new_white.description_ar, new_white.description_en) == \
+        (5, Decimal("120.00"), "Pearl White", "#F5F5F0", "USD", "512 جيجا، شريحتان", "512 GB, dual SIM")
     assert (new_black.quantity, new_black.price, new_black.color_name, new_black.currency, new_black.photo_path) == (3, Decimal("85.50"), "Black", "EGP", None)
     assert Path(new_white.photo_path).read_bytes() == b"\xff\xd8 jpeg bytes" and new_white.photo_path != world.white.photo_path
     assert props[str(world.white.id)].quantity == 10 and props[str(world.white.id)].price == Decimal("100")   # sources untouched

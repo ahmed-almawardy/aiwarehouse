@@ -17,6 +17,7 @@ from sqlalchemy import or_, select  # noqa: F401  (pinned by tests/test_dev_assi
 from sqlalchemy.ext.asyncio import AsyncSession
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from app.services.digits import latin_digits
 from app.ai.factory import get_chat_model
 from app.models.entities import Product, ProductBarcode
 from app.services.catalog import product_load_options, serialize_product
@@ -205,7 +206,8 @@ def _search_statement(search_by: str, query: str):
 
 async def _natural_language_answer(language: str, command: str, result: dict[str, Any]) -> str:
     system = f"""Respond in {_language_name(language)} only. You are a read-only AI Warehouse voice assistant.
-Summarize only the supplied result data. Never claim that a product was created, updated, edited, deleted, or restocked. Do not invent products, counts, prices, or report periods. Be concise and suitable for speech output."""
+Summarize only the supplied result data. Never claim that a product was created, updated, edited, deleted, or restocked. Do not invent products, counts, prices, or report periods. Be concise and suitable for speech output.
+Write every number and date with English digits 0-9 (never Arabic-Indic digits) and do not translate dates or numbers."""
     try:
         response = await get_chat_model().ainvoke([
             SystemMessage(content=system),
@@ -214,7 +216,7 @@ Summarize only the supplied result data. Never claim that a product was created,
                 json.dumps(result, ensure_ascii=False, default=str)[:12000]
             )),
         ])
-        answer = _message_content(response)
+        answer = latin_digits(_message_content(response))
         if answer:
             return answer
     except Exception:

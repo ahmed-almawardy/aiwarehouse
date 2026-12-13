@@ -4,11 +4,14 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight, ImageOff, LoaderCircle, 
 import AdminShell from '../../components/AdminShell.vue'
 import AnimatedNumber from '../../components/AnimatedNumber.vue'
 import MiniPager from '../../components/common/MiniPager.vue'
-import { useAdminApi, type AdminCurrentUser, type AdminProduct, type MerchantSku, type ProductPropBatch } from '../../composables/useAdminApi'
+import StockSearchResults from '../../components/StockSearchResults.vue'
+import { useAdminApi, type AdminCurrentUser, type AdminProduct, type MerchantReceipt, type MerchantSku, type ProductPropBatch } from '../../composables/useAdminApi'
 import { useStockRows } from '../../composables/useStockRows'
+import { useStockSearch } from '../../composables/useStockSearch'
 import { useCurrentUser } from '../../composables/useCurrentUser'
 import { useAppPreferences } from '../../composables/useAppPreferences'
 import { useAutosave } from '../../composables/useAutosave'
+import { descriptionBoth, descriptionFor } from '../../utils/descriptions'
 
 useSeoMeta({ title: 'Stock In · AI Warehouse', description: 'Add new stock to a product variant, received from one of its merchants.' })
 
@@ -16,7 +19,7 @@ type VariantRef = { product: AdminProduct; batch: ProductPropBatch }
 
 const api = useAdminApi()
 const currentUser = useCurrentUser()
-const { t, intlLocale } = useAppPreferences()
+const { t, intlLocale, locale } = useAppPreferences()
 const pageSize = 20
 
 const user = ref<AdminCurrentUser | null>(null)
@@ -38,6 +41,8 @@ let searchTimer: ReturnType<typeof setTimeout> | undefined
 /** Each variant's stock rows that still hold units (opening stock, every Add stock), newest first, paged;
  *  a row withdrawn (or sold) to 0 is no longer listed. The product's variants are paged too. */
 const stock = useStockRows()
+/** The stock rows matching the search, shown as standalone results (found without opening a product and its variant). */
+const hits = useStockSearch()
 const newRowId = ref<string | null>(null)
 const detail = ref<VariantRef | null>(null) // read-only variant info window
 const typeLabel = { initial: 'receiptInitial', stock_in: 'receiptStockIn', adjustment: 'receiptAdjustment' } as const
@@ -62,7 +67,16 @@ function variantMerchants(batch: ProductPropBatch): MerchantSku[] {
     return true
   })
 }
+/** The variant's price: the unit price of its newest stock row, 0 while it has no stock row. */
+const unitPrice = (batch: ProductPropBatch) => batch.stock_price ?? '0.00'
 const rowsOf = (batch: ProductPropBatch) => stock.rows[batch.id]
+/** A standalone result can get more stock once its product has loaded. */
+const canStockInHit = (row: MerchantReceipt) => Boolean(hits.productOf(row) && hits.batchOf(row))
+function stockInHit(row: MerchantReceipt) {
+  const product = hits.productOf(row)
+  const batch = hits.batchOf(row)
+  if (product && batch) openStockIn(product, batch)
+}
 const signed = (value: number) => (value > 0 ? '+' : '') + formatNumber(value)
 function formatDate(value?: string | null) {
   return value ? new Intl.DateTimeFormat(intlLocale.value, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—'
@@ -118,7 +132,8 @@ function refreshTarget() {
 watch(search, () => {
   if (!draftReady) return
   clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => { page.value = 0; void loadProducts() }, 300)
+  if (!search.value.trim()) hits.clear()
+  searchTimer = setTimeout(() => { page.value = 0; void loadProducts(); void hits.load(search.value) }, 300)
 })
 
 function toggleProduct(product: AdminProduct) {
@@ -139,8 +154,8 @@ function openStockIn(product: AdminProduct, batch: ProductPropBatch) {
   if (!canStockIn.value) return
   const merchants = variantMerchants(batch)
   target.value = { product, batch }
-  // Defaults: the variant's price and quantity (both can be changed); its colour is fixed.
-  form.value = { merchantId: merchants.length === 1 ? merchants[0]!.merchant_id : '', quantity: String(batch.quantity || ''), price: batch.price, note: '' }
+  // Defaults: the variant's price (its newest stock row) and quantity (both can be changed); its colour is fixed.
+  form.value = { merchantId: merchants.length === 1 ? merchants[0]!.merchant_id : '', quantity: String(batch.quantity || ''), price: unitPrice(batch), note: '' }
   formError.value = merchants.length ? '' : t('stockInNoMerchants')
 }
 
@@ -164,7 +179,7 @@ async function confirmStockIn() {
     notice.value = t('stockInSuccess').replace('{count}', formatNumber(quantity)).replace('{merchant}', merchant.merchant_name || '')
     target.value = null
     newRowId.value = result.receipt.id // the new stock row is highlighted (newest first: page 1)
-    await stock.load(batch.id, 0)
+    await Promise.all([stock.load(batch.id, 0), hits.reload()])
   } catch (cause) {
     formError.value = cause instanceof Error ? cause.message : t('stockInFailed')
   } finally {
@@ -183,6 +198,7 @@ const closeOnEscape = (event: KeyboardEvent) => {
 const handleProductsChanged = () => {
   if (saving.value) return
   void loadProducts(true).then(() => { const product = expandedProduct(); if (product) void stock.loadVisible(product) })
+  void hits.reload()
 }
 const handleMerchantsChanged = () => { void loadMerchants() }
 
@@ -194,7 +210,7 @@ onMounted(async () => {
   if (!canStockIn.value) { error.value = t('stockInAdminDevOnly'); loading.value = false; return }
   await pageDraft.ready
   draftReady = true
-  await Promise.all([loadProducts(), loadMerchants()])
+  await Promise.all([loadProducts(), loadMerchants(), hits.load(search.value)])
   refreshTarget()
 })
 onBeforeUnmount(() => {
@@ -212,13 +228,19 @@ onBeforeUnmount(() => {
         <Search :size="16" />
         <input v-model="search" type="search" :placeholder="t('searchProducts')" :aria-label="t('searchProducts')" maxlength="160">
       </label>
-      <button type="button" class="so-icon-button" :title="t('refresh')" :aria-label="t('refresh')" @click="loadProducts()">
+      <button type="button" class="so-icon-button" :title="t('refresh')" :aria-label="t('refresh')" @click="loadProducts(); hits.reload()">
         <RefreshCw :size="16" />
       </button>
     </section>
 
     <Transition name="notice-fade"><p v-if="notice" class="so-notice" role="status">{{ notice }}<button type="button" :aria-label="t('cancel')" @click="notice = ''"><X :size="14" /></button></p></Transition>
     <p v-if="error" class="so-error" role="alert">{{ error }}</p>
+
+    <StockSearchResults
+      v-if="canStockIn && search.trim() && hits.rows.value.length"
+      mode="in" :rows="hits.rows.value" :total="hits.total.value" :page="hits.page.value" :pages="hits.pages.value" :loading="hits.loading.value"
+      :can-act="canStockInHit" :highlight-id="newRowId" @update:page="hits.load(search, $event)" @act="stockInHit"
+    />
 
     <section v-if="canStockIn" class="so-card">
       <div class="so-head si-product-grid" aria-hidden="true">
@@ -277,10 +299,10 @@ onBeforeUnmount(() => {
                   <img v-if="variantImage(product, batch)" v-lightbox="`product-${product.id}`" :title="t('lightboxHint')" :src="variantImage(product, batch)" :alt="batch.color_name" loading="lazy">
                   <ImageOff v-else :size="15" />
                 </span>
-                <span class="so-cell so-strong" :data-label="t('quantity')"><AnimatedNumber :value="batch.quantity" :format="formatCount" :from-zero="false" /></span>
-                <span class="so-cell" :data-label="t('price')">{{ formatMoney(batch.price, batch.currency) }}</span>
+                <span class="so-cell so-strong" :data-label="t('quantity')"><AnimatedNumber :value="batch.quantity" :format="formatCount" :from-zero="false" /><UBadge v-if="batch.quantity <= 0" :label="t('soldOut')" color="error" variant="subtle" size="sm" class="sold-out-badge" /></span>
+                <span class="so-cell" :data-label="t('price')">{{ formatMoney(unitPrice(batch), batch.currency) }}<small class="so-avg" :title="t('avgPriceHint')"> · {{ t('avgPrice') }}: {{ batch.avg_price ? formatMoney(batch.avg_price, batch.currency) : '—' }}</small></span>
                 <span class="so-cell so-color" :data-label="t('color')"><i :style="{ backgroundColor: batch.color_hex }" /><bdi>{{ batch.color_name }}</bdi></span>
-                <span class="so-cell so-muted" :data-label="t('description')" :title="batch.description || ''"><bdi>{{ shortText(batch.description) }}</bdi></span>
+                <span class="so-cell so-muted so-desc" :data-label="t('description')" :title="descriptionBoth(batch)"><bdi>{{ shortText(descriptionFor(batch, locale)) }}</bdi></span>
                 <span class="si-merchants" :data-label="t('variantMerchants')">
                   <span v-for="entry in batch.merchant_skus || []" :key="entry.sku" class="si-chip" :title="entry.sku"><bdi>{{ entry.merchant_name || '—' }}</bdi><code>{{ entry.sku }}</code></span>
                   <span v-if="!batch.merchant_skus?.length" class="so-muted">—</span>
@@ -292,12 +314,17 @@ onBeforeUnmount(() => {
                 </span>
               </div>
               <!-- This variant's stock rows that still hold units: one row per stock received -->
-              <div class="si-stocks" :aria-label="`${t('stockRecords')}: ${batch.color_name}`">
+              <div class="si-stocks" :class="{ folded: stock.collapsed[batch.id] }" :aria-label="`${t('stockRecords')}: ${batch.color_name}`">
                 <p class="si-stocks-title">
-                  <strong>{{ t('stockRecords') }} ({{ formatNumber(rowsOf(batch)?.total ?? 0) }})</strong>
+                  <button type="button" class="si-toggle" :aria-expanded="!stock.collapsed[batch.id]" :aria-controls="`stocks-${batch.id}`" :title="t('toggleStockRecords')" @click.stop="stock.toggleCollapsed(batch.id)">
+                    <ChevronDown class="si-chevron" :class="{ up: !stock.collapsed[batch.id] }" :size="14" />
+                    <strong>{{ t('stockRecords') }} ({{ formatNumber(rowsOf(batch)?.total ?? 0) }})</strong>
+                  </button>
                   <span v-if="rowsOf(batch)?.total">{{ t('rowsInStock') }}: <AnimatedNumber :value="rowsOf(batch)!.remaining" :format="formatCount" :from-zero="false" /></span>
-                  <MiniPager class="so-pager-inline" :page="rowsOf(batch)?.page ?? 0" :pages="stock.pages(batch.id)" :label="t('stockRecords')" @update:page="stock.load(batch.id, $event)" />
+                  <MiniPager v-if="!stock.collapsed[batch.id]" class="so-pager-inline" :page="rowsOf(batch)?.page ?? 0" :pages="stock.pages(batch.id)" :label="t('stockRecords')" @update:page="stock.load(batch.id, $event)" />
                 </p>
+                <div class="si-collapse" :class="{ closed: stock.collapsed[batch.id] }">
+                <div :id="`stocks-${batch.id}`" class="si-collapse-inner" v-bind="stock.collapsed[batch.id] ? { inert: true } : {}">
                 <p v-if="!rowsOf(batch) || (rowsOf(batch)!.loading && !rowsOf(batch)!.items.length)" class="so-muted si-stock-empty"><LoaderCircle class="spin" :size="13" /> {{ t('loading') }}</p>
                 <p v-else-if="!rowsOf(batch)!.items.length" class="so-muted si-stock-empty">{{ t('noOpenStockRows') }}</p>
                 <Transition v-else :name="`page-${rowsOf(batch)!.direction}`" mode="out-in">
@@ -312,6 +339,8 @@ onBeforeUnmount(() => {
                   </li>
                 </TransitionGroup>
                 </Transition>
+                </div>
+                </div>
               </div>
               </template>
               </div>
@@ -347,12 +376,13 @@ onBeforeUnmount(() => {
               <div><dt>{{ t('product') }}</dt><dd dir="auto">{{ detail.product.name }}</dd></div>
               <div><dt>{{ t('color') }}</dt><dd class="so-color"><i :style="{ backgroundColor: detail.batch.color_hex }" />{{ detail.batch.color_name }} <code>{{ detail.batch.color_hex }}</code></dd></div>
               <div><dt>{{ t('currentQuantity') }}</dt><dd>{{ formatNumber(detail.batch.quantity) }} {{ t('units') }}</dd></div>
-              <div><dt>{{ t('price') }}</dt><dd>{{ formatMoney(detail.batch.price, detail.batch.currency) }}</dd></div>
+              <div><dt>{{ t('price') }}</dt><dd>{{ formatMoney(unitPrice(detail.batch), detail.batch.currency) }}</dd></div>
+              <div><dt>{{ t('avgPrice') }}</dt><dd>{{ detail.batch.avg_price ? formatMoney(detail.batch.avg_price, detail.batch.currency) : '—' }}</dd></div>
               <div><dt>{{ t('stockRecords') }}</dt><dd>{{ formatNumber(rowsOf(detail.batch)?.total ?? 0) }}</dd></div>
               <div><dt>{{ t('rowsInStock') }}</dt><dd>{{ formatNumber(rowsOf(detail.batch)?.remaining ?? 0) }} {{ t('units') }}</dd></div>
               <div><dt>{{ t('lastStockIn') }}</dt><dd>{{ formatDate(rowsOf(detail.batch)?.page === 0 ? rowsOf(detail.batch)?.items[0]?.received_at : null) }}</dd></div>
               <div><dt>{{ t('createdAt') }}</dt><dd>{{ formatDate(detail.batch.created_at) }}</dd></div>
-              <div class="wide"><dt>{{ t('description') }}</dt><dd class="so-pre" dir="auto">{{ detail.batch.description || '—' }}</dd></div>
+              <div class="wide"><dt>{{ t('description') }}</dt><dd class="so-pre" dir="auto">{{ descriptionBoth(detail.batch) || '—' }}</dd></div>
               <div class="wide">
                 <dt>{{ t('variantMerchants') }}</dt>
                 <dd><span v-for="entry in detail.batch.merchant_skus || []" :key="entry.sku" class="si-chip"><bdi>{{ entry.merchant_name || '—' }}</bdi><code>{{ entry.sku }}</code></span><span v-if="!detail.batch.merchant_skus?.length">—</span></dd>
@@ -375,7 +405,7 @@ onBeforeUnmount(() => {
             <div class="si-locked">
               <span class="so-color"><i :style="{ backgroundColor: target.batch.color_hex }" /><bdi>{{ target.batch.color_name }}</bdi><code>{{ target.batch.color_hex }}</code></span>
               <small><Lock :size="12" />{{ t('stockInColorLocked') }}</small>
-              <span class="so-muted">{{ t('currentQuantity') }}: <b>{{ formatNumber(target.batch.quantity) }}</b> · {{ formatMoney(target.batch.price, target.batch.currency) }}</span>
+              <span class="so-muted">{{ t('currentQuantity') }}: <b>{{ formatNumber(target.batch.quantity) }}</b> · {{ formatMoney(unitPrice(target.batch), target.batch.currency) }}</span>
             </div>
             <label class="so-field">
               <span>{{ t('stockInFrom') }} * <small class="si-hint">{{ t('stockInMerchantHint') }}</small></span>
@@ -387,7 +417,7 @@ onBeforeUnmount(() => {
             <div class="si-row">
               <label class="so-field">
                 <span>{{ t('stockInQuantity') }} *</span>
-                <input v-model="form.quantity" type="number" min="1" step="1" inputmode="numeric" required>
+                <input v-model="form.quantity" type="number" lang="en-US" min="1" step="1" inputmode="numeric" required>
               </label>
               <label class="so-field">
                 <span>{{ t('stockInPrice') }} ({{ target.batch.currency }}) *</span>

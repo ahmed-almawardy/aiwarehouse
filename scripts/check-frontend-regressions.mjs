@@ -60,14 +60,15 @@ assert.match(adminNotifications, /ensureConnection\(\)\.request<T>\(type, payloa
 assert.match(internalChat, /const firstRoom = general \?\? rooms\.value\[0\][\s\S]*?if \(firstRoom\) activeRoomId\.value = firstRoom\.id/, 'room selection must handle an empty room list')
 assert.match(internalChat, /const firstMessage = messages\.value\[0\][\s\S]*?if \(!firstMessage\) return[\s\S]*?const firstMessageId = firstMessage\.id/, 'pagination must guard an empty message list')
 
-// Products is view-only for every role; adding and managing products lives on /admin/addInventory.
+// Products is view-only for every role; adding and managing products lives on /admin/productInventory.
 const productsPage = read('app/pages/admin/products.vue')
-assert.match(productsPage, /<ProductCatalogList /, 'the products page renders the shared read-only catalogue')
-assert.doesNotMatch(productsPage, /add-product-button|ProductInventoryModal|api\.(create|update|delete|stock|copy)/, 'the products page must not add or edit anything')
+assert.match(productsPage, /api\.getVariants\(/, 'the products page lists variants, one row each')
+assert.match(productsPage, /item\.added_by/, 'each variant shows who added it')
+assert.doesNotMatch(productsPage, /add-product-button|ProductInventoryModal|api\.(create|update|delete|stock|copy|upload)/, 'the products page must not add or edit anything')
 const catalogList = read('app/components/ProductCatalogList.vue')
 assert.doesNotMatch(catalogList, /api\.(create|update|delete|stock|copy|upload|withdraw)\w*\(/, 'the shared catalogue list never writes')
 
-const addInventory = read('app/pages/admin/addInventory.vue')
+const addInventory = read('app/pages/admin/productInventory.vue')
 assert.match(addInventory, /v-if="canManage" type="button" class="add-product-button"/, 'adding products is Admin/Dev only')
 assert.match(addInventory, /canManageInventory\(currentUser\.role\.value\)/, 'role rules come from utils/access.ts, the role from the shared useState user')
 const access = read('app/utils/access.ts')
@@ -80,7 +81,7 @@ assert.match(read('nuxt.config.ts'), /modules: \[[^\]]*'@pinia\/nuxt'/, 'Pinia i
 assert.match(draftStore, /defineStore\('productDraft'/)
 assert.match(draftStore, /const draft = reactive<Draft>\(initialDraft\(null\)\)/, 'the draft is reactive state in the store')
 assert.match(draftStore, /variant\.colorName = arabicColorName\(hex\)/, 'the picked colour is saved with its Arabic name')
-assert.match(draftStore, /api\.createInventoryProduct\(createPayload\(draft\), draft\.product\.photo!, draft\.variants\.map\(v => v\.photo!\)\)/, 'variant photos are sent in variant order')
+assert.match(draftStore, /api\.createInventoryProduct\(createPayload\(draft\), draft\.product\.photos, draft\.variants\.flatMap\(v => v\.photos\)\)/, 'every photo is sent, variant after variant')
 assert.match(draftStore, /problem\.code === 'duplicate_product'/, 'a product added twice is reported as such')
 assert.match(inventoryModal, /useProductDraftStore\(\)/)
 assert.doesNotMatch(inventoryModal, /\{\{ store\.ui\.(skuErrors|photoErrors)[^}]*\|\|/, 'store error keys are translated before they are shown')
@@ -91,10 +92,11 @@ assert.match(inventoryModal, /if \(!store\.validate\(\)\) \{ void nudge\(\); ret
 assert.match(inventoryModal, /querySelector<HTMLElement>\('\[aria-invalid="true"\], \[data-invalid="true"\]'\)/, 'the first wrong field gets the focus')
 assert.match(inventoryModal, /const resumed = store\.takeResumed\(\)\s*\nif \(!resumed\) store\.start/, 'a reopened dialog keeps the failed draft')
 assert.match(inventoryModal, /:aria-disabled="Boolean\(store\.addVariantBlocker\)"/, 'Add variant is locked while the product is incomplete')
-for (const field of ["'product', 'name'", "'product', 'brand'", "'product', 'description'", "variant.key, 'price'", "variant.key, 'quantity'", "variant.key, 'color'", "variant.key, 'description'"]) {
+for (const field of ["'product', 'name'", "'product', 'nameAr'", "'product', 'brand'", "'product', field.key", "variant.key, 'price'", "variant.key, 'quantity'", "variant.key, 'color'", "variant.key, field.key"]) {
   assert.ok(inventoryModal.includes(`:aria-invalid="!!fieldError(${field})"`), `${field}: marked invalid`)
 }
-const pageSource = read('app/pages/admin/addInventory.vue')
+assert.match(inventoryModal, /@input="store\.setDescription\(field\.key, /, 'a product description is copied to its variants as it is typed')
+const pageSource = read('app/pages/admin/productInventory.vue')
 assert.match(pageSource, /closePanel\(\)\s*\n\s*inventory\.track\(job\)\s*\n\s*try \{\s*\n\s*const \{ product, created \} = await productDraft\.runSave\(job\)/, 'the dialog closes before the save')
 assert.match(pageSource, /inventory\.fail\(job, cause\)/)
 assert.match(read('app/stores/inventory.ts'), /useProductDraftStore\(\)\.resume\(next\.job, next\.cause\)/)
@@ -107,11 +109,13 @@ assert.match(read('app/composables/useCurrentUser.ts'), /useState<AdminCurrentUs
 
 const draftLogic = await import('../app/utils/inventoryDraft.ts')
 const fresh = draftLogic.initialDraft(null)
-assert.deepEqual(draftLogic.productErrors(fresh.product), { name: 'invRequired', brand: 'invRequired', description: 'invRequired', photo: 'invRequired' })
+assert.deepEqual(draftLogic.productErrors(fresh.product), {
+  name: 'invRequired', nameAr: 'invRequired', descriptionAr: 'invRequired', descriptionEn: 'invRequired', photo: 'invPhotoRequired',
+}, 'the brand is optional and the photo is required')
 const variant = draftLogic.newVariant(1)
-assert.deepEqual(Object.keys(draftLogic.variantErrors(variant)).sort(), ['color', 'description', 'photo', 'price', 'quantity', 'skus'])
+assert.deepEqual(Object.keys(draftLogic.variantErrors(variant)).sort(), ['color', 'descriptionAr', 'descriptionEn', 'photo', 'price', 'quantity', 'skus'])
 Object.assign(variant, {
-  price: '1499.5', quantity: '3', colorHex: '#000000', colorName: 'أسود', description: '128 GB', photoUrl: '/media/x.jpg',
+  price: '1499.5', quantity: '3', colorHex: '#000000', colorName: 'أسود', descriptionAr: '١٢٨ جيجا', descriptionEn: '128 GB', savedPhotos: [{ id: 'p1', url: '/media/x.jpg' }],
   skus: [{ key: 2, sku: 'S26-BLK', merchantId: 'm1', merchantName: 'Noon' }], pending: null,
 })
 assert.deepEqual(draftLogic.variantErrors(variant), {})
@@ -122,10 +126,50 @@ fresh.variants.push(variant)
 assert.equal(draftLogic.skuProblem(fresh, { sku: ' s26-blk ', merchantText: 'Noon', merchantId: 'm1' }, true), 'invSkuDuplicate', 'SKUs are unique in the draft, case-insensitively')
 assert.equal(draftLogic.skuProblem(fresh, { sku: 'NEW-1', merchantText: 'No', merchantId: null }, false), 'invMerchantRequired')
 assert.equal(draftLogic.skuProblem(fresh, { sku: 'NEW  1', merchantText: 'Noon', merchantId: 'm1' }, true), '')
-assert.deepEqual(draftLogic.createPayload({ ...fresh, product: { ...fresh.product, name: ' Galaxy ', brand: 'Samsung', description: 'Phone' } }), {
-  name: 'Galaxy', brand: 'Samsung', description: 'Phone',
-  variants: [{ price: '1499.50', quantity: 3, color_name: 'أسود', color_hex: '#000000', currency: 'EGP', description: '128 GB', merchant_skus: [{ merchant_id: 'm1', sku: 'S26-BLK' }] }],
+assert.deepEqual(draftLogic.createPayload({ ...fresh, product: { ...fresh.product, name: ' Galaxy ', nameAr: ' جالاكسي ', brand: ' ', descriptionAr: 'موبايل', descriptionEn: 'Phone' } }), {
+  name: 'Galaxy', name_ar: 'جالاكسي', brand: null, description_ar: 'موبايل', description_en: 'Phone',
+  variants: [{ price: '1499.50', quantity: 3, color_name: 'أسود', color_hex: '#000000', currency: 'EGP', description_ar: '١٢٨ جيجا', description_en: '128 GB', merchant_skus: [{ merchant_id: 'm1', sku: 'S26-BLK' }], photo_count: 0 }],
+  photo_count: 0,
 })
+// The product description is copied, as it is typed, to variants still showing it; a variant's own text stays.
+{
+  const sync = draftLogic.initialDraft(null)
+  draftLogic.setProductDescription(sync, 'descriptionEn', 'Ph')
+  sync.variants.push(draftLogic.newVariant(1, sync.product), draftLogic.newVariant(2, sync.product))
+  assert.equal(sync.variants[0].descriptionEn, 'Ph', 'a new variant starts with the product description')
+  sync.variants[1].descriptionEn = 'Own text'
+  draftLogic.setProductDescription(sync, 'descriptionEn', 'Phone')
+  draftLogic.setProductDescription(sync, 'descriptionAr', 'موبايل')
+  assert.deepEqual(sync.variants.map(v => [v.descriptionEn, v.descriptionAr]), [['Phone', 'موبايل'], ['Own text', 'موبايل']])
+  assert.equal(sync.product.descriptionEn, 'Phone', 'variant edits are not copied back to the product')
+}
+// A new variant is a copy of the previous one, except for its colour and merchants (SKUs).
+{
+  const product = draftLogic.initialDraft(null).product
+  product.descriptionEn = 'Product text'
+  const previous = draftLogic.newVariant(1, product)
+  Object.assign(previous, {
+    price: '10.00', quantity: '7', colorHex: '#FF0000', colorName: 'أحمر', colorNameEdited: true, descriptionAr: 'نص النوع', descriptionEn: 'Own text',
+    allocated: 2, id: 'saved-1', savedPhotos: [{ id: 's1', url: '/media/s1.jpg' }],
+    photos: [new File(['a'], 'a.png', { type: 'image/png' })], videos: [new File(['v'], 'v.mp4', { type: 'video/mp4' })],
+    skus: [{ key: 5, sku: 'SKU-1', merchantId: 'm1', merchantName: 'Noon' }], pending: null,
+  })
+  const next = draftLogic.newVariant(2, product, previous)
+  assert.deepEqual(
+    [next.price, next.quantity, next.descriptionAr, next.descriptionEn], ['10.00', '7', 'نص النوع', 'Own text'],
+    'price, quantity and descriptions are copied',
+  )
+  assert.deepEqual([next.colorHex, next.colorName, next.skus.length, next.colorNameEdited], ['', '', 0, undefined], 'colour and merchants are not copied')
+  assert.deepEqual([next.id, next.allocated, next.original, next.savedPhotos.length], [undefined, 0, undefined, 0], 'it is a new variant, not the saved one')
+  assert.deepEqual([next.photos.length, next.videos.length], [1, 1], 'files still to be saved are copied')
+  assert.notEqual(next.photos[0], previous.photos[0], 'each variant owns its File (previews are released per File)')
+  assert.equal(next.photos[0].name, 'a.png')
+  assert.deepEqual(Object.keys(draftLogic.variantErrors(next)).sort(), ['color', 'skus'], 'only the colour and the merchants are still to fill in')
+  next.photos.pop()
+  assert.equal(previous.photos.length, 1, 'removing a copied photo leaves the previous variant alone')
+  const first = draftLogic.newVariant(3, product)
+  assert.deepEqual([first.price, first.quantity, first.descriptionEn], ['', '', 'Product text'], 'the first variant starts from the product')
+}
 variant.original = draftLogic.variantValues(variant)
 assert.deepEqual(draftLogic.variantChanges(variant), {}, 'an untouched variant sends nothing')
 variant.quantity = '5'
@@ -156,15 +200,43 @@ assert.match(read('app/stores/merchants.ts'), /async function create\(name: stri
 assert.doesNotMatch(read('app/components/common/EntityAutocomplete.vue'), /No matching items found|Not found, Create/, 'picker texts go through t()')
 // Dashboard: one filter above every statistic drives all of them; default = previous month → today.
 const dashboardPage = read('app/pages/admin/dashboard.vue')
-assert.ok(dashboardPage.indexOf('class="dashboard-filter"') < dashboardPage.indexOf("t('productOverview')"), 'the filter comes first')
+assert.ok(dashboardPage.indexOf('class="dashboard-filter"') < dashboardPage.indexOf("t('variantOverview')"), 'the filter comes first')
 assert.match(dashboardPage, /api\.getDashboardSummary\(/)
 assert.match(dashboardPage, /analyticsStartDate\.value = monthBefore\(initialAnalyticsEnd\)/)
 assert.doesNotMatch(dashboardPage, /new_last_30_days|getDashboardSnapshot\(\)/, 'no unfiltered statistic left')
+// Stock Out lists products, variants and stock rows by created_at, oldest first.
+assert.match(read('app/pages/admin/stock-out.vue'), /useStockRows\(\{ order: 'asc' \}\)/)
+assert.match(read('app/pages/admin/stock-out.vue'), /api\.getProducts\(\{[^}]*order: 'asc'/)
+// Stock In / Stock Out: matching stock rows are standalone results, and every stock rows block can be folded.
+for (const page of ['stock-in', 'stock-out']) {
+  const source = read(`app/pages/admin/${page}.vue`)
+  assert.match(source, /<StockSearchResults[\s\S]*hits\.rows\.value\.length/, `${page}: search results list the matching stock rows`)
+  assert.match(source, /hits\.load\(search\.value\)/, `${page}: the search also looks up stock rows`)
+  assert.match(source, /stock\.toggleCollapsed\(batch\.id\)/, `${page}: a variant's stock rows can be folded`)
+  assert.match(source, /class="si-collapse" :class="\{ closed: stock\.collapsed\[batch\.id\] \}"/, `${page}: the folded block is hidden`)
+}
+assert.match(read('app/composables/useStockSearch.ts'), /openOnly: true/, 'only stock rows that still hold units are found')
+// Numbers and dates are English digits in every language: Intl formats use en-US, the browser's own date and number inputs
+// are told to use English, and the assistant's text is rewritten to 0-9.
+const intlTags = await import('../app/i18n/messages.ts')
+assert.deepEqual(intlTags.localeIntlTags, { ar: 'en-US', en: 'en-US' })
+{
+  const { latinDigits } = await import('../app/utils/digits.ts')
+  assert.equal(latinDigits('عندك ٣٠ منتج بسعر ١٬٢٥٠٫٥٠ في ٢٠٢٦-١٢-١٣'), 'عندك 30 منتج بسعر 1,250.50 في 2026-12-13')
+  assert.equal(latinDigits('۰۱۲۳۴۵۶۷۸۹'), '0123456789')
+  assert.equal(latinDigits(null), '')
+}
+for (const file of ['app/pages/assistant.vue', 'app/pages/admin/dashboard.vue', 'app/pages/admin/stock-in.vue', 'app/pages/admin/stock-out.vue']) {
+  const inputs = read(file).match(/<input[^>]*type="(?:date|number)"[^>]*>/g) || []
+  assert.ok(inputs.length, `${file} has date or number inputs`)
+  for (const input of inputs) assert.match(input, /lang="en-US"/, `${file}: a date/number input must use English digits: ${input.slice(0, 60)}`)
+}
+assert.match(read('app/pages/assistant.vue'), /latinDigits\(message\.content\)/, 'assistant text is shown with English digits')
 // Top bar: one row at every width.
 assert.match(read('app/components/AdminShell.vue'), /\.admin-topbar-actions \.app-preferences-control\{flex-wrap:nowrap\}/)
 // Product and variant photos open in the lightbox (one viewer in app.vue, v-lightbox on each photo).
 assert.match(read('app/app.vue'), /<ImageLightbox \/>/)
-for (const file of ['app/components/ProductCatalogList.vue', 'app/components/ProductInventoryModal.vue', 'app/pages/admin/stock-in.vue',
+for (const file of ['app/components/ProductCatalogList.vue', 'app/components/MediaPicker.vue', 'app/pages/admin/products.vue', 'app/pages/admin/stock-in.vue',
   'app/pages/admin/stock-out.vue', 'app/pages/admin/receivedFromMerchants.vue', 'app/pages/admin/withdrawals.vue']) {
   assert.match(read(file), /<img[^>]*v-lightbox/, `${file}: photos open in the lightbox`)
 }
@@ -211,4 +283,163 @@ const autosaveSource = read('app/composables/useAutosave.ts')
 assert.match(autosaveSource, /deleteDraftsWithPrefix\(`\$\{PREFIX\}\$\{userId\}:`\)/, 'sign-out removes every draft of the user')
 assert.doesNotMatch(read('app/components/CallRoomsPanel.vue'), /useAutosave\([^)]*password/, 'passwords are never auto-saved')
 
-console.log('Frontend regression checks passed: type exports, API/logout behavior, internal-chat guards, read-only products, Add inventory rules (Pinia + pure logic), colour names and auto-save.')
+// Accounting: a new column's type follows its name; column letters; a template is checked before the merchant popup.
+const accounting = await import('../app/utils/accounting.ts')
+assert.deepEqual(accounting.suggestColumn('Order Date'), { data_type: 'date', default_value: 'today' })
+assert.deepEqual(accounting.suggestColumn('created_datetime'), { data_type: 'datetime', default_value: 'now' })
+assert.deepEqual(accounting.suggestColumn('تاريخ البيع'), { data_type: 'date', default_value: 'today' })
+assert.equal(accounting.suggestColumn('Last update').data_type, 'string', '"update" is not a date')
+assert.equal(accounting.suggestColumn('SKU').data_type, 'string')
+assert.deepEqual([0, 25, 26, 27, 701, 702].map(accounting.columnLetter), ['A', 'Z', 'AA', 'AB', 'ZZ', 'AAA'])
+const template = accounting.emptyDraft()
+assert.deepEqual(Object.keys(accounting.draftProblems(template)).sort(), ['columns', 'match_rules', 'name', 'revenue'])
+const typed = accounting.newColumn(template, 'Sale date')
+assert.equal(typed.data_type, 'date')
+accounting.renameColumn(typed, 'Qty')
+assert.equal(typed.data_type, 'string', 'the type follows the name until a type is picked')
+typed.typeChosen = true
+accounting.renameColumn(typed, 'Paid date')
+assert.equal(typed.data_type, 'string')
+template.name = 'Amazon'
+template.columns.push(typed, { ...accounting.newColumn(template, 'paid DATE') })
+template.match_rules.push({ column: typed.key, attribute: 'merchant_sku' })
+template.calc_settings.revenue = typed.key
+assert.deepEqual(Object.keys(accounting.draftProblems(template)), [`column:${typed.key}`, `column:${template.columns[1].key}`], 'repeated names (case and spaces ignored)')
+template.calc_settings.cost_source = 'file'
+assert.ok(accounting.draftProblems(template).cost, 'cost from the file needs a cost column')
+assert.deepEqual(accounting.guessRoles([{ key: 'a', name: 'Qty', data_type: 'integer' }, { key: 'b', name: 'Unit Price', data_type: 'decimal' }, { key: 'c', name: 'Commission', data_type: 'decimal' }, { key: 'd', name: 'Order Date', data_type: 'date' }]),
+  { quantity: 'a', revenue: 'b', cost: null, fees: 'c', date: 'd' })
+const accountingMessages = (await import('../app/i18n/accounting.ts')).accountingMessages
+assert.deepEqual(Object.keys(accountingMessages.ar).sort(), Object.keys(accountingMessages.en).sort(), 'accounting texts exist in Arabic and English')
+for (const type of accounting.COLUMN_TYPES) assert.ok(accountingMessages.en[`acType_${type}`] && accountingMessages.ar[`acType_${type}`])
+for (const attribute of accounting.MATCH_ATTRIBUTES) assert.ok(accountingMessages.en[`acAttr_${attribute}`] && accountingMessages.ar[`acAttr_${attribute}`])
+assert.match(read('app/components/accounting/MerchantPickerModal.vue'), /missing\.value = !chosen\.value/, 'a template cannot be saved without a merchant')
+
+
+// Photos (required, many) and videos (optional, many) on the product and on every variant; both are saved.
+{
+  const file = (name, type, size = 10) => ({ name, type, size, lastModified: 1 })
+  assert.equal(draftLogic.videoProblem(file('a.mp4', 'video/mp4')), '')
+  assert.equal(draftLogic.videoProblem(file('a.webm', 'video/webm')), '')
+  assert.equal(draftLogic.videoProblem(file('a.mov', 'video/quicktime')), '')
+  assert.equal(draftLogic.videoProblem(file('a.avi', 'video/x-msvideo')), 'invVideoType')
+  assert.equal(draftLogic.videoProblem(file('big.mp4', 'video/mp4', 101 * 1024 * 1024)), 'invVideoSize')
+  const media = draftLogic.initialDraft(null)
+  media.product.videos.push(file('clip.mp4', 'video/mp4'))
+  assert.equal(draftLogic.productErrors(media.product).photo, 'invPhotoRequired', 'a video alone does not replace the required photo')
+  media.product.photos.push(file('a.png', 'image/png'), file('b.png', 'image/png'))
+  assert.equal(draftLogic.productErrors(media.product).photo, undefined, 'one or more photos satisfy the required photo')
+  const second = draftLogic.newVariant(1)
+  second.photos.push(file('v1.png', 'image/png'), file('v2.png', 'image/png'), file('v3.png', 'image/png'))
+  second.savedPhotos.push({ id: 's1', url: '/media/s1.jpg' })
+  assert.equal(draftLogic.variantErrors(second).photo, undefined)
+  const withMedia = { ...media, variants: [{ ...second, id: undefined }] }
+  const payload = draftLogic.createPayload(withMedia)
+  assert.equal(payload.photo_count, 2, 'the server is told how many product photos are sent')
+  assert.equal(payload.variants[0].photo_count, 3, 'and how many photos each variant owns, in order')
+  assert.equal(draftLogic.variantPayload(second).photo_count, undefined, 'adding a variant to a saved product sends no photo count')
+  // An older saved draft (one photo per owner) is not restored into the new shape.
+  assert.equal(draftLogic.isDraft({ product: { name: '', nameAr: '', descriptionEn: '', photo: null }, variants: [], nextKey: 1 }), false)
+  assert.equal(draftLogic.isDraft(media), true)
+  // A job keeps its own copy of the files; sending one removes it from the copy only.
+  const copy = draftLogic.cloneDraft(withMedia)
+  copy.product.photos.shift()
+  assert.equal(withMedia.product.photos.length, 2)
+  // After a product is created its photos count as saved and the variants know their ids.
+  const created = { images: [{ id: 'i1', url: '/media/a.jpg', image_type: 'original' }, { id: 'g1', url: '/media/g.jpg', image_type: 'generated' }], product_props: [{ id: 'b1', photos: [{ id: 'm1', url: '/media/v.jpg' }] }] }
+  draftLogic.markCreated(copy, created, ['b1'])
+  assert.deepEqual(copy.product.savedPhotos, [{ id: 'i1', url: '/media/a.jpg' }])
+  assert.equal(copy.variants[0].id, 'b1')
+  assert.deepEqual(copy.variants[0].photos, [])
+  assert.equal(draftLogic.productErrors(copy.product).photo, undefined, 'a retry after a failed video upload still has its photos')
+  // A server message about one video lands on the owner of that file.
+  const placed = draftLogic.placeServerErrors(withMedia, { message: 'too big', code: 'invalid_field', detail: { field: 'video', reason: 'video_size', values: ['clip.mp4'] } }, 'product')
+  assert.deepEqual(placed.placed.map(item => [item.scope, item.field, item.key]), [['product', 'video', 'invVideoSize']])
+}
+// The colour name is editable, but only after a colour was picked with the colour picker.
+assert.match(draftStore, /function setColorName\(variant: Variant, name: string\) \{\s*\n\s*if \(!variant\.colorHex\) return/, 'no colour picked: no name is kept')
+assert.match(draftStore, /if \(!variant\.colorNameEdited \|\| !variant\.colorName\.trim\(\)\) \{\s*\n\s*variant\.colorName = arabicColorName\(hex\)/, 'picking a colour names it unless the user typed a name')
+assert.match(inventoryModal, /:disabled="!variant\.colorHex"/, 'the colour name input is disabled until a colour is picked')
+// Every delete asks first: one dialog (app.vue), no browser confirm() left, Cancel only closes it.
+assert.match(read('app/app.vue'), /<ConfirmDialog \/>/)
+{
+  const offenders = []
+  const scan = directory => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const absolute = path.join(directory, entry.name)
+      if (entry.isDirectory()) scan(absolute)
+      else if (/\.(?:ts|vue)$/.test(entry.name) && /window\.confirm\(/.test(fs.readFileSync(absolute, 'utf8'))) offenders.push(path.relative(projectRoot, absolute))
+    }
+  }
+  scan(path.join(projectRoot, 'app'))
+  assert.deepEqual(offenders, [], 'deletes use <ConfirmDialog>, not the browser confirm()')
+}
+const confirmDialog = read('app/components/ConfirmDialog.vue')
+assert.match(confirmDialog, /@click="answerConfirm\(false\)">\{\{ t\('cancel'\) \}\}/, 'Cancel closes the dialog without deleting')
+assert.match(confirmDialog, /event\.key === 'Escape'[\s\S]*?event\.stopImmediatePropagation\(\)[\s\S]*?answerConfirm\(false\)/, 'Escape closes only the confirmation, not the dialog under it')
+for (const [file, call] of [
+  ['app/pages/admin/productInventory.vue', /if \(!await confirm\(\{ message: t\('confirmDeleteProduct'\)[^\n]*\n\s*pageError\.value = ''\n\s*try \{\n\s*await api\.deleteProduct/],
+  ['app/pages/assistant.vue', /await confirm\(\{ message: t\('confirmDeleteConversation'\)[\s\S]*?await deleteConversation/],
+  ['app/pages/admin/accounting/[id].vue', /confirm\(\{ message: t\('confirmDeleteRow'\) \}\)[\s\S]*?api\.deleteRows/],
+  ['app/components/MediaPicker.vue', /confirm\(\{ message: t\(photo \? 'confirmDeletePhoto' : 'confirmDeleteVideo'\) \}\)[\s\S]*?store\.deleteSaved/],
+  ['app/components/ProductInventoryModal.vue', /confirm\(\{ message: t\('confirmDeleteVariant'\) \}\)[\s\S]*?store\.removeVariant/],
+]) assert.match(read(file), call, `${file}: the object is deleted only after the user confirms`)
+// Menu: Products and Product inventory are two plain links, not a group.
+const shell = read('app/components/AdminShell.vue')
+assert.doesNotMatch(shell, /group\('catalog'/, 'Products is not grouped with Product inventory')
+assert.match(shell, /link\('product-inventory', PRODUCT_INVENTORY_PATH, t\('navProductInventory'\)/)
+assert.match(read('nuxt.config.ts'), /'\/admin\/addInventory': \{ redirect: '\/admin\/productInventory' \}/, 'the old address still works')
+
+
+// Numbers and dates are English (Latin digits, English month names) in every language, Arabic included.
+assert.match(read('app/i18n/messages.ts'), /localeIntlTags: Record<AppLocale, string> = \{ ar: 'en-US', en: 'en-US' \}/, 'the number/date locale is English for both languages')
+{
+  const offenders = []
+  const scan = directory => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const absolute = path.join(directory, entry.name)
+      if (entry.isDirectory()) { scan(absolute); continue }
+      if (!/\.(?:ts|vue)$/.test(entry.name)) continue
+      const text = fs.readFileSync(absolute, 'utf8')
+      if (/toLocale(?:Date|Time)?String\(\s*\)|'ar-EG'|\u0660|[\u0660-\u0669\u06f0-\u06f9]/.test(text)) offenders.push(path.relative(projectRoot, absolute))
+    }
+  }
+  scan(path.join(projectRoot, 'app'))
+  assert.deepEqual(offenders, [], 'no locale-less toLocale*String(), Arabic locale or Arabic-Indic digit in the app')
+}
+// Albums: one photo stays a plain image; several are grouped; a click opens the album, a photo opens in the lightbox, outside closes it.
+const catalogue = read('app/components/ProductCatalogList.vue')
+assert.match(catalogue, /productPhotoItems\(product\)\.length > 1/, 'several product photos form an album')
+assert.match(catalogue, /batchPhotoItems\(product, batch\)\.length > 1/, 'several variant photos form an album')
+assert.match(catalogue, /kind="video" :items="productVideoItems\(product\)"/, 'product videos are an album')
+assert.match(catalogue, /kind="video" :items="batchVideoItems\(product, batch\)"/, 'variant videos are an album')
+assert.match(catalogue, /v-else-if="batch\.photo_url"[\s\S]*?v-lightbox/, 'a single variant photo is shown as before')
+const album = read('app/components/MediaAlbum.vue')
+assert.match(album, /lightbox\.open\(props\.items\.map/, 'a photo opened from the album uses the normal lightbox')
+assert.match(album, /class="ma-backdrop" @click\.self="closeSheet"/, 'a click outside the album closes it')
+assert.match(album, /overflow-y: auto/, 'a big small-album scrolls')
+assert.match(album, /if \(lightbox\.state\.value\) return/, 'Escape in the lightbox does not also close the album')
+
+
+// Products and variants have description_ar and description_en; there is no single `description` to read or send.
+{
+  const offenders = []
+  const scan = directory => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const absolute = path.join(directory, entry.name)
+      if (entry.isDirectory()) { scan(absolute); continue }
+      if (!/\.(?:ts|vue)$/.test(entry.name) || /ProductApprovalReviewModal|AdminProductApproval|EntityAutocomplete/.test(entry.name)) continue
+      if (/\b(?:product|batch|prop|variant|item|detail\.batch)\.description\b(?!_)/.test(fs.readFileSync(absolute, 'utf8'))) offenders.push(path.relative(projectRoot, absolute))
+    }
+  }
+  scan(path.join(projectRoot, 'app'))
+  assert.deepEqual(offenders, [], 'the single product/variant description is gone')
+}
+const descriptions = await import('../app/utils/descriptions.ts')
+assert.equal(descriptions.descriptionFor({ description_ar: 'عربي', description_en: 'English' }, 'ar'), 'عربي')
+assert.equal(descriptions.descriptionFor({ description_ar: 'عربي', description_en: 'English' }, 'en'), 'English')
+assert.equal(descriptions.descriptionFor({ description_ar: '', description_en: 'English' }, 'ar'), 'English', 'the other language fills in')
+assert.equal(descriptions.descriptionBoth({ description_ar: 'عربي', description_en: 'English' }), 'عربي\nEnglish')
+assert.equal(descriptions.descriptionBoth({}), '')
+
+console.log('Frontend regression checks passed: type exports, API/logout behavior, internal-chat guards, read-only products, Add inventory rules (Pinia + pure logic), colour names, auto-save and accounting rules.')

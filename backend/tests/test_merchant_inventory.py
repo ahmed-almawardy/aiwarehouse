@@ -28,6 +28,8 @@ class FakeSession:
 
     async def scalar(self, statement):
         self.statements.append(statement)
+        if "product_barcodes" in str(statement).lower():  # a new variant's barcode is checked for uniqueness: no clash
+            return None
         if "sum(product_props.quantity)" in str(statement).lower():
             return sum(int(prop.quantity or 0) for prop in self.props)
         if not self.scalar_results:
@@ -205,12 +207,14 @@ async def test_create_product_prop_batch_keeps_quantity_unassigned_without_merch
         session, product, price="850.00", quantity=3,
         color_name="White", color_hex="#FFFFFF", currency="EGP",
         note="New product batch; merchant assigned later.",
-        description="White painted wood finish.",
+        description_en="White painted wood finish.",
     )
     assert prop.quantity == 3
-    assert prop.description == "White painted wood finish."
+    assert prop.description_en == "White painted wood finish."
     assert _total(product) + prop.quantity == 3  # the new variant carries the product's new units
     assert not any(isinstance(item, (ProductMerchantStock, StockMovement)) for item in session.added)
+    from app.models.entities import ProductBarcode  # every new variant gets its own barcode
+    assert [item.product_prop_id for item in session.added if isinstance(item, ProductBarcode)] == [prop.id]
     from app.models.entities import StockReceipt  # ...but the opening quantity is the variant's first stock-in
     [receipt] = [item for item in session.added if isinstance(item, StockReceipt)]
     assert (receipt.receipt_type, receipt.quantity, receipt.variant_quantity_after, receipt.merchant_id) == ("initial", 3, 3, None)

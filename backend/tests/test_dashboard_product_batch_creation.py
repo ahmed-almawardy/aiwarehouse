@@ -10,7 +10,7 @@ def test_dashboard_product_create_endpoint_accepts_batch_rows_and_inherits_main_
     assert "batches = payload.batches or [None]" in source
     assert "for index, batch in enumerate(batches, start=1)" in source
     assert "price=batch.price if batch and batch.price is not None else payload.price" in source
-    assert "description=batch.description if batch else None" in source
+    assert "description_en=batch.description_en if batch else None" in source
     assert '"created_batch_ids": [str(prop.id) for prop in created_props]' in source
 
 
@@ -19,13 +19,13 @@ def test_batch_photo_upload_endpoint_is_admin_dev_only_and_attaches_to_the_selec
     route = source.split('async def add_product_prop_image(', 1)[1].split('\n\n@router.', 1)[0]
     assert 'user: User = Depends(require_admin_or_dev)' in route
     assert 'item.id == prop_id' in route
-    assert 'prop.photo_path = str(destination)' in route
+    assert 'add_media(db, product.id, prop, kind="photo"' in route  # appends a photo; the first one becomes the cover
     assert '"product_prop_id": str(prop.id)' in route
 
 
 def test_batch_description_and_photo_path_are_included_in_serialized_product_details():
     source = (BACKEND / "app" / "services" / "catalog.py").read_text(encoding="utf-8")
-    assert '"description": prop.description' in source
+    assert '"description_en": prop.description_en' in source
     assert '"photo_url": media_url(prop.photo_path)' in source
     assert '"merchant_skus": serialize_merchant_skus(sku_rows)' in source
 

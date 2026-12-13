@@ -109,6 +109,8 @@ class Settings(BaseSettings):
 
     data_dir: Path = Path("./data")
     max_upload_mb: int = 15
+    # One product/variant video; nginx accepts request bodies up to 110 MB, so a video is sent in its own request.
+    max_video_mb: int = Field(default=100, ge=1, le=100)
     internal_chat_attachment_max_mb: int = Field(default=100, ge=1, le=100)
     max_candidates: int = 5
     min_retrieval_score: float = 0.15

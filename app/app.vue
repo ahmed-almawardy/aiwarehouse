@@ -18,4 +18,5 @@ useHead(computed(() => ({
 <template>
   <NuxtPage />
   <ImageLightbox />
+  <ConfirmDialog />
 </template>

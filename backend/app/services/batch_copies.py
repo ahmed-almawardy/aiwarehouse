@@ -1,7 +1,7 @@
 """Restock: create new batches that copy existing ones, with a new quantity and price.
 
 Each new batch takes everything from its source batch (colour, currency, description,
-photo) except quantity and price. All batches are created in one transaction; the caller
+photos) except quantity and price. All batches are created in one transaction; the caller
 commits, and on failure removes the photo copies listed in ``created_files``.
 """
 from __future__ import annotations
@@ -10,8 +10,11 @@ import asyncio
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from app.models.entities import Product, ProductProp
+from sqlalchemy import select
+
+from app.models.entities import Product, ProductMedia, ProductProp
 from app.services.inventory import create_product_prop_batch
+from app.services.media import add_media
 from app.services.storage import copy_into_product_media
 
 
@@ -33,16 +36,22 @@ async def copy_batches(
             db, product,
             price=item["price"], quantity=item["quantity"],
             color_name=source.color_name, color_hex=source.color_hex,
-            currency=source.currency, description=source.description,
+            currency=source.currency, description_ar=source.description_ar, description_en=source.description_en,
             actor_user_id=actor_user_id, movement_type="batch_created",
             note=f"Restocked from batch {source.id}.",
         )
-        if source.photo_path and Path(source.photo_path).is_file():
+        photos = (await db.scalars(select(ProductMedia).where(
+            ProductMedia.product_prop_id == source.id, ProductMedia.kind == "photo",
+        ).order_by(ProductMedia.position, ProductMedia.created_at))).all()
+        photo_files = [Path(row.file_path) for row in photos if Path(row.file_path).is_file()]
+        if not photo_files and source.photo_path and Path(source.photo_path).is_file():
+            photo_files = [Path(source.photo_path)]
+        for photo in photo_files:  # the new batch gets its own copy of every photo (the first one is its cover)
             destination = await asyncio.to_thread(
-                copy_into_product_media, Path(source.photo_path), str(product.id), f"batch-{prop.id}-{uuid4().hex}.jpg",
+                copy_into_product_media, photo, str(product.id), f"batch-{prop.id}-{uuid4().hex}.jpg",
             )
             created_files.append(destination)
-            prop.photo_path = str(destination)
+            await add_media(db, product.id, prop, kind="photo", path=destination, actor_user_id=actor_user_id)
         created.append(prop)
     await db.flush()
     return created

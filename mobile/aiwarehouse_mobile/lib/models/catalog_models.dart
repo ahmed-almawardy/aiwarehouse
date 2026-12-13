@@ -291,7 +291,8 @@ class DashboardMetrics {
   final List<InventoryCurrencyTotal> inventoryValueByCurrency;
 
   factory DashboardMetrics.fromJson(Map<String, dynamic> json) {
-    final products = Map<String, dynamic>.from(json['products'] as Map? ?? {});
+    // Counts are per variant ('variants'); older servers sent them as 'products'.
+    final products = Map<String, dynamic>.from((json['variants'] ?? json['products']) as Map? ?? {});
     final users = Map<String, dynamic>.from(json['users'] as Map? ?? {});
     int n(dynamic value) => value is int ? value : int.tryParse('$value') ?? 0;
     return DashboardMetrics(

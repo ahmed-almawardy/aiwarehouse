@@ -41,7 +41,7 @@ def test_migration_chain_has_one_head():
             parents.update(parent)
         elif parent:
             parents.add(parent)
-    assert revisions - parents == {"20261208_0019"}, "Unexpected migration head(s)"
+    assert revisions - parents == {"20261212_0023"}, "Unexpected migration head(s)"
 
 
 def test_legacy_revision_anchor_is_the_parent_of_the_current_baseline():
@@ -65,3 +65,11 @@ def test_batch_details_migration_adds_only_nullable_batch_metadata():
     assert 'op.add_column("product_props", sa.Column("description", sa.Text(), nullable=True))' in revision
     assert 'op.add_column("product_props", sa.Column("photo_path", sa.Text(), nullable=True))' in revision
     assert 'op.drop_column("product_props", "photo_path")' in revision
+
+
+def test_description_migration_splits_the_old_text_and_rebuilds_the_audit_trigger():
+    revision = (MIGRATIONS / "20261212_0023_description_ar_en.py").read_text(encoding="utf-8")
+    upgrade = revision.split("\ndef downgrade()", 1)[0]
+    assert upgrade.count('op.add_column(table, sa.Column("description_ar"') == 1 and "_split(row.description)" in upgrade
+    assert upgrade.index("_rebuild_trigger(bind, OLD_TEST, NEW_TEST)") < upgrade.index('op.drop_column(table, "description")')
+    assert "_rebuild_trigger(bind, NEW_TEST, OLD_TEST)" in revision.split("\ndef downgrade()", 1)[1]

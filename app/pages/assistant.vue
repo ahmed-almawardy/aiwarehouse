@@ -46,8 +46,10 @@ import type {
 import { useChatApi } from '../composables/useChatApi'
 import AppPreferencesControl from '../components/AppPreferencesControl.vue'
 import { useAppPreferences } from '../composables/useAppPreferences'
+import { useConfirm } from '../composables/useConfirm'
 import type { WebSocketRpcEvent } from '../utils/websocket-rpc'
 import { canUseAssistant, canViewDashboard, landingPathFor } from '../utils/access'
+import { latinDigits } from '../utils/digits'
 import { clearUserDrafts, useAutosave } from '../composables/useAutosave'
 import { useCurrentUser } from '../composables/useCurrentUser'
 
@@ -59,6 +61,7 @@ useSeoMeta({
 const api = useChatApi()
 const route = useRoute()
 const { locale, intlLocale, t } = useAppPreferences()
+const { confirm } = useConfirm()
 const {
   getCurrentUser,
   logout,
@@ -295,7 +298,7 @@ function mapServerMessage(message: ConversationDetail['messages'][number]): Chat
   return {
     id: message.id,
     role: message.role === 'user' ? 'user' : 'assistant',
-    text: message.content || '',
+    text: message.role === 'user' ? message.content || '' : latinDigits(message.content), // numbers stay English digits
     createdAt: message.created_at,
     mode: message.mode || undefined,
     barcode: message.barcode || undefined,
@@ -391,7 +394,7 @@ function startNewChat() {
 }
 
 async function removeConversation(conversation: ConversationSummary) {
-  if (!window.confirm(t('confirmDeleteConversation').replace('{title}', conversation.title))) return
+  if (!await confirm({ message: t('confirmDeleteConversation').replace('{title}', conversation.title) })) return
   try {
     await deleteConversation(conversation.id)
     conversations.value = conversations.value.filter(item => item.id !== conversation.id)
@@ -409,7 +412,7 @@ function mapTurnMessage(
   return {
     id: message.id,
     role: message.role === 'user' ? 'user' : 'assistant',
-    text: message.content || (message.role === 'assistant' ? assistantReply(response) : ''),
+    text: message.role === 'user' ? message.content || '' : latinDigits(message.content || assistantReply(response)),
     createdAt: message.created_at,
     mode: message.mode || undefined,
     barcode: message.barcode || undefined,
@@ -767,7 +770,7 @@ async function toggleMemory() {
 }
 
 async function removeSavedMemory(memory: UserMemory) {
-  if (!window.confirm(t('confirmDeleteMemory'))) return
+  if (!await confirm({ message: t('confirmDeleteMemory') })) return
   try {
     await deleteMemory(memory.id)
     memoryItems.value = memoryItems.value.filter(item => item.id !== memory.id)
@@ -777,7 +780,7 @@ async function removeSavedMemory(memory: UserMemory) {
 }
 
 async function clearAllMemories() {
-  if (!window.confirm(t('confirmClearMemories'))) return
+  if (!await confirm({ message: t('confirmClearMemories') })) return
   try {
     await clearMemories()
     memoryItems.value = []
@@ -812,7 +815,7 @@ async function submitDevVoiceCommand(command: string) {
     activeConversationId.value = response.conversation.id
     activeConversationTitle.value = response.conversation.title || clean.slice(0, 64)
     messages.value.push(mapServerMessage(response.user_message), mapServerMessage(response.assistant_message))
-    const spokenAnswer = response.assistant_message.content || response.result.answer || ''
+    const spokenAnswer = latinDigits(response.assistant_message.content || response.result.answer || '')
     speakVoiceAnswer(spokenAnswer)
     voiceStatus.value = ''
     await refreshConversations()
@@ -1202,7 +1205,7 @@ onMounted(async () => {
             <button type="button" :disabled="isSubmitting" @click="sendQuickReport('year')">{{ t('thisYear') }}</button>
             <label class="report-date-picker">
               <CalendarDays :size="13" />
-              <input v-model="customReportDate" type="date" :max="reportDateMax" :aria-label="t('chooseReportDay')">
+              <input v-model="customReportDate" type="date" lang="en-US" :max="reportDateMax" :aria-label="t('chooseReportDay')">
             </label>
             <button type="button" class="report-date-submit" :disabled="isSubmitting || !customReportDate || customReportDate > reportDateMax" @click="sendCustomDayReport">{{ t('generateDay') }}</button>
           </div>

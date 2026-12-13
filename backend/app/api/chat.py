@@ -9,6 +9,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.services.digits import latin_digits
 from app.agents.state import AgentContext
 
 # from app.api.dependencies import get_current_user
@@ -436,7 +437,7 @@ async def send_message(
         assistant_message = ChatMessage(
             conversation_id=conversation.id,
             role="assistant",
-            content=assistant_text,
+            content=latin_digits(assistant_text),
             response_json=result,
         )
         db.add(assistant_message)

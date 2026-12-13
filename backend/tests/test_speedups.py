@@ -9,10 +9,12 @@ from __future__ import annotations
 import importlib.util
 import random
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID
 
-from app.speedups import compiled_status, stock_aggregation, text
+from app.speedups import accounting, compiled_status, stock_aggregation, text
 
 SPEEDUPS = Path(__file__).resolve().parents[1] / "app" / "speedups"
 
@@ -25,7 +27,7 @@ def _source(name: str):
 
 
 def test_status_reports_every_kernel():
-    assert set(compiled_status()) == {"stock_aggregation", "text"}
+    assert set(compiled_status()) == {"stock_aggregation", "text", "accounting"}
 
 
 def test_text_kernel_matches_source_and_rules():
@@ -96,3 +98,199 @@ def test_fast_json_matches_standard_encoder():
     assert "شاشة" in dumps_text(payload)  # UTF-8 kept, not \\u-escaped
     response = json_response({"a": [1, "ب", None]})
     assert response.media_type == "application/json" and json.loads(response.body) == {"a": [1, "ب", None]}
+
+
+# ---------------------------------------------------------------- accounting kernel
+
+def _xlsx(sheet_rows: str, shared: list[str] | None = None, styles: str = "", extra: dict | None = None) -> bytes:
+    """A hand-written .xlsx in Excel's own layout (shared strings, styles), so the scan is tested on what Excel saves."""
+    import io
+    import zipfile
+
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    parts = {
+        "[Content_Types].xml": '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
+        '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
+        "_rels/.rels": f'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        f'<Relationship Id="rId1" Type="{rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        "xl/workbook.xml": f'<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="{main}" xmlns:r="{rel}"><sheets>'
+        '<sheet name="Orders" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": f'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        f'<Relationship Id="rId1" Type="{rel}/worksheet" Target="worksheets/sheet1.xml"/>'
+        f'<Relationship Id="rId2" Type="{rel}/sharedStrings" Target="sharedStrings.xml"/>'
+        f'<Relationship Id="rId3" Type="{rel}/styles" Target="styles.xml"/></Relationships>',
+        "xl/styles.xml": styles or f'<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="{main}">'
+        '<numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy hh:mm"/></numFmts>'
+        '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>'
+        '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+        '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+        '<cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+        '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+        '<xf numFmtId="46" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'
+        '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
+        "xl/sharedStrings.xml": f'<?xml version="1.0" encoding="UTF-8"?><sst xmlns="{main}" count="{len(shared or [])}">' + "".join(shared or []) + "</sst>",
+        "xl/worksheets/sheet1.xml": f'<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="{main}" xmlns:r="{rel}" '
+        'xmlns:x14ac="http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac"><dimension ref="A1"/>'
+        f'<sheetData>{sheet_rows}</sheetData></worksheet>',
+        **(extra or {}),
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, text in parts.items():
+            archive.writestr(name, text)
+    return buffer.getvalue()
+
+
+_SHARED = ["<si><t>Order Date</t></si>", "<si><t>SKU</t></si>", "<si><t xml:space=\"preserve\">  Qty  </t></si>", "<si><t>Price</t></si>",
+           "<si><t>When</t></si>", "<si><t>Note</t></si>", "<si><t>OK</t></si>", "<si><t>Flag</t></si>",
+           "<si><r><rPr><b/><sz val=\"11\"/></rPr><t>شاشة </t></r><r><t>سامسونج</t></r><rPh sb=\"0\" eb=\"1\"><t>ignored</t></rPh></si>",
+           "<si><t>A &amp; B &lt;x&gt; &#x41;&#66; x005F_x000D_</t></si>", "<si/>", "<si><t>SKU-1</t></si>", "<si><t>line1\r\nline2</t></si>"]
+_ROWS = (
+    '<row r="1" spans="1:8" x14ac:dyDescent="0.25"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c>'
+    '<c r="D1" t="s"><v>3</v></c><c r="E1" t="s"><v>4</v></c><c r="F1" t="s"><v>5</v></c><c r="G1" t="s"><v>6</v></c><c r="H1" t="s"><v>7</v></c></row>'
+    '<row r="2"><c r="A2" s="1"><v>46366</v></c><c r="B2" t="s"><v>11</v></c><c r="C2"><v>3</v></c><c r="D2" s="3"><v>1599.5</v></c>'
+    '<c r="E2" s="2"><v>46366.604166666664</v></c><c r="F2" t="s"><v>8</v></c><c r="G2" t="b"><v>1</v></c><c r="H2" t="e"><v>#N/A</v></c></row>'
+    '<row r="3"><c r="A3" s="1"><v>10</v></c><c r="B3" t="inlineStr"><is><t>Inline &quot;q&quot;</t></is></c><c r="C3"><f>1+2</f><v>-0</v></c>'
+    '<c r="D3"><v>1E-05</v></c><c r="E3" s="4"><v>1.25</v></c><c r="F3" t="s"><v>9</v></c><c r="G3" t="str"><f>"x"</f><v>formula text</v></c></row>'
+    '<row r="5"><c r="B5" t="s"><v>10</v></c><c r="D5"><v>0.1</v></c><c r="F5" t="s"><v>12</v></c></row>'
+    '<row r="6"><c r="A6" s="1"/><c r="C6"><v>007</v></c><c r="D6"><v>123456789012345678</v></c><c t="s"><v>11</v></c><c><v>2.50</v></c></row>'
+    "<row r=\"7\"><c r='A7' s='1'><v>59.5</v></c><c r=\"B7\" s=\"2\"><v>0.75</v></c><c r=\"C7\" s=\"1\"><v>99999999</v></c><c r=\"J7\"><v>5</v></c></row>"
+)
+
+
+def test_accounting_xlsx_scan_matches_openpyxl():
+    """Shared strings, rich text, phonetic runs, entities, dates, date-times, times, booleans, errors, cached formula
+    values, sparse and unnumbered cells: the compiled scan reads exactly what openpyxl reads."""
+    import warnings
+
+    from app.services import accounting_files as files
+
+    data = _xlsx(_ROWS, _SHARED)
+    assert files._scan_xlsx(data)  # the fast path handles this file (no fallback)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # openpyxl warns about C7, a date serial past the year 9999 (read as #VALUE!)
+        header, body, width = accounting.shape_rows(files._openpyxl_rows(data), False)
+    expected = (files._headers(header), body)
+    assert files.read_table("orders.xlsx", data) == expected
+    names, rows = expected
+    assert names == ["Order Date", "SKU", "Qty", "Price", "When", "Note", "OK", "Flag", "Column 9", "Column 10"]
+    assert rows[0][:8] == ["2026-12-10", "SKU-1", "3", "1599.5", "2026-12-10 14:30:00", "شاشة سامسونج", "true", "#N/A"]
+    assert rows[1][5] == "A & B <x> AB x000D_" and rows[1][3] == "0.00001" and rows[1][2] == "0"
+    assert rows[2][5] == "line1\nline2" and rows[3][3] == "123456789012345678" and rows[3][4] == "SKU-1"
+    assert rows[4] == ["1900-02-28 12:00:00", "18:00:00", "#VALUE!", None, None, None, None, None, None, "5"]
+    pure = _source("accounting")
+    for module in (accounting, pure):
+        assert module.xlsx_sheet_rows(f'<worksheet><sheetData>{_ROWS}</sheetData></worksheet>', module.xlsx_shared_strings(
+            "<sst>" + "".join(_SHARED) + "</sst>"), frozenset({1, 2, 4}), frozenset({4}), None, 100) == \
+            accounting.xlsx_sheet_rows(f'<worksheet><sheetData>{_ROWS}</sheetData></worksheet>', accounting.xlsx_shared_strings(
+                "<sst>" + "".join(_SHARED) + "</sst>"), frozenset({1, 2, 4}), frozenset({4}), None, 100)
+
+
+def test_accounting_xlsx_unusual_files_fall_back_to_openpyxl():
+    from app.services import accounting_files as files
+
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    prefixed = _xlsx("", extra={"xl/worksheets/sheet1.xml": f'<x:worksheet xmlns:x="{main}"><x:sheetData><x:row r="1"><x:c r="A1" t="inlineStr">'
+                                                         '<x:is><x:t>Name</x:t></x:is></x:c></x:row><x:row r="2"><x:c r="A2"><x:v>5</x:v></x:c></x:row>'
+                                                         '</x:sheetData></x:worksheet>'})
+    cdata = _xlsx('<row r="1"><c r="A1" t="inlineStr"><is><t><![CDATA[Name]]></t></is></c></row><row r="2"><c r="A2"><v>5</v></c></row>')
+    for data in (prefixed, cdata):
+        try:
+            files._scan_xlsx(data)
+            raise AssertionError("the scan should not take this file")
+        except accounting.UnsupportedXlsx:
+            pass
+        assert files.read_table("x.xlsx", data) == (["Name"], [["5"]])  # read by openpyxl instead
+
+
+def test_accounting_values_match_source():
+    pure = _source("accounting")
+    rng = random.Random(5)
+    pieces = ["0", "1", "9", "12", "2026", ".", ",", "-", "+", " ", "(", ")", "EGP", "١٢", "٫", "٬", "/", ":", "T", "pm", "Dec", "e",
+              "yes", "نعم", "x", "2026-12-10", "10/12/2026", "31/02/2026", "14:30", "1,599.00"]
+    for _ in range(20000):
+        sample = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 5)))
+        for name in ("parse_decimal", "parse_integer", "parse_date", "parse_datetime", "parse_boolean"):
+            results = []
+            for module in (accounting, pure):
+                try:
+                    results.append(("ok", getattr(module, name)(sample)))
+                except (ValueError, ArithmeticError) as exc:
+                    results.append(("error", type(exc).__name__))
+            assert results[0] == results[1], (name, sample)
+    assert accounting.parse_decimal("EGP 1,599.50") == Decimal("1599.50") and accounting.parse_decimal("(15)") == Decimal(-15)
+    assert accounting.parse_integer("١٢") == 12 and accounting.parse_date("10/12/2026") == date(2026, 12, 10)
+    assert accounting.parse_datetime("10/12/2026 2:30 pm") == datetime(2026, 12, 10, 14, 30)
+
+
+def test_accounting_rules_upload_and_writer_match_source():
+    from types import SimpleNamespace
+
+    pure = _source("accounting")
+    rng = random.Random(9)
+    columns = [SimpleNamespace(id=f"c{i}", data_type=kind, required=i % 2 == 0, nullable=i % 3 != 0, name=f"Col {i}")
+               for i, kind in enumerate(["string", "integer", "decimal", "date", "datetime", "boolean", "decimal", "integer"])]
+    values = ["", " ", "12", "-3", "1.5", "1,599.00", "x", "2026-12-10", "10/12/2026", "2026-12-10 14:30:00", "yes", "لا", "007",
+              "0.00001", "١٢", "=HYPERLINK(\"x\")", "a<b>&\"c\"", " pad ", "1234567890123456", None]
+    rows = []
+    for _ in range(3000):
+        cells = {column.id: rng.choice(values) for column in columns if rng.random() > .1}
+        rows.append({key: value for key, value in cells.items() if value is not None})
+    spec, pure_spec = accounting.compile_columns(columns), pure.compile_columns(columns)
+    assert spec == pure_spec
+    problems = accounting.validate_rows(spec, rows)
+    assert problems == pure.validate_rows(pure_spec, rows)
+    assert accounting.sheet_rows_xml(spec, rows, problems[0], 2, (2, 3, 4)) == pure.sheet_rows_xml(pure_spec, rows, problems[0], 2, (2, 3, 4))
+    raw = [[rng.choice([None, "", "  a ", 3, 2.5, 1e-05, True, date(2026, 1, 2), datetime(2026, 1, 2, 3, 4, 5), "x\x00y"])
+            for _ in range(rng.randint(0, 6))] for _ in range(500)]
+    assert accounting.shape_rows([list(row) for row in raw]) == pure.shape_rows([list(row) for row in raw])
+    header, body, width = accounting.shape_rows(raw)
+    present, defaults = [("a", 0), ("b", 1)], [("b", "2026-12-10"), ("z", "now")]
+    cells = accounting.build_cells(body, present, defaults)
+    assert cells == pure.build_cells(body, present, defaults)
+    assert accounting.json_objects(cells) == pure.json_objects(cells)
+    import json
+    assert [json.loads(text) for text in accounting.json_objects(cells)] == cells
+    ids = accounting.random_ids(1000)
+    assert len(set(ids)) == 1000 and all(UUID(item).version == 4 for item in ids)
+
+
+def test_accounting_calc_matches_source():
+    from collections import defaultdict, deque
+
+    pure = _source("accounting")
+    rng = random.Random(3)
+    props = [UUID(int=index) for index in range(1, 13)]
+    product_of = {prop: UUID(int=100 + index // 3) for index, prop in enumerate(props)}
+    index = {"merchant_sku": defaultdict(set), "brand": defaultdict(set)}
+    for number, prop in enumerate(props):
+        index["merchant_sku"][f"sku-{number}"].add(prop)
+        index["brand"][["samsung", "lg"][number % 2]].add(prop)
+    columns = [SimpleNamespace(id=key, data_type=kind, required=True, nullable=True, name=key)
+               for key, kind in (("sku", "string"), ("brand", "string"), ("qty", "integer"), ("price", "decimal"), ("fees", "decimal"),
+                                 ("cost", "decimal"), ("date", "datetime"))]
+    rows = [{"sku": rng.choice([f"SKU-{n}" for n in range(14)] + [" sku-1 ", ""]), "brand": rng.choice(["Samsung", "LG", "x"]),
+             "qty": rng.choice(["1", "2", "-1", "0", "x", ""]), "price": rng.choice(["100", "99.5", "1,000", "", "x"]),
+             "fees": rng.choice(["", "5", "-2.5"]), "cost": rng.choice(["50", "", "40.25"]),
+             "date": rng.choice(["2026-01-0" + str(d) for d in range(1, 10)] + ["", "10/01/2026 2:30 pm", "bad"])} for _ in range(4000)]
+    rules = [("sku", "merchant_sku"), ("brand", "brand")]
+    for settings in (("qty", "price", True, "fees", False, None, True, "date"), (None, "price", False, "fees", True, "cost", True, None)):
+        results = []
+        for module in (accounting, pure):
+            sales, excluded, counts = module.collect_sales(rows, module.compile_columns(columns), rules, index, product_of, settings, 50)
+            sales.sort(key=lambda sale: sale[0])
+            lots = defaultdict(deque)
+            for number, prop in enumerate(props):
+                for lot in range(3):
+                    lots[prop].append([Decimal(random.Random(number * 10 + lot).randint(1, 9)), Decimal(80 + lot), datetime(2026, 1, 1 + lot, number)])
+            totals = defaultdict(lambda: {"rows": 0, "units": Decimal(0), "revenue": Decimal(0), "cost": Decimal(0), "fees": Decimal(0),
+                                          "estimated": Decimal(0), "props": set(), "consumed_units": Decimal(0), "consumed_cost": Decimal(0)})
+            module.cost_sales(sales, totals, lots, lambda product_id, variants: Decimal(70), {})
+            results.append((sales, excluded, counts, {key: dict(value) for key, value in totals.items()}))
+        assert results[0] == results[1]
+        assert sum(results[0][2].values()) + len(results[0][0]) == len(rows)

@@ -193,9 +193,11 @@ class Product(Base):
     )
 
     id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
-    name: Mapped[str] = mapped_column(String(255))
+    name: Mapped[str] = mapped_column(String(255))  # the English title
+    name_ar: Mapped[str | None] = mapped_column(String(255), nullable=True)  # the Arabic title
     brand: Mapped[str | None] = mapped_column(String(160), nullable=True, index=True)
-    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    description_ar: Mapped[str | None] = mapped_column(Text, nullable=True)
+    description_en: Mapped[str | None] = mapped_column(Text, nullable=True)
     # color_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
     # color_hex: Mapped[str | None] = mapped_column(String(7), nullable=True)
     # No application defaults: all product creation paths must supply both values.
@@ -208,6 +210,9 @@ class Product(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     barcodes: Mapped[list["ProductBarcode"]] = relationship(back_populates="product", cascade="all, delete-orphan")
     images: Mapped[list["ProductImage"]] = relationship(back_populates="product", cascade="all, delete-orphan")
+    media: Mapped[list["ProductMedia"]] = relationship(
+        back_populates="product", cascade="all, delete-orphan", order_by="ProductMedia.position, ProductMedia.created_at"
+    )
     merchant_stocks: Mapped[list["ProductMerchantStock"]] = relationship(back_populates="product", cascade="all, delete-orphan")
     stock_movements: Mapped[list["StockMovement"]] = relationship(back_populates="product", cascade="all, delete-orphan")
     product_props: Mapped[list["ProductProp"]] = relationship(
@@ -252,11 +257,21 @@ class ProductProp(Base):
     color_name: Mapped[str] = mapped_column(String(80), nullable=False)
     color_hex: Mapped[str] = mapped_column(String(7), nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="EGP", server_default="EGP")
-    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    description_ar: Mapped[str | None] = mapped_column(Text, nullable=True)
+    description_en: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The cover photo (the variant's first photo); every photo and video is a ProductMedia row.
     photo_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Who added the variant (the Products page lists variants with this user).
+    created_by_user_id: Mapped[PyUUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=func.now(), nullable=False)
     product: Mapped[Product] = relationship(back_populates="product_props")
+    barcodes: Mapped[list["ProductBarcode"]] = relationship(back_populates="product_prop", cascade="all, delete-orphan")
+    media: Mapped[list["ProductMedia"]] = relationship(
+        back_populates="product_prop", cascade="all, delete-orphan", order_by="ProductMedia.position, ProductMedia.created_at"
+    )
     merchant_stocks: Mapped[list["ProductMerchantStock"]] = relationship(
         back_populates="product_prop", cascade="all, delete-orphan"
     )
@@ -458,16 +473,25 @@ class BackgroundJob(Base):
 
 
 class ProductBarcode(Base):
+    """A barcode of a product (``product_prop_id`` empty) or of one variant (every variant gets its own)."""
     __tablename__ = "product_barcodes"
+    __table_args__ = (
+        # A variant has exactly one barcode; product barcodes (no variant) are not limited by this index.
+        Index("uq_product_barcodes_prop", "product_prop_id", unique=True, postgresql_where=text("product_prop_id IS NOT NULL")),
+    )
 
     id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
     product_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), index=True)
+    product_prop_id: Mapped[PyUUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("product_props.id", ondelete="CASCADE"), nullable=True
+    )
     value: Mapped[str] = mapped_column(String(128), unique=True, index=True)
     symbology: Mapped[str] = mapped_column(String(30), default="CODE_128")
     source: Mapped[str] = mapped_column(String(30), default="internal")
     is_primary: Mapped[bool] = mapped_column(Boolean, default=True)
     file_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     product: Mapped[Product] = relationship(back_populates="barcodes")
+    product_prop: Mapped["ProductProp | None"] = relationship(back_populates="barcodes")
 
 
 class ProductImage(Base):
@@ -479,6 +503,32 @@ class ProductImage(Base):
     image_type: Mapped[str] = mapped_column(String(30), default="original")
     variant: Mapped[str | None] = mapped_column(String(50), nullable=True)
     product: Mapped[Product] = relationship(back_populates="images")
+
+
+class ProductMedia(Base):
+    """A photo or a video of a variant (``product_prop_id`` set) or a video of a product (``product_prop_id`` empty).
+
+    A product's photos stay in ``product_images``; a variant's photos live here, and its first one is also kept in
+    ``ProductProp.photo_path`` (the cover shown by the withdrawals and receipts ledgers).
+    """
+    __tablename__ = "product_media"
+    __table_args__ = (
+        CheckConstraint("kind IN ('photo', 'video')", name="ck_product_media_kind"),
+        Index("ix_product_media_prop_position", "product_prop_id", "position"),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    product_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True)
+    product_prop_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("product_props.id", ondelete="CASCADE"), nullable=True)
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    file_path: Mapped[str] = mapped_column(Text, nullable=False)
+    content_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    actor_user_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
+    product: Mapped[Product] = relationship(back_populates="media")
+    product_prop: Mapped["ProductProp | None"] = relationship(back_populates="media")
 
 
 class ProductAuditEvent(Base):

@@ -28,6 +28,19 @@ from app.services.product_aggregates import (
 from app.services.product_command_rules import resolve_color_hex
 
 
+def _text(value: str | None) -> str | None:
+    """A description as stored: trimmed, and None when empty."""
+    return (str(value).strip() or None) if value else None
+
+
+def _user_uuid(value) -> UUID | None:
+    """The acting user as a UUID; an unknown actor is simply not recorded (like the other inventory operations)."""
+    try:
+        return UUID(str(value)) if value else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _normalize_identifier(value: str) -> str:
     return " ".join((value or "").strip().casefold().split())
 
@@ -269,7 +282,8 @@ async def create_product_prop_batch(
     actor_user_id: str | UUID | None = None,
     note: str | None = None,
     movement_type: str = "batch_received",
-    description: str | None = None,
+    description_ar: str | None = None,
+    description_en: str | None = None,
     merchant_skus: list[tuple[UUID | str, str]] | None = None,
     photo_path: str | None = None,
 ) -> ProductProp:
@@ -298,12 +312,16 @@ async def create_product_prop_batch(
         color_name=name,
         color_hex=color,
         currency=currency_code,
-        description=(description.strip() or None) if description else None,
+        description_ar=_text(description_ar),
+        description_en=_text(description_en),
         photo_path=photo_path,
+        created_by_user_id=_user_uuid(actor_user_id),
     )
     db.add(prop)
     await db.flush()
     add_merchant_skus(db, prop, sku_entries)
+    from app.services.barcodes import assign_variant_barcode
+    await assign_variant_barcode(db, prop)  # every new variant gets its own barcode
     await db.flush()
     if quantity > 0 and merchant_identifier:
         # Explicit stock receipt: the newly created batch is allocated directly
@@ -788,7 +806,8 @@ async def update_product_prop_fields(
     color_hex: str | None = None,
     currency: str | None = None,
     quantity: int | None = None,
-    description: str | None = None,
+    description_ar: str | None = None,
+    description_en: str | None = None,
     merchant_skus: list[tuple[UUID | str, str]] | None = None,
     actor_user_id: str | UUID | None = None,
 ) -> ProductProp:
@@ -816,8 +835,10 @@ async def update_product_prop_fields(
         entries = await validate_merchant_skus(db, merchant_skus, exclude_prop_id=prop.id)
         await db.execute(delete(ProductPropsMerchantsSku).where(ProductPropsMerchantsSku.prop_id == prop.id))
         add_merchant_skus(db, prop, entries)
-    if description is not None:
-        prop.description = description.strip() or None
+    if description_ar is not None:
+        prop.description_ar = _text(description_ar)
+    if description_en is not None:
+        prop.description_en = _text(description_en)
     if price is not None:
         prop.price = validate_price(price)
     if color_name is not None or color_hex is not None:

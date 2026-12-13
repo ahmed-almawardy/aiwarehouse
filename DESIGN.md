@@ -11,7 +11,7 @@ same change rather than working around it.
 | Product name | **AI Warehouse** (written `<span>AI</span> Warehouse`, the "AI" in the accent colour). Never "AI Warehouse" or "WarehouseAI". |
 | Brand mark | `Sparkles` icon on an accent tile (assistant sidebar, admin sidebar, login). |
 | Name | **AI Warehouse**, tagline "Powered by AI" / "مدعوم بالذكاء الاصطناعي" (a warehouse powered by AI, not a catalog). In code: `aiwarehouse` / `AIWarehouse` / `AIWAREHOUSE_`. |
-| Areas | **Dashboard** (landing page; one filter on top drives every number, default: previous month → today) · menu groups: **Products** (Products, Add inventory) · **Add stock** (Stock in, Received from merchants) · **Stock out** (Stock out, Withdrawals); the menu folds to an icon strip · **Products** (view only) · **Add inventory** (Admin/Dev; a missing merchant can be created from a variant SKU row) · **Stock in** (Admin/Dev: add stock to a variant) · **Stock out** · **Received from merchants** (stock-in ledger) · **Withdrawals** (stock-out ledger) · **Merchants** · **Users** · **Internal chat** · **Product assistant** (`/assistant`). |
+| Areas | **Dashboard** (landing page; one filter on top drives every number, default: previous month → today) · **Products** and **Product inventory** are two plain menu items (not grouped) · menu groups: **Add stock** (Stock in, Received from merchants) · **Stock out** (Stock out, Withdrawals); the menu folds to an icon strip · **Products** (view only; one row per variant: photo, name, price, quantity, date added, who added it) · **Product inventory** (`/admin/productInventory`, Admin/Dev; a missing merchant can be created from a variant SKU row) · **Stock in** (Admin/Dev: add stock to a variant) · **Stock out** · **Received from merchants** (stock-in ledger) · **Withdrawals** (stock-out ledger) · **Merchants** · **Users** · **Internal chat** · **Product assistant** (`/assistant`). |
 | Page titles | `<Page> — AI Warehouse` (for example `Dashboard — AI Warehouse`). |
 | Personality | Calm, precise, premium. Quiet surfaces; colour is reserved for actions, status and data. |
 | Voice (EN) | Short, plain and active: "Save changes", "Could not load the chat." No exclamation marks in system messages. |
@@ -75,11 +75,48 @@ Page-specific styles go in the component's `<style scoped>`.
 - **Stock rows:** every stock-in (opening stock, each Add stock) is a stock row with what is left of it.
   - Stock Out withdraws from one row. Other decreases (sales, negative corrections) take from the oldest rows first.
   - Stock In and Stock Out list only rows that still hold units. Received from merchants keeps every row.
+- **Accounting sheet** (`AccountingSheet.vue`) looks like a spreadsheet: grey column letters and row numbers, a cell-reference bar, and an accent outline on the selected cell.
+  - Bad cells get a red tint and a red corner mark; a cell whose column was missing from the file is hatched.
+  - Keys: arrows (mirrored in Arabic), Tab, Enter or F2 to edit, Escape to cancel, Delete to clear.
 - **Long lists inside a card** use `MiniPager`: a product's variants (5 a page) and a variant's stock rows (5 a page), from `useStockRows()`.
+- **Two languages per product:** Add/Edit product asks for an English and an Arabic title, and an Arabic and an English
+  description for the product and for each variant (Arabic inputs are `dir="rtl"`, English `dir="ltr"`). The brand is optional.
+  Typing a product description copies it, as it is typed, to the variants that still show the product's text in that language;
+  a variant edited on its own keeps its text, and variant edits never go back to the product.
 - **One product per name + brand:** a product can't be added twice (case, spacing and Arabic letter forms ignored).
+  The English title is the name; no brand matches products without one.
   The form warns early and offers the existing product; the API enforces it (409 `duplicate_product`).
-- **Colour names:** a picked variant colour is saved with its Arabic name from `utils/arabicColors.ts` (aligned with the backend
-  colour vocabulary, so chat commands find it).
+- **Colour names:** a variant colour is chosen with the colour picker first; that fills in its Arabic name from
+  `utils/arabicColors.ts` (aligned with the backend colour vocabulary, so chat commands find it). The name input stays disabled
+  until a colour is picked, then the user can edit it; a typed name is kept when another colour is picked, and it is saved with
+  the variant. A custom name may not match the chat vocabulary.
+- **Photos and videos:** the product and every variant take many photos (required: at least one; the first is the main/cover photo)
+  and many videos (optional), in `MediaPicker.vue` behind a small **Photos | Videos** switcher; both kinds are saved together.
+  Photos are JPG/PNG/WebP up to 15 MB (20 per owner); videos are MP4/WebM/MOV up to 100 MB (`MAX_VIDEO_MB`, 10 per owner), checked by
+  their first bytes. A product is created with its photos in one request; videos follow one request each (`POST …/videos`), so a failed
+  upload resumes as an edit. Every item previews before saving (photos in the lightbox, videos play in the grid) and after.
+  A variant's photos and all videos are `product_media` rows; a product's photos stay in `product_images`.
+- **Descriptions:** a product and each variant have two stored fields, `description_ar` and `description_en` (database columns, API
+  fields and form inputs alike); there is no single `description`. Lists show the one in the interface language (the other when it is
+  empty), details show both (`utils/descriptions.ts`). Editing one language leaves the other alone. Only the AI pipeline and the
+  moderator approval requests still carry a combined "Arabic section, English section" text; it is split into the two fields when a
+  product is created from it.
+- **Albums (Product inventory list):** one photo is a plain image; two or more are grouped in a small album (`MediaAlbum.vue`) that
+  scrolls when there are many. A click opens it like the iPhone Photos app (a sheet growing out of the small album, items in a grid);
+  a click outside, the X or Escape closes it. A photo opened from it uses the normal lightbox (paging through the album); a video
+  opens in a player with the same paging. Same for a product's photos and videos and for each variant's. One video shows its first
+  frame with a play button.
+- **Numbers and dates are English everywhere** (Latin digits, English month names), also in the Arabic UI: `localeIntlTags` maps both
+  languages to `en-US`. Format with `intlLocale.value`; never call `toLocaleString()` without a locale. Use `locale.value` (`ar`/`en`)
+  for words and sorting (list "and", collation).
+- **Barcodes:** every product and every variant has its own CODE-128 barcode (internal `AW…` value), created with the variant and drawn
+  on first request (`GET /api/v1/products/{id}/props/{variant}/barcode.svg`). Scanning a variant barcode finds its product.
+- **Average price:** always the quantity-weighted mean of the unit prices of the stock-ins (`initial` and `stock_in` rows) of a variant,
+  or of all variants of a product, per currency (`services/stock_pricing.py`); it never comes from the variants' list prices, and
+  corrections do not count. Shown on Products, Product inventory, Stock in/out and the dashboard; "—" until a stock-in exists.
+- **Deleting:** anything the user deletes asks first in one dialog (`ConfirmDialog.vue`, `useConfirm()`): products, saved or chosen
+  photos and videos, unsaved variants, conversations, memories, accounting rows/columns/templates, and closing a call room. The object
+  is deleted only after the confirm button; Cancel, Escape or a click outside only close the dialog. Never use the browser `confirm()`.
 
 ## 5. RTL (Arabic) rules
 
@@ -116,7 +153,7 @@ Page-specific styles go in the component's `<style scoped>`.
   Use them; don't repeat role lists in components.
 - Hide what a role can't use (links, buttons, nav items) instead of showing it disabled. The API still enforces every rule.
 - **Products** is view only for every role. Every product write (add, edit, restock, stock at a merchant, delete) lives on
-  **Add inventory** (`/admin/addInventory`, Admin/Dev).
+  **Product inventory** (`/admin/productInventory`, Admin/Dev; the old `/admin/addInventory` address redirects here).
 - Landing page: `/` redirects to `/admin/dashboard`, or to `/admin/products` for read-only roles. The product assistant is at `/assistant`.
 
 ## 8. Text & translation

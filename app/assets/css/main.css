@@ -108,7 +108,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
 .small { font-size: 11.5px; }
 .product-title-row .small { margin: 4px 0 0; }
 .confidence { flex: 0 0 auto; padding: 4px 6px; border-radius: 6px; color: var(--warning); background: color-mix(in srgb, color-mix(in srgb, var(--warning) 45%, var(--panel)) 10%, transparent); font-size: 11px; font-weight: 700; }
-.product-description { margin: 9px 0; color: var(--muted-2); font-size: 11.5px; line-height: 1.5; }
+.product-description { margin: 9px 0; color: var(--muted-2); font-size: 13.5px; font-weight: 600; line-height: 1.6; }
+/* Small "Sold out" badge (Nuxt UI UBadge) shown beside a variant quantity of 0. */
+.sold-out-badge { margin-inline-start: 8px; vertical-align: middle; white-space: nowrap; }
 .product-meta { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
 .barcode-value { display: inline-flex; align-items: center; gap: 5px; color: var(--accent-contrast); font: 600 10px ui-monospace, monospace; }
 .text-link { color: var(--accent); font-size: 11.5px; text-decoration: none; }

@@ -3,17 +3,34 @@
  * Pinia store `stores/productDraft.ts` and unit-tested by scripts/check-frontend-regressions.mjs.
  * Validation returns i18n keys; the component translates them.
  */
-import type { AdminProduct, InventoryProductPayload, InventoryVariantPayload, ProductPropBatch } from '../composables/useAdminApi'
+import type { AdminMedia, AdminProduct, InventoryProductPayload, InventoryVariantPayload, ProductPropBatch } from '../composables/useAdminApi'
 
 export const MAX_VARIANTS = 50
 export const MAX_PHOTO_BYTES = 15 * 1024 * 1024
 export const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+/** Videos are optional; the server accepts the same types and sizes (MAX_VIDEO_MB). */
+export const MAX_VIDEO_BYTES = 100 * 1024 * 1024
+export const VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime']
+export const MAX_PHOTOS = 20
+export const MAX_VIDEOS = 10
 export const CURRENCY = 'EGP'
+
+/** A photo or video already on the server. */
+export interface SavedMedia { id: string; url: string }
+/** The product, or a variant: every photo (required, at least one) and video (optional) it holds. */
+export interface MediaOwner { photos: File[]; videos: File[]; savedPhotos: SavedMedia[]; savedVideos: SavedMedia[] }
+export type MediaKind = 'photo' | 'video'
+export const mediaFiles = (owner: MediaOwner, kind: MediaKind) => (kind === 'photo' ? owner.photos : owner.videos)
+export const savedMedia = (owner: MediaOwner, kind: MediaKind) => (kind === 'photo' ? owner.savedPhotos : owner.savedVideos)
+const toSaved = (items: AdminMedia[] | undefined): SavedMedia[] => (items || []).map(item => ({ id: item.id, url: item.url }))
+export const emptyMedia = (): MediaOwner => ({ photos: [], videos: [], savedPhotos: [], savedVideos: [] })
 
 export interface SkuRow { key: number; sku: string; merchantId: string; merchantName: string }
 export interface PendingSku { sku: string; merchantText: string; merchantId: string | null }
-export interface VariantValues { price: string; quantity: string; colorHex: string; colorName: string; description: string; skus: string }
-export interface Variant {
+export interface VariantValues {
+  price: string; quantity: string; colorHex: string; colorName: string; descriptionAr: string; descriptionEn: string; skus: string
+}
+export interface Variant extends MediaOwner {
   key: number
   /** Set for a variant that already exists (edit mode, or created by an earlier partial save). */
   id?: string
@@ -24,16 +41,21 @@ export interface Variant {
   quantity: string
   colorHex: string
   colorName: string
-  description: string
-  photo: File | null
-  photoUrl: string | null
+  /** The colour name was typed by the user: picking another colour keeps it instead of re-naming the colour. */
+  colorNameEdited?: boolean
+  descriptionAr: string
+  descriptionEn: string
   skus: SkuRow[]
   pending: PendingSku | null
 }
 /** Product status chosen in Edit product (a new product's status follows its quantity on the server). */
 export const PRODUCT_STATUSES = ['draft', 'in_stock', 'out_of_stock'] as const
 export type ProductStatus = typeof PRODUCT_STATUSES[number]
-export interface ProductFields { name: string; brand: string; description: string; photo: File | null; photoUrl: string | null; status?: ProductStatus }
+/** name is the English title and nameAr the Arabic one; the brand is optional. */
+export interface ProductFields extends MediaOwner {
+  name: string; nameAr: string; brand: string; descriptionAr: string; descriptionEn: string; status?: ProductStatus
+}
+export type DescriptionField = 'descriptionAr' | 'descriptionEn'
 export interface Draft { product: ProductFields; variants: Variant[]; active: 'product' | number; nextKey: number }
 export type FieldErrors = Record<string, string>
 /** The product tab, or a variant (by its key). */
@@ -43,14 +65,42 @@ export const emptyPending = (): PendingSku => ({ sku: '', merchantText: '', merc
 export const normalizeSku = (value: string) => value.split(/\s+/).filter(Boolean).join(' ')
 export const skuSignature = (rows: SkuRow[]) => rows.map(row => `${row.merchantId}|${row.sku}`).sort().join(',')
 export const variantValues = (v: Variant): VariantValues => ({
-  price: v.price, quantity: v.quantity, colorHex: v.colorHex, colorName: v.colorName, description: v.description, skus: skuSignature(v.skus),
+  price: v.price, quantity: v.quantity, colorHex: v.colorHex, colorName: v.colorName, descriptionAr: v.descriptionAr,
+  descriptionEn: v.descriptionEn, skus: skuSignature(v.skus),
 })
 
-export function newVariant(key: number): Variant {
+/** The same file as a new File object: previews are tracked per File, so two variants must not share one. */
+const copyFile = (file: File) => new File([file], file.name, { type: file.type, lastModified: file.lastModified })
+
+/**
+ * A new variant. Without a previous variant it starts with the product's descriptions (and follows them while they are
+ * not edited there). After a previous variant it starts as a copy of it: price, quantity, descriptions and the photos and
+ * videos still waiting to be saved. The colour and the merchants (SKUs) are left empty: each variant has its own.
+ * Media already saved on the server belongs to the previous variant and is not copied.
+ */
+export function newVariant(key: number, product?: Pick<ProductFields, DescriptionField>, previous?: Variant | null): Variant {
   return {
-    key, allocated: 0, price: '', quantity: '', colorHex: '', colorName: '', description: '',
-    photo: null, photoUrl: null, skus: [], pending: emptyPending(),
+    key, allocated: 0, price: previous?.price ?? '', quantity: previous?.quantity ?? '', colorHex: '', colorName: '',
+    descriptionAr: previous?.descriptionAr ?? product?.descriptionAr ?? '', descriptionEn: previous?.descriptionEn ?? product?.descriptionEn ?? '',
+    ...emptyMedia(), photos: previous?.photos.map(copyFile) ?? [], videos: previous?.videos.map(copyFile) ?? [],
+    skus: [], pending: emptyPending(),
   }
+}
+
+/**
+ * Typing a product description copies it, as it is typed, to every variant whose description in that language still
+ * matches the product's (a new variant, or one never edited on its own). A variant edited on its own keeps its text,
+ * and variant edits are never copied back to the product.
+ */
+export function setProductDescription(draft: Draft, field: DescriptionField, text: string) {
+  const previous = draft.product[field]
+  for (const variant of draft.variants) if (variant[field] === previous) variant[field] = text
+  draft.product[field] = text
+}
+
+/** (Arabic, English) descriptions of a product or a variant as the API returns them. */
+function descriptionsOf(item: { description_ar?: string | null; description_en?: string | null }) {
+  return { ar: item.description_ar || '', en: item.description_en || '' }
 }
 
 function variantFromProp(prop: ProductPropBatch, key: number): Variant {
@@ -62,9 +112,12 @@ function variantFromProp(prop: ProductPropBatch, key: number): Variant {
     quantity: String(prop.quantity ?? 0),
     colorHex: (prop.color_hex || '').toUpperCase(),
     colorName: prop.color_name || '',
-    description: prop.description || '',
-    photo: null,
-    photoUrl: prop.photo_url || null,
+    descriptionAr: descriptionsOf(prop).ar,
+    descriptionEn: descriptionsOf(prop).en,
+    photos: [],
+    videos: [],
+    savedPhotos: toSaved(prop.photos),
+    savedVideos: toSaved(prop.videos),
     skus: (prop.merchant_skus || []).map((entry, index) => ({
       key: key * 100 + index, sku: entry.sku, merchantId: String(entry.merchant_id), merchantName: entry.merchant_name || '',
     })),
@@ -78,15 +131,20 @@ function variantFromProp(prop: ProductPropBatch, key: number): Variant {
 /** A fresh draft, or one filled from an existing product (edit mode). */
 export function initialDraft(product: AdminProduct | null): Draft {
   if (!product) {
-    return { product: { name: '', brand: '', description: '', photo: null, photoUrl: null }, variants: [], active: 'product', nextKey: 1 }
+    return {
+      product: { name: '', nameAr: '', brand: '', descriptionAr: '', descriptionEn: '', ...emptyMedia() },
+      variants: [], active: 'product', nextKey: 1,
+    }
   }
   const variants = [...(product.product_props || [])]
     .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))
     .map((prop, index) => variantFromProp(prop, index + 1))
-  const original = product.images.find(image => image.image_type === 'original') || product.images[0]
+  const originals = product.images.filter(image => image.image_type === 'original')
   return {
     product: {
-      name: product.name, brand: product.brand || '', description: product.description || '', photo: null, photoUrl: original?.url || null,
+      name: product.name, nameAr: product.name_ar || '', brand: product.brand || '',
+      descriptionAr: descriptionsOf(product).ar, descriptionEn: descriptionsOf(product).en,
+      photos: [], videos: [], savedPhotos: toSaved(originals), savedVideos: toSaved(product.videos),
       status: (PRODUCT_STATUSES as readonly string[]).includes(product.status) ? product.status as ProductStatus : undefined,
     },
     variants,
@@ -99,7 +157,10 @@ export function initialDraft(product: AdminProduct | null): Draft {
 export function isDraft(value: unknown): value is Draft {
   const draft = value as Draft | null
   return Boolean(draft && typeof draft === 'object' && draft.product && typeof draft.product.name === 'string'
-    && Array.isArray(draft.variants) && typeof draft.nextKey === 'number')
+    && typeof draft.product.nameAr === 'string' && typeof draft.product.descriptionEn === 'string'
+    && Array.isArray(draft.product.photos) && Array.isArray(draft.product.videos)
+    && Array.isArray(draft.variants) && typeof draft.nextKey === 'number'
+    && draft.variants.every(v => typeof v?.descriptionEn === 'string' && Array.isArray(v.photos) && Array.isArray(v.videos)))
 }
 
 /** i18n key of the reason a photo is rejected, or ''. */
@@ -108,6 +169,16 @@ export function photoProblem(file: Pick<File, 'type' | 'size'>): string {
   if (file.size > MAX_PHOTO_BYTES) return 'invPhotoSize'
   return ''
 }
+
+/** i18n key of the reason a video is rejected, or ''. */
+export function videoProblem(file: Pick<File, 'type' | 'size'>): string {
+  if (!VIDEO_TYPES.includes(file.type)) return 'invVideoType'
+  if (file.size > MAX_VIDEO_BYTES) return 'invVideoSize'
+  return ''
+}
+
+/** The photo is required: at least one photo, new or already saved. */
+export const hasPhoto = (owner: MediaOwner) => owner.photos.length + owner.savedPhotos.length > 0
 
 /** i18n key of the reason a pending SKU row cannot be saved, or ''. */
 export function skuProblem(draft: Draft, pending: PendingSku, merchantKnown: boolean): string {
@@ -122,9 +193,10 @@ export function skuProblem(draft: Draft, pending: PendingSku, merchantKnown: boo
 export function productErrors(product: ProductFields): FieldErrors {
   const errors: FieldErrors = {}
   if (!product.name.trim()) errors.name = 'invRequired'
-  if (!product.brand.trim()) errors.brand = 'invRequired'
-  if (!product.description.trim()) errors.description = 'invRequired'
-  if (!product.photo && !product.photoUrl) errors.photo = 'invRequired'
+  if (!product.nameAr.trim()) errors.nameAr = 'invRequired'
+  if (!product.descriptionAr.trim()) errors.descriptionAr = 'invRequired'
+  if (!product.descriptionEn.trim()) errors.descriptionEn = 'invRequired'
+  if (!hasPhoto(product)) errors.photo = 'invPhotoRequired'
   return errors
 }
 
@@ -139,9 +211,11 @@ export function variantErrors(variant: Variant): FieldErrors {
   if (variant.quantity.trim() === '') errors.quantity = 'invRequired'
   else if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > 2_147_483_647) errors.quantity = 'invQuantityInvalid'
   else if (quantity < variant.allocated) errors.quantity = 'invQuantityAllocated'
-  if (!variant.colorName || !/^#[0-9A-F]{6}$/i.test(variant.colorHex)) errors.color = 'invColorRequired'
-  if (!variant.description.trim()) errors.description = 'invRequired'
-  if (!variant.photo && !variant.photoUrl) errors.photo = 'invRequired'
+  // The colour is chosen with the colour picker first; its name (editable) is saved with it.
+  if (!variant.colorName.trim() || !/^#[0-9A-F]{6}$/i.test(variant.colorHex)) errors.color = 'invColorRequired'
+  if (!variant.descriptionAr.trim()) errors.descriptionAr = 'invRequired'
+  if (!variant.descriptionEn.trim()) errors.descriptionEn = 'invRequired'
+  if (!hasPhoto(variant)) errors.photo = 'invPhotoRequired'
   return errors
 }
 
@@ -149,10 +223,11 @@ export function variantPayload(v: Variant): InventoryVariantPayload {
   return {
     price: Number(v.price).toFixed(2),
     quantity: Number(v.quantity),
-    color_name: v.colorName,
+    color_name: v.colorName.trim(),
     color_hex: v.colorHex.toUpperCase(),
     currency: CURRENCY,
-    description: v.description.trim(),
+    description_ar: v.descriptionAr.trim(),
+    description_en: v.descriptionEn.trim(),
     merchant_skus: v.skus.map(row => ({ merchant_id: row.merchantId, sku: row.sku })),
   }
 }
@@ -160,9 +235,12 @@ export function variantPayload(v: Variant): InventoryVariantPayload {
 export function createPayload(draft: Draft): InventoryProductPayload {
   return {
     name: draft.product.name.trim(),
-    brand: draft.product.brand.trim(),
-    description: draft.product.description.trim(),
-    variants: draft.variants.map(variantPayload),
+    name_ar: draft.product.nameAr.trim(),
+    brand: draft.product.brand.trim() || null,
+    description_ar: draft.product.descriptionAr.trim(),
+    description_en: draft.product.descriptionEn.trim(),
+    variants: draft.variants.map(v => ({ ...variantPayload(v), photo_count: v.photos.length })),
+    photo_count: draft.product.photos.length,
   }
 }
 
@@ -178,37 +256,58 @@ export function variantChanges(v: Variant): Partial<InventoryVariantPayload> {
     changes.color_name = data.color_name
     changes.color_hex = data.color_hex
   }
-  if (v.description !== before.description) changes.description = data.description
+  if (v.descriptionAr !== before.descriptionAr) changes.description_ar = data.description_ar
+  if (v.descriptionEn !== before.descriptionEn) changes.description_en = data.description_en
   if (skuSignature(v.skus) !== before.skus) changes.merchant_skus = data.merchant_skus
   return changes
 }
 
-/** A copy of the draft that later typing does not change (photos are shared: files are never modified). */
+const cloneMedia = (owner: MediaOwner): MediaOwner => ({
+  photos: [...owner.photos], videos: [...owner.videos],
+  savedPhotos: owner.savedPhotos.map(item => ({ ...item })), savedVideos: owner.savedVideos.map(item => ({ ...item })),
+})
+
+/** A copy of the draft that later typing does not change (the files are shared: files are never modified). */
 export function cloneDraft(draft: Draft): Draft {
   return {
     ...draft,
-    product: { ...draft.product },
+    product: { ...draft.product, ...cloneMedia(draft.product) },
     variants: draft.variants.map(v => ({
-      ...v, original: v.original && { ...v.original }, skus: v.skus.map(row => ({ ...row })), pending: v.pending && { ...v.pending },
+      ...v, ...cloneMedia(v), original: v.original && { ...v.original }, skus: v.skus.map(row => ({ ...row })), pending: v.pending && { ...v.pending },
     })),
   }
 }
 
+/** After a product was created: its photos are saved, so they now count as saved media and the variants know their ids
+ *  (a failed video upload then resumes as an edit instead of creating the product twice). */
+export function markCreated(draft: Draft, product: AdminProduct, batchIds: string[]) {
+  draft.product.photos = []
+  draft.product.savedPhotos = toSaved(product.images.filter(image => image.image_type === 'original'))
+  draft.variants.forEach((variant, index) => {
+    variant.id = batchIds[index]
+    variant.photos = []
+    variant.savedPhotos = toSaved(product.product_props.find(prop => prop.id === variant.id)?.photos)
+    variant.original = variantValues(variant)
+  })
+}
+
 const fileSignature = (file: File | null) => (file ? `${file.name}|${file.size}|${file.lastModified}` : '')
+const mediaSignature = (owner: MediaOwner, kind: MediaKind) =>
+  [...mediaFiles(owner, kind).map(fileSignature), ...savedMedia(owner, kind).map(item => item.id)].join('|')
 
 /** The current value of one input, as text: a server error stays on the input until this changes. */
 export function fieldValue(draft: Draft, scope: Scope, field: string): string {
   if (scope === 'product') {
     const product = draft.product
-    if (field === 'photo') return fileSignature(product.photo) || product.photoUrl || ''
-    return String(product[field as 'name' | 'brand' | 'description' | 'status'] ?? '')
+    if (field === 'photo' || field === 'video') return mediaSignature(product, field)
+    return String(product[field as 'name' | 'nameAr' | 'brand' | DescriptionField | 'status'] ?? '')
   }
   const v = draft.variants.find(item => item.key === scope)
   if (!v) return ''
-  if (field === 'photo') return fileSignature(v.photo) || v.photoUrl || ''
+  if (field === 'photo' || field === 'video') return mediaSignature(v, field)
   if (field === 'color') return `${v.colorHex}|${v.colorName}`
   if (field === 'skus') return `${skuSignature(v.skus)}|${v.pending?.sku ?? ''}|${v.pending?.merchantId ?? ''}`
-  return String(v[field as 'price' | 'quantity' | 'description'] ?? '')
+  return String(v[field as 'price' | 'quantity' | DescriptionField] ?? '')
 }
 
 /** What the API said about a failed save (ApiError fields, or just a message for a network failure). */
@@ -226,14 +325,18 @@ export interface PlacedError { scope: Scope; field: string; text: string; key?: 
 export const REASON_KEYS: Record<string, string> = {
   sku_taken: 'invSkuTaken', sku_repeated: 'invSkuRepeated', sku_length: 'invSkuTooLong', merchant_inactive: 'invMerchantInactive',
   quantity_below_allocated: 'invQuantityAllocated', quantity_invalid: 'invQuantityInvalid', price_invalid: 'invPriceInvalid',
-  photo_type: 'invPhotoType', photo_size: 'invPhotoSize',
+  photo_type: 'invPhotoType', photo_size: 'invPhotoSize', photo_required: 'invPhotoRequired', video_type: 'invVideoType', video_size: 'invVideoSize',
 }
 
 /** API field names -> the draft input that shows the message. */
-const PRODUCT_INPUTS: Record<string, string> = { name: 'name', brand: 'brand', description: 'description', product_photo: 'photo', photo: 'photo', status: 'status' }
+const PRODUCT_INPUTS: Record<string, string> = {
+  name: 'name', name_ar: 'nameAr', brand: 'brand', description: 'descriptionEn', description_ar: 'descriptionAr', description_en: 'descriptionEn',
+  product_photo: 'photo', product_photos: 'photo', photo: 'photo', video: 'video', status: 'status',
+}
 const VARIANT_INPUTS: Record<string, string> = {
-  price: 'price', currency: 'price', quantity: 'quantity', color_name: 'color', color_hex: 'color', description: 'description',
-  merchant_skus: 'skus', skus: 'skus', sku: 'skus', merchant: 'skus', merchant_id: 'skus', photo: 'photo', variant_photos: 'photo',
+  price: 'price', currency: 'price', quantity: 'quantity', color_name: 'color', color_hex: 'color',
+  description: 'descriptionEn', description_ar: 'descriptionAr', description_en: 'descriptionEn',
+  merchant_skus: 'skus', skus: 'skus', sku: 'skus', merchant: 'skus', merchant_id: 'skus', photo: 'photo', variant_photos: 'photo', video: 'video',
 }
 
 /**
@@ -256,10 +359,12 @@ export function placeServerErrors(draft: Draft, problem: SaveProblem, step: Scop
   if (problem.code === 'invalid_field') {
     const field = String(detail.field ?? '')
     const values = Array.isArray(detail.values) ? detail.values.map(String) : []
-    if (field === 'photo') {
+    if (field === 'photo' || field === 'video') {
       const name = values[0] ?? ''
-      const owner = draft.product.photo?.name === name ? 'product' : draft.variants.find(v => v.photo?.name === name)?.key
-      put(owner ?? (step === null ? null : step), 'photo', problem.message, values)
+      const kind: MediaKind = field
+      const owner = mediaFiles(draft.product, kind).some(file => file.name === name) ? 'product'
+        : draft.variants.find(v => mediaFiles(v, kind).some(file => file.name === name))?.key
+      put(owner ?? (step === null ? null : step), field, problem.message, values)
     } else if (VARIANT_INPUTS[field] === 'skus') {
       const lower = values.map(value => value.toLowerCase())
       const owners = draft.variants.filter(v => v.skus.some(row => lower.includes(row.sku.toLowerCase())))

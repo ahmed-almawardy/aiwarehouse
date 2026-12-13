@@ -32,7 +32,7 @@ def test_withdraw_request_requires_merchant_and_positive_quantity():
         BatchWithdrawRequest.model_validate({"quantity": 2})
     with pytest.raises(ValidationError):
         BatchWithdrawRequest.model_validate({"merchant_id": str(uuid4()), "quantity": 0})
-    assert ProductPropUpdate.model_validate({"quantity": 0, "description": "x"}).quantity == 0
+    assert ProductPropUpdate.model_validate({"quantity": 0, "description_en": "x"}).quantity == 0
 
 
 @pytest_asyncio.fixture
@@ -52,7 +52,7 @@ async def world():
         db.add_all([noon, jumia, closed, product, other])
         await db.flush()
         white = ProductProp(id=uuid4(), product_id=product.id, price=Decimal("100"), quantity=10, color_name="White",
-                            color_hex="#FFFFFF", currency="EGP", description="Pearl white edition", created_at=t0)
+                            color_hex="#FFFFFF", currency="EGP", description_en="Pearl white edition", created_at=t0)
         black = ProductProp(id=uuid4(), product_id=product.id, price=Decimal("110"), quantity=5, color_name="Black",
                             color_hex="#000000", currency="USD", created_at=t0 + timedelta(hours=1))
         pixel = ProductProp(id=uuid4(), product_id=other.id, price=Decimal("50"), quantity=3, color_name="Grey",
@@ -172,13 +172,13 @@ async def test_withdrawals_count_as_sold_on_the_dashboard(world):
 async def test_editing_batch_quantity_moves_the_product_total_and_respects_allocations(world):
     async with world["factory"]() as db:
         product = await db.get(Product, world["product"].id)
-        await update_product_prop_fields(db, product, world["white"].id, quantity=12, description="  New text  ")
+        await update_product_prop_fields(db, product, world["white"].id, quantity=12, description_en="  New text  ")
         await db.commit()
     total, white, black, *_ = await _state(world)
     assert (total, white, black) == (17, 12, 5)
     async with world["factory"]() as db:
         prop = await db.get(ProductProp, world["white"].id)
-        assert prop.description == "New text"
+        assert prop.description_en == "New text"
         product = await db.get(Product, world["product"].id)
         with pytest.raises(ValueError, match="allocated to merchants"):
             await update_product_prop_fields(db, product, world["black"].id, quantity=1)

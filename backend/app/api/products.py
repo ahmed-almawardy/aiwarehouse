@@ -1,11 +1,12 @@
 import asyncio
+import time
 from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,17 +17,21 @@ from app.api.dependencies import (
 )
 from app.core.config import settings
 from app.db.session import get_db
-from app.models.entities import Product, ProductProp, ProductBarcode, ProductImage, User, Merchant, initial_product_status
+from app.models.entities import (
+    Product, ProductProp, ProductBarcode, ProductImage, ProductMedia, User, Merchant, initial_product_status,
+)
 from app.schemas import (
     InventoryProductIn, ProductCreate, ProductPropCreate, ProductPropUpdate, ProductStockReceive, ProductUpdate,
 )
 from app.services.barcodes import new_internal_barcode, write_code128_svg, decode_barcodes
 from app.services.catalog import (
-    get_product_by_barcode, index_product_images, product_load_options, serialize_product, set_audit_actor,
+    get_product_by_barcode, index_product_images, product_load_options, serialize_product, serialize_product_priced,
+    serialize_products_priced, set_audit_actor,
 )
 from app.services.inventory import allocate_unassigned_stock, create_product_prop_batch, update_product_prop_fields
 from app.services.product_aggregates import product_total_quantity
 from app.services.product_identity import DuplicateProductError, ensure_new_product_identity, find_same_product
+from app.services.media import add_media, media_dict, store_photo, store_video
 from app.services.storage import save_upload, public_media_url, copy_into_product_media
 from app.services.background_jobs import enqueue_job
 from app.services.field_errors import FieldValueError, value_error_detail
@@ -64,7 +69,7 @@ async def list_products(
         .limit(limit)
         .options(*product_load_options())
     )).all()
-    return {"items": [serialize_product(product) for product in rows], "limit": limit, "offset": offset}
+    return {"items": await serialize_products_priced(db, rows), "limit": limit, "offset": offset}
 
 
 @router.get("/identity")
@@ -78,7 +83,7 @@ async def find_product_identity(
     """The product that already uses this name + brand (the Add inventory form warns before submit)."""
     existing = await find_same_product(db, name, brand, exclude_id=exclude_id)
     loaded = await _load_product(db, str(existing.id)) if existing else None
-    return {"product": serialize_product(loaded) if loaded else None}
+    return {"product": await serialize_product_priced(db, loaded)}
 
 
 @router.get("/by-barcode/{barcode}")
@@ -214,7 +219,8 @@ async def create_product(
 
     await set_audit_actor(db, str(user.id))
     product = Product(
-        name=payload.name, merchant_from=merchant, description=payload.description,
+        name=payload.name, merchant_from=merchant,
+        description_ar=(payload.description_ar or "").strip() or None, description_en=(payload.description_en or "").strip() or None,
         status=initial_product_status(int(payload.quantity or 0)),
         brand=payload.brand.strip() if payload.brand else None,
     )
@@ -232,7 +238,8 @@ async def create_product(
                 color_name=batch.color_name if batch else payload.color_name,
                 color_hex=batch.color_hex if batch else payload.color_hex,
                 currency=payload.currency,
-                description=batch.description if batch else None,
+                description_ar=batch.description_ar if batch else None,
+                description_en=batch.description_en if batch else None,
                 merchant_skus=[(entry.merchant_id, entry.sku) for entry in batch.merchant_skus] if batch else None,
                 actor_user_id=str(user.id), movement_type="initial_batch",
                 note=f"Initial ProductProp batch {index} created with the product.",
@@ -250,54 +257,46 @@ async def create_product(
         raise HTTPException(status_code=409, detail="SKU or barcode already exists") from exc
     product = await _load_product(db, str(product.id))
     return {
-        "product": serialize_product(product) if product else None,
+        "product": await serialize_product_priced(db, product),
         "created_batch_ids": [str(prop.id) for prop in created_props],
     }
 
 
-_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
-_MAX_PHOTO_BYTES = 15 * 1024 * 1024
-
-
 async def _store_photo(upload: UploadFile, product_id: UUID, name: str, saved: list[Path]) -> Path:
     """Validate and copy one uploaded photo into the product's media folder (tracked for cleanup)."""
-    if (upload.content_type or "").lower() not in _IMAGE_TYPES:
-        raise FieldValueError(f"{upload.filename or 'Photo'}: use a JPG, PNG or WebP image.", field="photo", reason="photo_type", values=[upload.filename or ""])
-    temporary = await save_upload(upload, private=True)
-    try:
-        if temporary.stat().st_size > _MAX_PHOTO_BYTES:
-            raise FieldValueError(f"{upload.filename or 'Photo'} is larger than 15 MB.", field="photo", reason="photo_size", values=[upload.filename or ""])
-        destination = copy_into_product_media(temporary, str(product_id), name)
-    finally:
-        temporary.unlink(missing_ok=True)
-    saved.append(destination)
-    return destination
+    return await store_photo(upload, product_id, name, saved)
 
 
 @router.post("/inventory", status_code=201)
 async def create_inventory_product(
     payload: str = Form(..., description="InventoryProductIn as JSON"),
-    product_photo: UploadFile = File(...),
+    product_photos: list[UploadFile] = File(...),
     variant_photos: list[UploadFile] = File(...),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_admin_or_dev),
 ):
     """Add Inventory: one product, its variants, each variant's merchant SKUs and every photo, in one transaction.
 
-    ``variant_photos`` are matched to ``variants`` by position. Variant quantities stay unassigned
-    (no merchant balance) until a stock action allocates them, like every other creation path.
+    ``product_photos`` holds ``photo_count`` photos. ``variant_photos`` holds every variant's photos in order, variant
+    after variant, each variant taking its own ``photo_count`` of them. Every product and every variant needs at
+    least one photo. Videos are optional and are uploaded afterwards, one request each (``POST .../videos``), so a
+    request never grows past the proxy's body limit. Variant quantities stay unassigned (no merchant balance) until a
+    stock action allocates them, like every other creation path; every variant gets its own barcode.
     """
     try:
         data = InventoryProductIn.model_validate_json(payload)
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=exc.errors(include_url=False, include_context=False)) from exc
-    if len(variant_photos) != len(data.variants):
-        raise HTTPException(status_code=422, detail="Every variant needs exactly one photo.")
+    if len(product_photos) != data.photo_count:
+        raise HTTPException(status_code=422, detail="The product needs at least one photo.")
+    if len(variant_photos) != sum(variant.photo_count for variant in data.variants):
+        raise HTTPException(status_code=422, detail="Every variant needs at least one photo.")
     await _reject_duplicate(db, data.name, data.brand)
 
     await set_audit_actor(db, str(user.id))
     product = Product(
-        name=data.name, brand=data.brand, description=data.description,
+        name=data.name, name_ar=data.name_ar, brand=data.brand,
+        description_ar=data.description_ar, description_en=data.description_en,
         status=initial_product_status(sum(variant.quantity for variant in data.variants)),
     )
     db.add(product)
@@ -305,18 +304,28 @@ async def create_inventory_product(
     created_props: list[ProductProp] = []
     try:
         await db.flush()
-        original = await _store_photo(product_photo, product.id, "original.jpg", saved)
-        db.add(ProductImage(product_id=product.id, image_path=str(original), image_type="original", variant="original"))
-        for index, (variant, photo) in enumerate(zip(data.variants, variant_photos, strict=True), start=1):
-            photo_path = await _store_photo(photo, product.id, f"variant-{index}-{uuid4().hex}.jpg", saved)
-            created_props.append(await create_product_prop_batch(
+        for number, photo in enumerate(product_photos, start=1):  # the first one is the product's main photo
+            name = "original.jpg" if number == 1 else f"photo-{uuid4().hex}.jpg"
+            stored = await _store_photo(photo, product.id, name, saved)
+            db.add(ProductImage(
+                product_id=product.id, image_path=str(stored), image_type="original",
+                variant="original" if number == 1 else f"photo-{number:02d}",
+            ))
+        offset = 0
+        for index, variant in enumerate(data.variants, start=1):
+            prop = await create_product_prop_batch(
                 db, product, price=variant.price, quantity=variant.quantity,
                 color_name=variant.color_name, color_hex=variant.color_hex, currency=variant.currency,
-                description=variant.description, photo_path=str(photo_path),
+                description_ar=variant.description_ar, description_en=variant.description_en,
                 merchant_skus=[(entry.merchant_id, entry.sku) for entry in variant.merchant_skus],
                 actor_user_id=str(user.id), movement_type="initial_batch",
                 note=f"Variant {index} created from the Add Inventory form.",
-            ))
+            )
+            for photo in variant_photos[offset:offset + variant.photo_count]:
+                stored = await _store_photo(photo, product.id, f"variant-{index}-{uuid4().hex}.jpg", saved)
+                await add_media(db, product.id, prop, kind="photo", path=stored, actor_user_id=user.id)
+            offset += variant.photo_count
+            created_props.append(prop)
         await _assign_primary_barcode(db, product, None, None)
         await db.commit()
     except Exception as exc:
@@ -332,7 +341,7 @@ async def create_inventory_product(
     if created is not None:
         await index_product_images(db, created, actor_user_id=user.id)  # background job; the record is committed
     return {
-        "product": serialize_product(created) if created else None,
+        "product": await serialize_product_priced(db, created),
         "created_batch_ids": [str(prop.id) for prop in created_props],
     }
 
@@ -404,8 +413,8 @@ async def update_product(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     for field, value in changes.items():
-        if field in {"name", "brand", "description", "status"}:
-            if field == "brand" and isinstance(value, str):
+        if field in {"name", "name_ar", "brand", "description_ar", "description_en", "status"}:
+            if field in {"brand", "name_ar", "description_ar", "description_en"} and isinstance(value, str):
                 value = value.strip() or None
             setattr(product, field, value)
 
@@ -428,7 +437,7 @@ async def update_product(
         raise HTTPException(status_code=409, detail="Product update conflicts with existing data") from exc
 
     product = await _load_product(db, product_id)
-    return {"product": serialize_product(product) if product else None}
+    return {"product": await serialize_product_priced(db, product)}
 
 
 @router.post("/{product_id}/stock", status_code=201)
@@ -494,7 +503,7 @@ async def receive_product_stock(
         await db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     refreshed = await _load_product(db, str(product_id))
-    return {"movement": movement, "product": serialize_product(refreshed) if refreshed else None}
+    return {"movement": movement, "product": await serialize_product_priced(db, refreshed)}
 
 
 @router.post("/{product_id}/props", status_code=201)
@@ -530,7 +539,7 @@ async def add_product_prop(
             currency=payload.currency,
             actor_user_id=str(user.id), note=payload.note,
             movement_type="batch_created",
-            description=payload.description,
+            description_ar=payload.description_ar, description_en=payload.description_en,
             merchant_skus=[(entry.merchant_id, entry.sku) for entry in payload.merchant_skus],
         )
         await db.commit()
@@ -539,8 +548,8 @@ async def add_product_prop(
         await db.rollback()
         raise HTTPException(status_code=422, detail=value_error_detail(exc)) from exc
     refreshed = await _load_product(db, str(product_id))
-    prop_data = next((row for row in (serialize_product(refreshed) or {}).get("product_props", []) if row["id"] == str(prop.id)), None)
-    return {"product_prop": prop_data, "product": serialize_product(refreshed) if refreshed else None}
+    prop_data = next((row for row in ((await serialize_product_priced(db, refreshed)) or {}).get("product_props", []) if row["id"] == str(prop.id)), None)
+    return {"product_prop": prop_data, "product": await serialize_product_priced(db, refreshed)}
 
 
 @router.patch("/{product_id}/props/{prop_id}")
@@ -569,7 +578,7 @@ async def edit_product_prop(
         await db.rollback()
         raise HTTPException(status_code=422, detail=value_error_detail(exc)) from exc
     refreshed = await _load_product(db, str(product_id))
-    serialized = serialize_product(refreshed) if refreshed else None
+    serialized = await serialize_product_priced(db, refreshed)
     prop_data = next((row for row in (serialized or {}).get("product_props", []) if row["id"] == str(prop_id)), None)
     return {"product_prop": prop_data, "product": serialized}
 
@@ -597,6 +606,20 @@ async def delete_product(
     return None
 
 
+def _inside_product_media(path: Path, product_id) -> bool:
+    try:
+        path.resolve().relative_to((settings.media_dir / "products" / str(product_id)).resolve())
+    except ValueError:
+        return False
+    return True
+
+
+def _upload_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, ValueError):
+        return HTTPException(status_code=422, detail=value_error_detail(exc))
+    return HTTPException(status_code=500, detail="Upload failed.")
+
+
 @router.post("/{product_id}/images", status_code=201)
 async def add_product_image(
     product_id: str,
@@ -604,17 +627,80 @@ async def add_product_image(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_product_editor),
 ):
+    """Add one more photo to a product (a product can have many; the first one stays its main photo)."""
     product = await _load_product(db, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
-    uploaded = await save_upload(file, private=True)
-    destination = copy_into_product_media(uploaded, str(product.id), f"{uuid4().hex}.jpg")
-    image = ProductImage(product_id=product.id, image_path=str(destination), image_type="original")
-    db.add(image)
-    await db.commit()
+    saved: list[Path] = []
+    try:
+        destination = await _store_photo(file, product.id, f"{uuid4().hex}.jpg", saved)
+        # A label that sorts after "original" keeps the main photo first.
+        image = ProductImage(product_id=product.id, image_path=str(destination), image_type="original", variant=f"photo-{time.time_ns() // 1_000_000}")
+        db.add(image)
+        await db.commit()
+    except Exception as exc:
+        await db.rollback()
+        for path in saved:
+            path.unlink(missing_ok=True)
+        raise _upload_error(exc) from exc
     await db.refresh(image)
     await index_product_images(db, product, image_ids=[str(image.id)], actor_user_id=user.id)
-    return {"image_id": str(image.id), "url": public_media_url(destination)}
+    return {
+        "image_id": str(image.id), "url": public_media_url(destination),
+        "product": await serialize_product_priced(db, await _load_product(db, product_id)),
+    }
+
+
+@router.delete("/{product_id}/images/{image_id}", status_code=204)
+async def delete_product_image(
+    product_id: UUID,
+    image_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_product_editor),
+):
+    """Remove one photo of a product. The last photo cannot be removed: a product always keeps at least one."""
+    image = await db.scalar(select(ProductImage).where(ProductImage.id == image_id, ProductImage.product_id == product_id))
+    if image is None:
+        raise HTTPException(status_code=404, detail="Photo not found")
+    if image.image_type == "original":
+        originals = await db.scalar(select(func.count()).select_from(ProductImage).where(
+            ProductImage.product_id == product_id, ProductImage.image_type == "original",
+        ))
+        if (originals or 0) <= 1:
+            raise HTTPException(status_code=422, detail=value_error_detail(FieldValueError(
+                "A product needs at least one photo.", field="photo", reason="photo_required",
+            )))
+    path = Path(image.image_path)
+    await set_audit_actor(db, str(user.id))
+    await db.delete(image)
+    await db.commit()
+    if _inside_product_media(path, product_id):
+        path.unlink(missing_ok=True)
+    return None
+
+
+@router.post("/{product_id}/videos", status_code=201)
+async def add_product_video(
+    product_id: str,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_product_editor),
+):
+    """Add one video to a product (optional; MP4, WebM or MOV up to MAX_VIDEO_MB)."""
+    product = await _load_product(db, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    saved: list[Path] = []
+    try:
+        path, content_type, size = await store_video(file, product.id, saved)
+        media = await add_media(db, product.id, None, kind="video", path=path, content_type=content_type, size=size, actor_user_id=user.id)
+        await db.commit()
+    except Exception as exc:
+        await db.rollback()
+        for item in saved:
+            item.unlink(missing_ok=True)
+        raise _upload_error(exc) from exc
+    return {"media": media_dict(media), "product": await serialize_product_priced(db, await _load_product(db, product_id))}
 
 
 @router.post("/{product_id}/props/{prop_id}/image", status_code=201)
@@ -625,44 +711,111 @@ async def add_product_prop_image(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_admin_or_dev),
 ):
-    """Store the optional photo on one specific batch; never on another batch."""
+    """Add one more photo to one specific variant (never to another); a variant's first photo is its cover."""
     product = await _load_product(db, product_id, for_update=True)
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
     prop = next((item for item in product.product_props if item.id == prop_id), None)
     if prop is None:
         raise HTTPException(status_code=404, detail="Product batch not found")
-
-    uploaded = await save_upload(file, private=True)
-    destination = copy_into_product_media(
-        uploaded, str(product.id), f"batch-{prop.id}-{uuid4().hex}.jpg"
-    )
-    previous_path = Path(prop.photo_path) if prop.photo_path else None
-    prop.photo_path = str(destination)
+    saved: list[Path] = []
     try:
+        destination = await _store_photo(file, product.id, f"batch-{prop.id}-{uuid4().hex}.jpg", saved)
+        media = await add_media(db, product.id, prop, kind="photo", path=destination, actor_user_id=user.id)
         await set_audit_actor(db, str(user.id))
         await db.commit()
-    except Exception:
+    except Exception as exc:
         await db.rollback()
-        destination.unlink(missing_ok=True)
-        raise
-    finally:
-        uploaded.unlink(missing_ok=True)
-
-    if previous_path:
-        try:
-            previous_path.resolve().relative_to(
-                (settings.media_dir / "products" / str(product.id)).resolve()
-            )
-        except ValueError:
-            pass
-        else:
-            previous_path.unlink(missing_ok=True)
+        for item in saved:
+            item.unlink(missing_ok=True)
+        raise _upload_error(exc) from exc
     return {
         "product_id": str(product.id),
         "product_prop_id": str(prop.id),
-        "photo_url": public_media_url(destination),
+        "photo_url": public_media_url(Path(prop.photo_path)) if prop.photo_path else public_media_url(destination),
+        "media": media_dict(media),
+        "product": await serialize_product_priced(db, await _load_product(db, product_id)),
     }
+
+
+@router.post("/{product_id}/props/{prop_id}/videos", status_code=201)
+async def add_product_prop_video(
+    product_id: str,
+    prop_id: UUID,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin_or_dev),
+):
+    """Add one video to one specific variant (optional; MP4, WebM or MOV up to MAX_VIDEO_MB)."""
+    product = await _load_product(db, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    prop = next((item for item in product.product_props if item.id == prop_id), None)
+    if prop is None:
+        raise HTTPException(status_code=404, detail="Product batch not found")
+    saved: list[Path] = []
+    try:
+        path, content_type, size = await store_video(file, product.id, saved)
+        media = await add_media(db, product.id, prop, kind="video", path=path, content_type=content_type, size=size, actor_user_id=user.id)
+        await db.commit()
+    except Exception as exc:
+        await db.rollback()
+        for item in saved:
+            item.unlink(missing_ok=True)
+        raise _upload_error(exc) from exc
+    return {"media": media_dict(media), "product": await serialize_product_priced(db, await _load_product(db, product_id))}
+
+
+@router.delete("/{product_id}/media/{media_id}", status_code=204)
+async def delete_product_media_item(
+    product_id: UUID,
+    media_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin_or_dev),
+):
+    """Remove one video of a product or one photo/video of a variant. A variant's last photo cannot be removed."""
+    row = await db.scalar(select(ProductMedia).where(ProductMedia.id == media_id, ProductMedia.product_id == product_id))
+    if row is None:
+        raise HTTPException(status_code=404, detail="Media not found")
+    prop = await db.get(ProductProp, row.product_prop_id) if row.product_prop_id else None
+    if row.kind == "photo":
+        photos = (await db.scalars(select(ProductMedia).where(
+            ProductMedia.product_prop_id == row.product_prop_id, ProductMedia.kind == "photo",
+        ).order_by(ProductMedia.position, ProductMedia.created_at))).all()
+        if len(photos) <= 1:
+            raise HTTPException(status_code=422, detail=value_error_detail(FieldValueError(
+                "A variant needs at least one photo.", field="photo", reason="photo_required",
+            )))
+        if prop is not None and prop.photo_path == row.file_path:  # the cover moves to the next photo
+            prop.photo_path = next(item.file_path for item in photos if item.id != row.id)
+    path = Path(row.file_path)
+    await set_audit_actor(db, str(user.id))
+    await db.delete(row)
+    await db.commit()
+    if _inside_product_media(path, product_id):
+        path.unlink(missing_ok=True)
+    return None
+
+
+@router.get("/{product_id}/props/{prop_id}/barcode.svg")
+async def product_prop_barcode_svg(
+    product_id: UUID,
+    prop_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """The barcode image of one variant (drawn the first time it is requested when the file is missing)."""
+    barcode = await db.scalar(select(ProductBarcode).where(
+        ProductBarcode.product_id == product_id, ProductBarcode.product_prop_id == prop_id,
+    ))
+    if not barcode:
+        raise HTTPException(status_code=404, detail="Barcode not found")
+    path = Path(barcode.file_path) if barcode.file_path else None
+    if path is None or not path.is_file():
+        path = write_code128_svg(barcode.value, str(prop_id))
+        barcode.file_path = str(path)
+        await db.commit()
+    return FileResponse(path, media_type="image/svg+xml", filename=f"{barcode.value}.svg", content_disposition_type="inline")
 
 
 @router.get("/{product_id}/barcode.svg")

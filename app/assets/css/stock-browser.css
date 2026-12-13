@@ -81,7 +81,8 @@ html[dir="rtl"] .flip-rtl { transform: scaleX(-1); }
 .so-facts dt { font-size: 11.5px; font-weight: 700; color: var(--muted-2); text-transform: uppercase; letter-spacing: .05em; }
 html[dir="rtl"] .so-facts dt { text-transform: none; font-size: 12.5px; }
 .so-facts dd { margin: 3px 0 0; font-size: 14px; overflow-wrap: anywhere; }
-.so-pre { white-space: pre-wrap; line-height: 1.6; }
+.so-pre { white-space: pre-wrap; line-height: 1.7; font-size: 15px; font-weight: 600; color: var(--text); }
+.so-desc { color: var(--text); font-size: 14px; font-weight: 600; }
 .so-chip { display: inline-flex; margin: 0 6px 6px 0; padding: 3px 10px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--line); font-size: 12.5px; }
 .spin { animation: so-spin 1s linear infinite; }
 @keyframes so-spin { to { transform: rotate(360deg); } }
@@ -132,4 +133,39 @@ html[dir="rtl"] .so-facts dt { text-transform: none; font-size: 12.5px; }
   .si-stocks { margin-inline-start: 0; }
   .si-stock { grid-template-columns: minmax(0, 1fr) auto; }
   .si-stock strong { text-align: start; }
+}
+
+/* Withdraw button inside a stock row. */
+.so-withdraw.small { height: 30px; padding-inline: 10px; font-size: 12.5px; }
+
+/* Folding blocks (a variant's stock rows, the stock search results): the height animates through the grid row size. */
+.si-collapse { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--dur-base) var(--ease-out); }
+.si-collapse.closed { grid-template-rows: 0fr; }
+.si-collapse-inner { min-height: 0; overflow: hidden; }
+.si-collapse.closed .si-collapse-inner { visibility: hidden; transition: visibility 0s var(--dur-base); }
+.si-toggle { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.si-toggle strong { color: var(--text); font-size: 12.5px; }
+.si-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+.si-chevron { flex: none; color: var(--muted); transition: transform var(--dur-base) var(--ease-out); }
+.si-chevron.up { transform: rotate(180deg); }
+.si-stocks.folded { padding-bottom: 4px; }
+.si-stocks.folded .si-stocks-title { margin-bottom: 0; }
+
+/* Stock search results (StockSearchResults.vue): every matching stock row as its own element above the product list. */
+.sh-card { margin-bottom: 16px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden; }
+.sh-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 10px 18px; background: var(--panel-2); }
+.sh-head .so-pager-inline { margin-inline-start: auto; }
+.sh-list { display: grid; gap: 6px; margin: 0; padding: 10px 12px 12px; list-style: none; border-top: 1px solid var(--line); }
+.sh-list.busy { opacity: .55; transition: opacity var(--dur-fast); }
+.sh-row { display: grid; grid-template-columns: 44px minmax(0, 1.5fr) minmax(130px, 1fr) auto minmax(0, 1.2fr) minmax(56px, .6fr) minmax(0, .9fr) auto; gap: 12px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel); font-size: 13px; }
+.sh-row.fresh { border-color: var(--success); background: var(--success-soft); animation: premium-pop var(--dur-base) var(--ease-out); }
+.sh-product { display: grid; gap: 2px; min-width: 0; }
+.sh-product strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.sh-product small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-product .so-color { gap: 6px; }
+.sh-price { font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 900px) {
+  .sh-row { grid-template-columns: 44px minmax(0, 1fr); gap: 6px 12px; }
+  .sh-row .so-thumb { grid-row: span 6; align-self: start; }
+  .sh-row > :not(.so-thumb) { grid-column: 2; }
 }

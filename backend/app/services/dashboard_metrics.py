@@ -2,6 +2,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import User
+from app.services.stock_pricing import average_conditions, averages_by_currency, on_hand_value
 
 
 async def get_user_role_counts(db: AsyncSession, actor_role: str) -> dict[str, int] | None:
@@ -32,12 +33,14 @@ async def get_dashboard_summary(
 ) -> dict:
     """Every dashboard card for one filter (Africa/Cairo dates, optional merchant and product).
 
-    * products: ``total`` = created up to the end date, ``new_in_period`` = created inside the range,
-      ``in_stock``/``sold_out`` = of those products, how many hold stock now;
-    * ``inventory_value_by_currency`` = on-hand value (price × quantity) of those products' variants now;
+    * variants: every count is per variant (a product with three colours counts three times):
+      ``total`` = created up to the end date, ``new_in_period`` = created inside the range,
+      ``in_stock``/``sold_out`` = of those variants, how many hold stock now (quantity above zero / zero);
+    * ``inventory_value_by_currency`` = on-hand value of those variants now: sum(stock row unit price × units left)
+      over their stock rows that still hold units (e.g. 50×1 + 100×1 + 112×1 = 262);
     * ``received_value_by_currency`` = stock received inside the range (Received from merchants ledger);
     * users (Admin/Dev only) = accounts registered up to the end date, by role, and how many inside the range.
-    A merchant matches a product through its source merchant or any variant SKU of that merchant.
+    A merchant matches a variant through its product's source merchant or a SKU of that merchant on the variant.
     """
     from sqlalchemy import exists, or_
 
@@ -51,31 +54,27 @@ async def get_dashboard_summary(
         raise ValueError("The selected date range cannot exceed 10 years")
     start_at, end_exclusive = _local_bounds(start_date, end_date)
 
-    product_filter = [Product.created_at < end_exclusive]
+    variant_filter = [ProductProp.created_at < end_exclusive]
     if product_id is not None:
-        product_filter.append(Product.id == product_id)
+        variant_filter.append(ProductProp.product_id == product_id)
     if merchant_id is not None:
-        product_filter.append(or_(Product.merchant_id == merchant_id, exists().where(
-            ProductPropsMerchantsSku.merchant_id == merchant_id, ProductProp.id == ProductPropsMerchantsSku.prop_id,
-            ProductProp.product_id == Product.id,
+        variant_filter.append(or_(Product.merchant_id == merchant_id, exists().where(
+            ProductPropsMerchantsSku.merchant_id == merchant_id, ProductPropsMerchantsSku.prop_id == ProductProp.id,
         )))
 
-    per_product = (
-        select(Product.created_at, func.coalesce(func.sum(ProductProp.quantity), 0).label("units"))
-        .outerjoin(ProductProp, ProductProp.product_id == Product.id)
-        .where(*product_filter).group_by(Product.id).subquery()
-    )
     total, in_stock, sold_out, new_in_period = (int(value or 0) for value in (await db.execute(
         select(
-            func.count(), func.count().filter(per_product.c.units > 0), func.count().filter(per_product.c.units == 0),
-            func.count().filter(per_product.c.created_at >= start_at),
-        ).select_from(per_product)
+            func.count(), func.count().filter(ProductProp.quantity > 0), func.count().filter(ProductProp.quantity <= 0),
+            func.count().filter(ProductProp.created_at >= start_at),
+        ).select_from(ProductProp).join(Product, Product.id == ProductProp.product_id).where(*variant_filter)
     )).one())
 
     on_hand = (await db.execute(
-        select(ProductProp.currency, func.sum(ProductProp.price * ProductProp.quantity))
-        .join(Product, Product.id == ProductProp.product_id).where(*product_filter)
-        .group_by(ProductProp.currency).order_by(ProductProp.currency)
+        select(StockReceipt.currency, on_hand_value())
+        .join(ProductProp, ProductProp.id == StockReceipt.product_prop_id)
+        .join(Product, Product.id == ProductProp.product_id)
+        .where(*variant_filter, *average_conditions())
+        .group_by(StockReceipt.currency).order_by(StockReceipt.currency)
     )).all()
 
     receipt_filter = [StockReceipt.created_at >= start_at, StockReceipt.created_at < end_exclusive]
@@ -88,11 +87,18 @@ async def get_dashboard_summary(
         .where(*receipt_filter).group_by(StockReceipt.currency).order_by(StockReceipt.currency)
     )).all()
 
+    # Average unit price of the units still in stock from the stock rows of the range, per currency.
+    average = (await db.execute(
+        select(StockReceipt.currency, on_hand_value(), func.sum(StockReceipt.remaining_quantity))
+        .where(*receipt_filter, *average_conditions()).group_by(StockReceipt.currency)
+    )).all()
+
     response = {
         "range": {"start_date": start_date.isoformat(), "end_date": end_date.isoformat()},
-        "products": {"total": total, "new_in_period": new_in_period, "in_stock": in_stock, "sold_out": sold_out},
+        "variants": {"total": total, "new_in_period": new_in_period, "in_stock": in_stock, "sold_out": sold_out},
         "inventory_value_by_currency": serialize_inventory_value_totals(on_hand),
         "received_value_by_currency": serialize_inventory_value_totals(received),
+        "avg_price_by_currency": averages_by_currency(average),
     }
     if actor_role in {"admin", "dev"}:
         rows = (await db.execute(

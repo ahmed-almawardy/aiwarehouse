@@ -25,6 +25,8 @@ export default defineNuxtConfig({
   // route client-rendered while the SSR memory issue is isolated.
   routeRules: {
     '/assistant': { ssr: false },
+    // The Add inventory page became Product inventory: keep the old address working.
+    '/admin/addInventory': { redirect: '/admin/productInventory' },
     // Dev only: Vite DevTools loads its dock scripts from "/@id/..." but Nuxt
     // serves Vite under "/_nuxt/", so those requests fell through to Vue Router
     // (VUE_ROUTER_R0004) and the Vue inspector never loaded.

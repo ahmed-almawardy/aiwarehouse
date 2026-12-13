@@ -1,10 +1,16 @@
 <script setup lang="ts">
 /**
- * Add Inventory modal: a "Product" tab (name, brand, description, photo) and one tab per variant
- * (merchant SKUs, price, quantity, colour with its Arabic name, description, photo). Every field is required.
+ * Add Inventory modal: a "Product" tab (English and Arabic titles, optional brand, Arabic and English descriptions,
+ * photo) and one tab per variant (merchant SKUs, price, quantity, colour with its Arabic name, Arabic and English
+ * descriptions, photo). Every field but the brand is required. A product description is copied, as it is typed, to the
+ * variants that still have the product's text in that language; a variant's own edits stay on the variant.
  *
- * State and rules live in the Pinia store `stores/productDraft.ts`; this component renders it, keeps photo
- * previews and auto-saves the draft (photos included) so a refresh loses nothing until the user submits.
+ * Photos (required, one or many) and videos (optional, one or many) are picked in <MediaPicker>, with a Photos | Videos
+ * switcher, on the product and on every variant. A colour is picked with the colour picker first; its name is then
+ * editable and is saved with the variant. Every new variant gets a barcode when it is saved.
+ *
+ * State and rules live in the Pinia store `stores/productDraft.ts`; this component renders it and auto-saves the
+ * draft (photos and videos included) so a refresh loses nothing until the user submits.
  * A product can't be added twice: a name + brand that already exists is flagged with a link to that product.
  *
  * Save checks every field here first: a wrong field turns red, shows its message under it and gets the focus.
@@ -14,25 +20,34 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  Check, CloudCheck, ImagePlus, Lock, Package, Plus, RotateCcw, Tag, Trash2, TriangleAlert, X
+  Check, CloudCheck, Lock, Package, Plus, RotateCcw, Tag, Trash2, TriangleAlert, X
 } from '@lucide/vue'
 import EntityAutocomplete from './common/EntityAutocomplete.vue'
+import MediaPicker from './MediaPicker.vue'
 import type { EntityAutocompleteItem } from '~/types/catalog'
 import { useAdminApi, type AdminProduct } from '~/composables/useAdminApi'
 import { useAppPreferences } from '~/composables/useAppPreferences'
 import { useAutosave } from '~/composables/useAutosave'
+import { useConfirm } from '~/composables/useConfirm'
+import { previewOf, releaseAllPreviews, releasePreview } from '~/composables/useFilePreviews'
 import { useMerchantsStore } from '~/stores/merchants'
 import { useProductDraftStore, type SaveJob } from '~/stores/productDraft'
 import { CURRENCY, MAX_VARIANTS, PRODUCT_STATUSES, type ProductStatus, type Scope, type SkuRow, type Variant } from '~/utils/inventoryDraft'
 
 const STATUS_LABELS: Record<ProductStatus, string> = { draft: 'statusDraft', in_stock: 'statusInStock', out_of_stock: 'statusOutOfStock' }
+/** The Arabic and English descriptions of the product and of each variant (Arabic typed right to left). */
+const DESCRIPTION_FIELDS = [
+  { key: 'descriptionAr', label: 'invDescriptionAr', dir: 'rtl', lang: 'ar' },
+  { key: 'descriptionEn', label: 'invDescriptionEn', dir: 'ltr', lang: 'en' },
+] as const
 
 const props = defineProps<{ product?: AdminProduct | null }>()
 const emit = defineEmits<{ close: []; submitted: [job: SaveJob]; openExisting: [product: AdminProduct] }>()
 const api = useAdminApi()
-const { t, intlLocale } = useAppPreferences()
+const { t, intlLocale, locale } = useAppPreferences()
 const store = useProductDraftStore()
 const merchants = useMerchantsStore()
+const { confirm } = useConfirm()
 /** Reopened after a failed save: keep that draft and its errors (no fresh start, no restore from the device). */
 const resumed = store.takeResumed()
 if (!resumed) store.start(props.product ?? null)
@@ -42,7 +57,7 @@ const MERCHANT_TYPE_KEYS: Record<string, string> = {
 }
 const merchantItems = computed<EntityAutocompleteItem[]>(() => merchants.items
   .map(merchant => ({ id: String(merchant.id), label: merchant.name, description: t(MERCHANT_TYPE_KEYS[merchant.merchant_type] || 'otherMerchant') }))
-  .sort((a, b) => a.label.localeCompare(b.label, intlLocale.value)))
+  .sort((a, b) => a.label.localeCompare(b.label, locale.value)))
 
 /** A merchant missing from the list can be added straight from the SKU row (it becomes a "dealer"). */
 async function createMerchant(name: string): Promise<EntityAutocompleteItem> {
@@ -83,7 +98,9 @@ function fieldError(scope: Scope, field: string) {
 }
 const skuError = (variant: Variant) =>
   store.ui.skuErrors[variant.key] ? t(store.ui.skuErrors[variant.key]!) : fieldError(variant.key, 'skus')
-const photoError = (scope: Scope, key: string) => (store.ui.photoErrors[key] ? t(store.ui.photoErrors[key]!) : fieldError(scope, 'photo'))
+/** Why the photos (or videos) of the product / a variant are wrong: a rejected file, the server's reason, or "no photo". */
+const mediaError = (scope: Scope, kind: 'photo' | 'video') =>
+  store.ui.photoErrors[`${scope}:${kind}`] ? t(store.ui.photoErrors[`${scope}:${kind}`]!) : fieldError(scope, kind)
 /** A merchant SKU the server rejected (taken by another product, inactive merchant …). */
 const skuRejected = (variant: Variant, row: SkuRow) =>
   Boolean(store.serverError(variant.key, 'skus')?.values.some(value => value.toLowerCase() === row.sku.toLowerCase()))
@@ -103,31 +120,20 @@ const duplicateMessage = computed(() => {
   return existing ? t('invDuplicate').replace('{name}', existing.name).replace('{brand}', existing.brand || '—') : ''
 })
 
-/* Photo previews (object URLs are released when replaced and on close) */
-const previews = new Map<File, string>()
-function previewOf(file: File | null, url: string | null) {
-  if (file) {
-    let preview = previews.get(file)
-    if (!preview) {
-      preview = URL.createObjectURL(file)
-      previews.set(file, preview)
-    }
-    return preview
-  }
-  return url ? api.apiUrl(url) : null
-}
-function pickPhoto(event: Event, target: { photo: File | null }, errorKey: string) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = '' // choosing the same file again still fires change
-  if (!file) return
-  const replaced = store.setPhoto(target, file, errorKey)
-  if (replaced && previews.has(replaced)) {
-    URL.revokeObjectURL(previews.get(replaced)!)
-    previews.delete(replaced)
-  }
-}
+/** The variant's first photo for its tab chip: a chosen file (preview) or the saved one. */
+const coverOf = (variant: Variant) =>
+  variant.photos[0] ? previewOf(variant.photos[0]) : variant.savedPhotos[0] ? api.apiUrl(variant.savedPhotos[0].url) : null
 const onColor = (variant: Variant, event: Event) => store.setColor(variant, (event.target as HTMLInputElement).value)
+const onColorName = (variant: Variant, event: Event) => store.setColorName(variant, (event.target as HTMLInputElement).value)
+/** The barcode of a saved variant (a new variant gets its barcode when the product is saved). */
+const barcodeOf = (variant: Variant) => store.product?.product_props.find(prop => prop.id === variant.id) ?? null
+
+/** Removing a variant that is not saved yet loses what was typed into it, so the user confirms first. */
+async function removeVariant(variant: Variant) {
+  if (!await confirm({ message: t('confirmDeleteVariant') })) return
+  for (const file of [...variant.photos, ...variant.videos]) releasePreview(file)
+  store.removeVariant(variant)
+}
 
 /* Auto-save: the draft survives a refresh until it is submitted or discarded */
 const autosave = useAutosave(store.draftKey, () => store.draft, async saved => {
@@ -200,7 +206,7 @@ onBeforeUnmount(() => {
   clearTimeout(discardTimer)
   clearTimeout(duplicateTimer)
   clearTimeout(nudgeTimer)
-  for (const url of previews.values()) URL.revokeObjectURL(url)
+  releaseAllPreviews()
 })
 </script>
 
@@ -239,7 +245,7 @@ onBeforeUnmount(() => {
           :class="['inv-chip', { active: store.draft.active === variant.key, invalid: store.scopeInvalid(variant.key) }]"
           @click="store.draft.active = variant.key"
         >
-          <img v-if="previewOf(variant.photo, variant.photoUrl)" :src="previewOf(variant.photo, variant.photoUrl)!" alt="">
+          <img v-if="coverOf(variant)" :src="coverOf(variant)!" alt="">
           <span v-else class="inv-chip-swatch" :style="{ backgroundColor: variant.colorHex || 'var(--panel-3)' }" />
           <span class="inv-chip-label">{{ store.draft.active === variant.key ? `${t('invVariant')} ${index + 1}` : index + 1 }}</span>
           <TriangleAlert v-if="store.scopeInvalid(variant.key)" :size="12" class="inv-chip-alert" />
@@ -276,12 +282,17 @@ onBeforeUnmount(() => {
         <!-- Product tab -->
         <div v-if="store.draft.active === 'product'" class="inv-grid" role="tabpanel">
           <label :class="['inv-field', { invalid: fieldError('product', 'name') }]">
-            <span>{{ t('productName') }} *</span>
-            <input ref="firstField" v-model="store.draft.product.name" maxlength="255" dir="auto" :aria-invalid="!!fieldError('product', 'name')">
+            <span>{{ t('invTitleEn') }} *</span>
+            <input ref="firstField" v-model="store.draft.product.name" maxlength="255" dir="ltr" lang="en" :aria-invalid="!!fieldError('product', 'name')">
             <small v-if="fieldError('product', 'name')" class="inv-error">{{ fieldError('product', 'name') }}</small>
           </label>
+          <label :class="['inv-field', { invalid: fieldError('product', 'nameAr') }]">
+            <span>{{ t('invTitleAr') }} *</span>
+            <input v-model="store.draft.product.nameAr" maxlength="255" dir="rtl" lang="ar" :aria-invalid="!!fieldError('product', 'nameAr')">
+            <small v-if="fieldError('product', 'nameAr')" class="inv-error">{{ fieldError('product', 'nameAr') }}</small>
+          </label>
           <label :class="['inv-field', { invalid: fieldError('product', 'brand') }]">
-            <span>{{ t('brand') }} *</span>
+            <span>{{ t('invBrandOptional') }}</span>
             <input v-model="store.draft.product.brand" maxlength="160" dir="auto" :aria-invalid="!!fieldError('product', 'brand')">
             <small v-if="fieldError('product', 'brand')" class="inv-error">{{ fieldError('product', 'brand') }}</small>
           </label>
@@ -295,23 +306,20 @@ onBeforeUnmount(() => {
               </label>
             </div>
           </div>
-          <label :class="['inv-field', 'inv-wide', { invalid: fieldError('product', 'description') }]">
-            <span>{{ t('invDescription') }} *</span>
-            <textarea v-model="store.draft.product.description" rows="4" maxlength="20000" dir="auto" :aria-invalid="!!fieldError('product', 'description')" />
-            <small v-if="fieldError('product', 'description')" class="inv-error">{{ fieldError('product', 'description') }}</small>
+          <label v-for="field in DESCRIPTION_FIELDS" :key="field.key" :class="['inv-field', 'inv-wide', { invalid: fieldError('product', field.key) }]">
+            <span>{{ t(field.label) }} *</span>
+            <textarea
+              :value="store.draft.product[field.key]" rows="4" maxlength="10000" :dir="field.dir" :lang="field.lang"
+              :aria-invalid="!!fieldError('product', field.key)"
+              @input="store.setDescription(field.key, ($event.target as HTMLTextAreaElement).value)"
+            />
+            <small v-if="fieldError('product', field.key)" class="inv-error">{{ fieldError('product', field.key) }}</small>
           </label>
-          <div :class="['inv-field', 'inv-wide', { invalid: photoError('product', 'product') }]">
-            <span>{{ t('invPhoto') }} *</span>
-            <label :class="['inv-photo', { filled: previewOf(store.draft.product.photo, store.draft.product.photoUrl), invalid: photoError('product', 'product') }]">
-              <img v-if="previewOf(store.draft.product.photo, store.draft.product.photoUrl)" v-lightbox :title="t('lightboxHint')" :src="previewOf(store.draft.product.photo, store.draft.product.photoUrl)!" :alt="store.draft.product.name">
-              <span class="inv-photo-copy">
-                <ImagePlus :size="18" />
-                <strong>{{ previewOf(store.draft.product.photo, store.draft.product.photoUrl) ? t('invChangePhoto') : t('invChoosePhoto') }}</strong>
-                <small>{{ store.draft.product.photo?.name || t('invPhotoHint') }}</small>
-              </span>
-              <input type="file" accept="image/jpeg,image/png,image/webp" class="inv-file" :aria-label="t('invPhoto')" :aria-invalid="!!photoError('product', 'product')" @change="pickPhoto($event, store.draft.product, 'product')">
-            </label>
-            <small v-if="photoError('product', 'product')" class="inv-error">{{ photoError('product', 'product') }}</small>
+          <div class="inv-field inv-wide">
+            <MediaPicker
+              :scope="'product'" :owner="store.draft.product" :label="store.draft.product.name || t('invProductTab')"
+              :photo-error="mediaError('product', 'photo')" :video-error="mediaError('product', 'video')"
+            />
           </div>
         </div>
 
@@ -327,7 +335,7 @@ onBeforeUnmount(() => {
               class="inv-icon danger"
               :aria-label="t('invRemoveVariant')"
               :title="t('invRemoveVariant')"
-              @click="store.removeVariant(variant)"
+              @click="removeVariant(variant)"
             >
               <Trash2 :size="15" />
             </button>
@@ -404,34 +412,45 @@ onBeforeUnmount(() => {
 
             <div :class="['inv-field', 'inv-wide', { invalid: fieldError(variant.key, 'color') }]">
               <span>{{ t('invColor') }} *</span>
-              <label :class="['inv-color', { invalid: fieldError(variant.key, 'color') }]">
-                <input type="color" :value="variant.colorHex || '#000000'" :aria-label="t('invColor')" :aria-invalid="!!fieldError(variant.key, 'color')" @input="onColor(variant, $event)">
+              <div :class="['inv-color', { invalid: fieldError(variant.key, 'color') }]">
+                <input
+                  type="color" :value="variant.colorHex || '#000000'" :aria-label="t('invPickColor')" :title="t('invPickColor')"
+                  :aria-invalid="!!fieldError(variant.key, 'color')" @input="onColor(variant, $event)" @change="onColor(variant, $event)"
+                >
                 <span class="inv-color-copy">
-                  <strong :class="{ placeholder: !variant.colorName }">{{ variant.colorName || t('invPickColor') }}</strong>
-                  <small>{{ variant.colorHex || t('invColorHint') }}</small>
+                  <!-- The name is editable once a colour was picked; it is saved with the variant (not before). -->
+                  <input
+                    type="text" maxlength="80" autocomplete="off" :value="variant.colorName" :disabled="!variant.colorHex"
+                    :placeholder="variant.colorHex ? t('invColorName') : t('invPickColor')" :aria-label="t('invColorName')"
+                    :aria-invalid="!!fieldError(variant.key, 'color') && !!variant.colorHex" @input="onColorName(variant, $event)"
+                  >
+                  <small>{{ variant.colorHex || t('invColorPickFirst') }}</small>
                 </span>
-              </label>
+              </div>
               <small v-if="fieldError(variant.key, 'color')" class="inv-error">{{ fieldError(variant.key, 'color') }}</small>
             </div>
 
-            <label :class="['inv-field', 'inv-wide', { invalid: fieldError(variant.key, 'description') }]">
-              <span>{{ t('invDescription') }} *</span>
-              <textarea v-model="variant.description" rows="3" maxlength="5000" dir="auto" :aria-invalid="!!fieldError(variant.key, 'description')" />
-              <small v-if="fieldError(variant.key, 'description')" class="inv-error">{{ fieldError(variant.key, 'description') }}</small>
+            <label v-for="field in DESCRIPTION_FIELDS" :key="field.key" :class="['inv-field', 'inv-wide', { invalid: fieldError(variant.key, field.key) }]">
+              <span>{{ t(field.label) }} *</span>
+              <textarea v-model="variant[field.key]" rows="3" maxlength="5000" :dir="field.dir" :lang="field.lang" :aria-invalid="!!fieldError(variant.key, field.key)" />
+              <small v-if="fieldError(variant.key, field.key)" class="inv-error">{{ fieldError(variant.key, field.key) }}</small>
+              <small v-else-if="variant[field.key] === store.draft.product[field.key]" class="inv-hint">{{ t('invDescriptionFollows') }}</small>
             </label>
 
-            <div :class="['inv-field', 'inv-wide', { invalid: photoError(variant.key, `v${variant.key}`) }]">
-              <span>{{ t('invPhoto') }} *</span>
-              <label :class="['inv-photo', { filled: previewOf(variant.photo, variant.photoUrl), invalid: photoError(variant.key, `v${variant.key}`) }]">
-                <img v-if="previewOf(variant.photo, variant.photoUrl)" v-lightbox :title="t('lightboxHint')" :src="previewOf(variant.photo, variant.photoUrl)!" :alt="variant.colorName">
-                <span class="inv-photo-copy">
-                  <ImagePlus :size="18" />
-                  <strong>{{ previewOf(variant.photo, variant.photoUrl) ? t('invChangePhoto') : t('invChoosePhoto') }}</strong>
-                  <small>{{ variant.photo?.name || t('invPhotoHint') }}</small>
-                </span>
-                <input type="file" accept="image/jpeg,image/png,image/webp" class="inv-file" :aria-label="t('invPhoto')" :aria-invalid="!!photoError(variant.key, `v${variant.key}`)" @change="pickPhoto($event, variant, `v${variant.key}`)">
-              </label>
-              <small v-if="photoError(variant.key, `v${variant.key}`)" class="inv-error">{{ photoError(variant.key, `v${variant.key}`) }}</small>
+            <div class="inv-field inv-wide">
+              <MediaPicker
+                :scope="variant.key" :owner="variant" :label="`${t('invVariant')} ${store.draft.variants.indexOf(variant) + 1}${variant.colorName ? ` · ${variant.colorName}` : ''}`"
+                :photo-error="mediaError(variant.key, 'photo')" :video-error="mediaError(variant.key, 'video')"
+              />
+            </div>
+
+            <div class="inv-field inv-wide inv-barcode">
+              <span>{{ t('invBarcode') }}</span>
+              <div v-if="barcodeOf(variant)?.barcode" class="inv-barcode-box">
+                <img :src="api.apiUrl(barcodeOf(variant)!.barcode_image!)" :alt="barcodeOf(variant)!.barcode!" width="190" height="64">
+                <code dir="ltr">{{ barcodeOf(variant)!.barcode }}</code>
+              </div>
+              <small v-else class="inv-hint">{{ t('invBarcodeAuto') }}</small>
             </div>
           </div>
         </div>
@@ -490,7 +509,7 @@ onBeforeUnmount(() => {
   width: 100%; min-height: 40px; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm);
   background: var(--input-bg); color: var(--text); font: inherit; font-weight: 500;
 }
-.inv-field textarea { resize: vertical; line-height: 1.6; }
+.inv-field textarea { resize: vertical; line-height: 1.7; font-size: 15px; font-weight: 600; }
 .inv-field input:focus-visible, .inv-field textarea:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); }
 /* A wrong field: red border and tint, red label, its message right under it (!important: the theme styles every
    .admin-content input with !important, and its focus ring too). */
@@ -505,17 +524,6 @@ onBeforeUnmount(() => {
 .inv-error { display: flex; align-items: flex-start; gap: 5px; color: var(--danger); font-size: 12.5px; font-weight: 650; animation: inv-pop var(--dur-fast) var(--ease-out); }
 .inv-error::before { content: '!'; flex: none; display: grid; place-items: center; width: 15px; height: 15px; margin-top: 1px; border-radius: 50%; background: var(--danger); color: #fff; font-size: 10.5px; font-weight: 900; }
 
-.inv-photo { position: relative; display: flex; align-items: center; gap: 12px; min-height: 76px; padding: 10px; border: 1px dashed var(--line-strong); border-radius: var(--radius-md); background: var(--panel-2); cursor: pointer; transition: border-color var(--dur-fast); }
-.inv-photo:hover, .inv-photo:focus-within { border-color: var(--accent); }
-.inv-photo.filled { border-style: solid; }
-.inv-photo.invalid, .inv-color.invalid { border-color: var(--danger); background: color-mix(in srgb, var(--danger-soft) 55%, var(--panel-2)); }
-.inv-photo.invalid:focus-within, .inv-color.invalid:focus-within { box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 20%, transparent); }
-.inv-photo img { position: relative; z-index: 1; width: 56px; height: 56px; flex: none; border-radius: 10px; object-fit: cover; border: 1px solid var(--line); } /* above the file input: opens the lightbox */
-.inv-photo-copy { display: grid; gap: 2px; min-width: 0; color: var(--muted); }
-.inv-photo-copy strong { display: inline-flex; align-items: center; gap: 6px; color: var(--accent-text); font-size: 13.5px; }
-.inv-photo-copy svg { color: var(--accent-text); }
-.inv-photo-copy small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; font-size: 12px; }
-.inv-file { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 
 .inv-variant { display: grid; gap: 16px; }
 .inv-variant-head { display: flex; align-items: center; gap: 10px; }
@@ -530,7 +538,7 @@ onBeforeUnmount(() => {
 .inv-add-sku[data-invalid='true'] { border-color: var(--danger); color: var(--danger); }
 .inv-section-title { display: grid; gap: 2px; }
 .inv-section-title strong { font-size: 14px; }
-.inv-section-title small { color: var(--muted); font-size: 12px; }
+.inv-section-title small, .inv-hint { color: var(--muted); font-size: 12px; }
 .inv-sku-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .inv-sku-list li { display: inline-flex; align-items: center; gap: 7px; padding: 4px; padding-inline-start: 10px; border: 1px solid var(--accent-border); border-radius: 99px; background: var(--panel); font-size: 12.5px; animation: inv-pop var(--dur-base) var(--ease-out); }
 .inv-sku-list svg { color: var(--accent-text); }
@@ -551,11 +559,15 @@ onBeforeUnmount(() => {
 .inv-ok { width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid var(--accent-dark); border-radius: var(--radius-sm); background: var(--accent); color: var(--accent-contrast); cursor: pointer; }
 .inv-add-sku { justify-self: start; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding-inline: 12px; border: 1px dashed var(--accent-border); border-radius: var(--radius-sm); background: transparent; color: var(--accent-text); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
 
-.inv-color { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--input-bg); cursor: pointer; }
-.inv-color input { width: 40px; height: 36px; flex: none; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: none; cursor: pointer; }
-.inv-color-copy { display: grid; gap: 1px; }
-.inv-color-copy strong { color: var(--text); font-size: 14px; }
-.inv-color-copy strong.placeholder { color: var(--muted-2); font-weight: 600; }
+.inv-color { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--input-bg); }
+.inv-color.invalid { border-color: var(--danger); background: color-mix(in srgb, var(--danger-soft) 55%, var(--panel-2)); }
+.inv-color input[type='color'] { width: 40px; height: 36px; flex: none; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: none; cursor: pointer; }
+.inv-color-copy { display: grid; gap: 4px; flex: 1; min-width: 0; }
+.inv-color-copy input { min-height: 36px; }
+.inv-color-copy input:disabled { opacity: .6; cursor: not-allowed; }
+.inv-barcode-box { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: #fff; }
+.inv-barcode-box img { max-width: 100%; height: auto; }
+.inv-barcode-box code { color: #111; font-size: 13px; font-weight: 700; letter-spacing: .06em; }
 .inv-color-copy small { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; direction: ltr; text-align: start; }
 
 .inv-icon { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--muted); cursor: pointer; }

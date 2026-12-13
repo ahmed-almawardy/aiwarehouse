@@ -32,8 +32,10 @@ def test_product_batch_details_are_nullable_text_fields():
     from sqlalchemy import Text
     from app.models.entities import ProductProp
 
-    assert isinstance(ProductProp.__table__.c.description.type, Text)
-    assert ProductProp.__table__.c.description.nullable is True
+    for column in ("description_ar", "description_en"):  # the single description became two columns
+        assert isinstance(ProductProp.__table__.c[column].type, Text)
+        assert ProductProp.__table__.c[column].nullable is True
+    assert "description" not in ProductProp.__table__.c
     assert isinstance(ProductProp.__table__.c.photo_path.type, Text)
     assert ProductProp.__table__.c.photo_path.nullable is True
 
@@ -54,7 +56,7 @@ def test_product_creation_accepts_multiple_batches_with_optional_price_and_detai
                 "color_name": "Black",
                 "color_hex": "#111111",
                 "price": "2700.00",
-                "description": "Matte black finish",
+                "description_en": "Matte black finish",
             },
         ],
     )
@@ -63,7 +65,7 @@ def test_product_creation_accepts_multiple_batches_with_optional_price_and_detai
     assert product.batches[0].price is None
     assert product.batches[0].quantity == 5
     assert product.batches[1].price == Decimal("2700.00")
-    assert product.batches[1].description == "Matte black finish"
+    assert product.batches[1].description_en == "Matte black finish"
 
 
 def test_product_batch_requires_quantity_and_color_and_rejects_empty_list():

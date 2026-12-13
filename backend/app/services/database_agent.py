@@ -219,6 +219,7 @@ def _create_product_tool(role: str, actor_user_id: str):
             description_ar=description_ar,
             description_en=description_en,
         )
+        clean_ar, clean_en = split_bilingual_description(clean_description)
         currency_value = _normalize_catalog_currency(currency)
         if not re.fullmatch(r"[A-Z]{3}", currency_value):
             raise ValueError("Currency must be a three-letter code such as EGP, USD or EUR.")
@@ -232,7 +233,7 @@ def _create_product_tool(role: str, actor_user_id: str):
             # Price, quantity, colour and SKU belong to the first variant (ProductProp), created below.
             product = Product(
                 name=clean_name, merchant_id=merchant_id, brand=clean_brand,
-                description=clean_description, status=initial_product_status(quantity),
+                description_ar=clean_ar, description_en=clean_en, status=initial_product_status(quantity),
             )
             session.add(product)
             try:
@@ -287,9 +288,8 @@ def _create_product_tool(role: str, actor_user_id: str):
                     "color_name": product_prop.color_name,
                     "color_hex": product_prop.color_hex,
                     "name": product.name,
-                    "description": product.description,
-                    "description_ar": split_bilingual_description(product.description)[0],
-                    "description_en": split_bilingual_description(product.description)[1],
+                    "description_ar": product.description_ar,
+                    "description_en": product.description_en,
                     "barcode": barcode_value,
                     "price": str(product_prop.price),
                     "currency": product_prop.currency,
@@ -414,7 +414,7 @@ def _update_product_tool(role: str, actor_user_id: str):
             if brand is not None:
                 product.brand = brand.strip() or None
             if description is not None or description_ar is not None or description_en is not None:
-                product.description = clean_description
+                product.description_ar, product.description_en = split_bilingual_description(clean_description)
             selected_prop = None
             if product_prop_id:
                 try:
@@ -526,9 +526,8 @@ def _update_product_tool(role: str, actor_user_id: str):
                     ),
                     "name": product.name,
                     "brand": product.brand,
-                    "description": product.description,
-                    "description_ar": split_bilingual_description(product.description)[0],
-                    "description_en": split_bilingual_description(product.description)[1],
+                    "description_ar": product.description_ar,
+                    "description_en": product.description_en,
                     "price": str(selected_prop.price) if selected_prop is not None else None,
                     "price_delta": str(price_delta) if price_delta is not None else None,
                     "currency": selected_prop.currency if selected_prop is not None else currency_value,
@@ -675,12 +674,14 @@ def _role_instructions(role: str) -> str:
             "اللغة الافتراضية والمفضلة هي العربية الفصحى. اكتب كل الإجابات والأسئلة والتوضيحات "
             "ورسائل الأخطاء بالعربية، حتى لو كانت أسماء الأدوات أو مخطط قاعدة البيانات بالإنجليزية. "
             "لا تنتقل إلى لغة أخرى إلا إذا طلب المستخدم ذلك صراحة. اترك أسماء الحقول والأدوات "
-            "ومعرّفات SKU والباركود كما هي دون ترجمة."
+            "ومعرّفات SKU والباركود كما هي دون ترجمة. اكتب كل الأرقام والتواريخ بالأرقام الإنجليزية (0-9) "
+            "كما هي، ولا تحوّلها إلى أرقام عربية (٠-٩) ولا تترجمها."
         )
     else:
         language_policy = (
             f"Use {settings.preferred_language} as the default response language. "
-            "Use another language only when the user explicitly requests it."
+            "Use another language only when the user explicitly requests it. "
+            "Write every number and date with English digits (0-9); never translate them."
         )
 
     base = f"""أنت مساعد قاعدة البيانات وإدارة المنتجات في AI Warehouse.

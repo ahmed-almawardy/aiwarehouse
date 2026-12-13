@@ -175,7 +175,8 @@ def receipt_dict(row: StockReceipt, *, photo_url: str | None, actor_email: str |
         "currency": row.currency,
         "color_name": pick("color_name", row.color_name),
         "color_hex": pick("color_hex", row.color_hex),
-        "description": live.get("description"),
+        "description_ar": live.get("description_ar"),
+        "description_en": live.get("description_en"),
         "remaining_quantity": int(row.remaining_quantity or 0),
         "variant_quantity_before": row.variant_quantity_before,
         "variant_quantity_after": row.variant_quantity_after,
@@ -189,9 +190,9 @@ def receipt_dict(row: StockReceipt, *, photo_url: str | None, actor_email: str |
 
 async def list_receipts(
     db: AsyncSession, *, search: str | None = None, merchant_id=None, product_id=None, product_prop_id=None,
-    open_only: bool = False, limit: int = 25, offset: int = 0,
+    open_only: bool = False, limit: int = 25, offset: int = 0, oldest_first: bool = False,
 ) -> dict:
-    """Newest stock-ins first, with totals per currency for the same filter.
+    """Newest stock-ins first (oldest first with ``oldest_first``), with totals per currency for the same filter.
 
     ``product_prop_id`` + ``open_only``: one variant's stock rows that still hold units (Stock In / Stock Out pages).
     """
@@ -224,7 +225,8 @@ async def list_receipts(
     rows = (await db.execute(
         joined.with_only_columns(StockReceipt, Product, ProductProp, Merchant.name, User.email)
         .outerjoin(User, User.id == StockReceipt.actor_user_id)
-        .order_by(StockReceipt.created_at.desc(), StockReceipt.id.desc()).offset(offset).limit(limit)
+        .order_by(*((StockReceipt.created_at.asc(), StockReceipt.id.asc()) if oldest_first else (StockReceipt.created_at.desc(), StockReceipt.id.desc())))
+        .offset(offset).limit(limit)
     )).all()
     total = int(await db.scalar(select(func.count()).select_from(joined.subquery())) or 0)
     sums = (await db.execute(
@@ -237,7 +239,8 @@ async def list_receipts(
         return {
             "product_name": product.name if product else None, "brand": product.brand if product else None,
             "merchant_name": merchant_name, "color_name": prop.color_name if prop else None,
-            "color_hex": prop.color_hex if prop else None, "description": prop.description if prop else None,
+            "color_hex": prop.color_hex if prop else None,
+            "description_ar": prop.description_ar if prop else None, "description_en": prop.description_en if prop else None,
             "variant_quantity": int(prop.quantity or 0) if prop else None,
         }
 

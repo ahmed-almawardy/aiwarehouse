@@ -17,7 +17,9 @@ class ProductPropCreate(BaseModel):
     color_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
     currency: str = Field(default="EGP", min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
     note: str | None = Field(default=None, max_length=1000)
-    description: str | None = Field(default=None, max_length=5000)
+    # The Arabic and English descriptions of the variant.
+    description_ar: str | None = Field(default=None, max_length=5000)
+    description_en: str | None = Field(default=None, max_length=5000)
     merchant_skus: list[MerchantSkuIn] = Field(default_factory=list, max_length=50)
 
 
@@ -28,7 +30,9 @@ class ProductPropUpdate(BaseModel):
     currency: str | None = Field(default=None, min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
     # Editing the batch quantity changes the product total by the same difference.
     quantity: int | None = Field(default=None, ge=0, le=2_147_483_647)
-    description: str | None = Field(default=None, max_length=5000)
+    # The Arabic and English descriptions; one alone changes only that one.
+    description_ar: str | None = Field(default=None, min_length=1, max_length=5000)
+    description_en: str | None = Field(default=None, min_length=1, max_length=5000)
     # When given, replaces the variant's merchant SKU codes.
     merchant_skus: list[MerchantSkuIn] | None = Field(default=None, max_length=50)
 
@@ -43,7 +47,8 @@ class ProductBatchCreate(BaseModel):
     color_hex: str = Field(default="#808080", pattern=r"^#[0-9A-Fa-f]{6}$")
     # Empty/omitted batch price inherits the product's main price.
     price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
-    description: str | None = Field(default=None, max_length=5000)
+    description_ar: str | None = Field(default=None, max_length=5000)
+    description_en: str | None = Field(default=None, max_length=5000)
     merchant_skus: list[MerchantSkuIn] = Field(default_factory=list, max_length=50)
 
 
@@ -87,7 +92,8 @@ class ProductPropReadBase(BaseModel):
     color_name: str
     color_hex: str
     currency: str
-    description: str | None
+    description_ar: str | None
+    description_en: str | None
     photo_path: str | None
     created_at: datetime
     updated_at: datetime

@@ -24,7 +24,7 @@ interface NotificationResponse {
 
 interface DashboardSnapshot {
   generated_at: string
-  products: { total: number; new_last_30_days: number; in_stock: number; sold_out: number }
+  variants: { total: number; new_last_30_days: number; in_stock: number; sold_out: number }
   users?: { total: number; admins: number; developers: number; moderators: number; normal: number }
   inventory_value_by_currency?: Array<{ currency: string; amount: string }>
   [key: string]: unknown

@@ -110,6 +110,17 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build   #
 docker compose ps                                                              # redis, worker: healthy
 ```
 
+**Variant media and barcodes (revision `20261211_0022`).** The migration runs on start. It adds `product_media` (variant photos and all
+videos; each variant's current photo becomes its first photo), gives every existing variant its own barcode (the image is drawn the
+first time it is requested), and fills in who added each variant from its first stock row. Videos are limited by `MAX_VIDEO_MB`
+(default 100) and are stored next to the product's photos, so they are included in your `backend/data/` backup.
+
+**Separate descriptions (revision `20261212_0023`).** Products and variants get `description_ar` and `description_en`; every existing
+description is split into them (the stored Arabic/English sections are cut at their headers, an older one-language text goes to the
+language it is written in) and the old `description` column is dropped. The product audit trigger is rebuilt to compare the two new
+columns. The API no longer returns or accepts `description` for products and variants. Take a database backup before upgrading: the
+downgrade rebuilds the combined text, but only from what the two columns hold.
+
 HTTPS with nginx on the instance: see `deploy/nginx/host/README.md`.
 
 ## 8. Background jobs (Celery + Redis)
@@ -117,7 +128,7 @@ HTTPS with nginx on the instance: see `deploy/nginx/host/README.md`.
 Slow work runs off the request, so saving a product returns at once:
 
 - **Photo search indexing:** DINOv2 vectors are written to Qdrant after a product is added or edited, a photo is added, or a request is approved.
-- **Clean-up after a product is deleted:** its photo folder, barcode files and search vectors are removed.
+- **Clean-up after a product is deleted:** its photo and video folder, barcode files (product and variants) and search vectors are removed.
 
 The API queues a job in Redis and the `worker` service (Celery) runs it. The `worker` uses the API image, settings and data folders.
 
@@ -149,6 +160,30 @@ Locally, without Docker:
 redis-server &
 cd backend && celery -A app.jobs.celery_app:celery_app worker -B --loglevel=INFO
 ```
+
+## 9. Accounting (profit or loss per product)
+
+**Accounting** in the side menu (Admin and Dev) imports the transaction files your merchants send (.xlsx or .csv) and works out the profit or loss of each product.
+
+1. **New template**: name it, then add its columns by hand or with **Read columns from a file** (the header row of a sample file).
+   - **Type**: a column named "…date" (or "تاريخ …") becomes a date column with today as its default. "…datetime" becomes date and time, with now as its default. Anything else is text. You can change any type.
+   - **Required / optional**: whether the column must be in the uploaded file.
+   - **Nullable / not nullable**: whether its cells may be empty. New columns are required and nullable.
+   - **Default**: filled into empty cells on upload (today, now, or a fixed text).
+   - **Matching**: each rule pairs a file column with a product detail (this merchant's SKU, any SKU, barcode, product name, brand, description, variant colour…). A row counts for the product that matches every rule; upper/lower case and spaces don't matter.
+   - **Calculation**: which columns hold the quantity, the selling price (per unit or line total), the fees and the date. Cost comes either from **our Stock In prices** or from **a cost column in the file**. Stock In costing takes the oldest stock rows first, in date order. Units sold beyond the recorded stock are costed at the last known price and flagged as estimated. Returns (negative quantities) are costed at the average cost so far.
+   - **Save template** checks every field first, then asks for the **merchant** the template belongs to. A merchant is required.
+2. **Sheet**: the template's rows in a spreadsheet grid, 100 rows per page.
+   - **Upload file** adds a file's rows. Columns are matched by name, and file columns the template doesn't have are ignored.
+   - Cells that break a rule are red, with the reason on hover, and their rows are left out of Calc until fixed.
+   - Edit a cell by typing, Enter, F2 or double-click. A column header opens its settings, and "+" adds a column.
+   - **Download** gives the sheet or the Calc result as .xlsx. **Calc** shows profit or loss per product and the rows left out, with the reason.
+
+**Speed:** reading the file, checking every cell, building the rows, Calc and both downloads run in the compiled accounting kernel (`backend/app/speedups/accounting.py`, built with Cython in the Docker image; the same code runs as plain Python without a build). .xlsx sheets are read by a direct scan of their XML, rows are written with PostgreSQL `COPY`, and downloads are written as Excel XML directly. On a 50,000-row file, an upload takes about a second, and the sheet page, Calc and each download take well under a second. Arabic downloads open right to left.
+
+Limits: 10 MB and 50,000 rows per file, and 200 columns. Only the first sheet of an .xlsx file is read, and old .xls files must be saved as .xlsx first. Dates are read as 2026-12-10 or 10/12/2026 (day first). Calc never changes stock.
+
+The tables are created by migration `20261210_0020`, which runs when the API starts.
 
 ## Important notes
 

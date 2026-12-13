@@ -11,7 +11,7 @@ test('admin dashboard presents its metrics', async ({ page }) => {
   await expect(page.getByText('Read-only access')).toHaveCount(0)
   // Grouped menu: Products → Products, Add inventory; Add stock → Stock In, Received; Stock out → Stock Out, Withdrawals.
   const menu = page.locator('.admin-sidebar')
-  const addInventory = menu.locator('.admin-nav-link', { hasText: 'Add inventory' })
+  const addInventory = menu.locator('.admin-nav-link', { hasText: 'Product inventory' })
   await expect(addInventory).toBeHidden()
   await menu.getByRole('button', { name: 'Products' }).click()
   await expect(addInventory).toBeVisible()
@@ -68,14 +68,17 @@ test('the top bar stays on one row at every desktop width', async ({ page }) => 
   }
 })
 
-test('products expose media, barcode, stock and audit dates, read-only for every role', async ({ page }) => {
+test('products list every variant with its barcode and date added, read-only for every role', async ({ page }) => {
   await signIn(page, LIVE.admin)
   await page.goto('/admin/products')
-  await page.locator('.expand-product').first().click()
-  const details = page.locator('.product-detail-panel')
-  for (const title of ['PRODUCT RECORD', 'Original product photo', 'Barcode', 'Created on', 'Last updated']) {
+  const first = page.locator('.wd-row').first()
+  await expect(first).toBeVisible()
+  await first.click()
+  const details = page.getByRole('dialog')
+  for (const title of ['Date added', 'Added by', 'Barcode', 'Quantity', 'Price', 'Average price']) {
     await expect(details.getByText(title, { exact: true }).first()).toBeVisible()
   }
+  await page.keyboard.press('Escape')
   for (const name of ['Add product', 'Edit product', 'Delete']) {
     await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0)
   }
@@ -91,7 +94,7 @@ test('moderators see metrics; normal users read products but not the dashboard',
   await page.context().clearCookies()
   await signIn(page, LIVE.normal)
   await page.goto('/admin/products')
-  await expect(page.locator('.product-list-card')).toBeVisible()
+  await expect(page.locator('.wd-card')).toBeVisible()
   await expect(page.locator('.admin-nav-link', { hasText: 'Dashboard' })).toHaveCount(0)
   await page.goto('/admin/dashboard')
   await expect(page.getByText('Read-only access').first()).toBeVisible()

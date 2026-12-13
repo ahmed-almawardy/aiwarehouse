@@ -1,6 +1,6 @@
 /**
  * Stock In / Stock Out: each variant's stock rows that still hold units (a row withdrawn or sold to 0 is not listed),
- * newest first, one page at a time; and the page of variants shown for each product.
+ * newest first (oldest first with `order: 'asc'`), one page at a time; and the page of variants shown for each product.
  */
 import { reactive } from 'vue'
 import { useAdminApi, type MerchantReceipt, type ProductPropBatch } from './useAdminApi'
@@ -16,11 +16,14 @@ export interface StockRowsPage {
   changed: string[]
 }
 
-export function useStockRows() {
+export function useStockRows(options: { order?: 'asc' | 'desc' } = {}) {
   const api = useAdminApi()
   const rows = reactive<Record<string, StockRowsPage>>({})
   const variantPage = reactive<Record<string, number>>({})
   const variantDirection = reactive<Record<string, 'next' | 'prev'>>({})
+  /** A variant's stock rows block can be folded away (open by default). */
+  const collapsed = reactive<Record<string, boolean>>({})
+  const toggleCollapsed = (propId: string) => { collapsed[propId] = !collapsed[propId] }
 
   /** Load one page of a variant's open stock rows (default: the page shown now). The shown page changes only
    *  once its rows are here, so the list slides from one full page to the next. */
@@ -28,7 +31,7 @@ export function useStockRows() {
     const before = rows[propId]
     rows[propId] = { items: [], total: 0, remaining: 0, page, direction: 'next', changed: [], ...before, loading: true, failed: false }
     try {
-      const result = await api.getReceipts({ productPropId: propId, openOnly: true, limit: STOCK_ROWS_PER_PAGE, offset: page * STOCK_ROWS_PER_PAGE })
+      const result = await api.getReceipts({ productPropId: propId, openOnly: true, order: options.order, limit: STOCK_ROWS_PER_PAGE, offset: page * STOCK_ROWS_PER_PAGE })
       if (!result.items.length && page > 0) return load(propId, page - 1) // the last row of this page was withdrawn
       const shown = new Map((before?.page === page ? before.items : []).map(row => [row.id, row.remaining_quantity]))
       rows[propId] = {
@@ -61,5 +64,5 @@ export function useStockRows() {
     await loadVisible(product)
   }
 
-  return { rows, load, pages, variantPage, variantDirection, visibleVariants, variantPages, loadVisible, showVariantPage }
+  return { rows, collapsed, toggleCollapsed, load, pages, variantPage, variantDirection, visibleVariants, variantPages, loadVisible, showVariantPage }
 }

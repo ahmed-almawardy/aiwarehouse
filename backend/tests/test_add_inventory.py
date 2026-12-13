@@ -20,7 +20,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core.config import settings
 from app.db.base import Base
 from app.models.entities import (
-    Merchant, Product, ProductBarcode, ProductImage, ProductMerchantStock, ProductProp, ProductPropsMerchantsSku, StockMovement,
+    Merchant, Product, ProductBarcode, ProductImage, ProductMedia, ProductMerchantStock, ProductProp, ProductPropsMerchantsSku, StockMovement,
+    User,
 )
 from app.schemas import InventoryProductIn
 
@@ -29,13 +30,16 @@ needs_db = pytest.mark.skipif(not DB_URL, reason="TEST_DATABASE_URL (PostgreSQL)
 
 
 def _variant(merchant_id, sku, **overrides):
+    english = overrides.pop("description", "128 GB")  # description=... sets the English one
     data = {"price": "1500.00", "quantity": 4, "color_name": "أسود", "color_hex": "#000000",
-            "description": "128 GB", "merchant_skus": [{"merchant_id": str(merchant_id), "sku": sku}]}
+            "description_ar": f"{english} عربي" if english else "", "description_en": english,
+            "merchant_skus": [{"merchant_id": str(merchant_id), "sku": sku}], "photo_count": 1}
     return {**data, **overrides}
 
 
 def _payload(*variants, **overrides):
-    return {"name": "Galaxy S26", "brand": "Samsung", "description": "Flagship phone", "variants": list(variants), **overrides}
+    return {"name": "Galaxy S26", "name_ar": "جالاكسي S26", "brand": "Samsung", "description_ar": "موبايل فلاجشيب",
+            "description_en": "Flagship phone", "variants": list(variants), "photo_count": 1, **overrides}
 
 
 def _jpeg(color=(200, 30, 30)) -> bytes:
@@ -47,8 +51,11 @@ def _jpeg(color=(200, 30, 30)) -> bytes:
 def test_schema_requires_every_field_and_a_merchant_sku():
     merchant = uuid4()
     assert InventoryProductIn.model_validate(_payload(_variant(merchant, "A-1"))).variants[0].price == Decimal("1500.00")
+    assert InventoryProductIn.model_validate(_payload(_variant(merchant, "A-1"), brand=" ")).brand is None  # brand is optional
     for broken in (
-        _payload(_variant(merchant, "A-1"), brand=""),
+        _payload(_variant(merchant, "A-1"), name_ar=" "),
+        _payload(_variant(merchant, "A-1"), description_en=""),
+        _payload(_variant(merchant, "A-1", description_ar=" ")),
         _payload(_variant(merchant, "A-1", description="")),
         _payload(_variant(merchant, "A-1", merchant_skus=[])),
         _payload(_variant(merchant, "A-1", color_hex="black")),
@@ -94,8 +101,10 @@ async def world(tmp_path, monkeypatch):
 
 
 async def _post(world, payload, *, variant_photos=None, product_photo=None):
-    photos = variant_photos if variant_photos is not None else [_jpeg() for _ in payload["variants"]]
-    files = [("product_photo", ("product.jpg", product_photo or _jpeg((10, 10, 200)), "image/jpeg"))]
+    """``variant_photos`` is the flat list of every variant's photos, in order (one each unless a variant says more)."""
+    photos = variant_photos if variant_photos is not None else [
+        _jpeg() for variant in payload["variants"] for _ in range(variant.get("photo_count", 1))]
+    files = [("product_photos", ("product.jpg", product_photo or _jpeg((10, 10, 200)), "image/jpeg"))]
     files += [("variant_photos", (f"v{i}.jpg", data, "image/jpeg")) for i, data in enumerate(photos)]
     return await world.client.post("/api/v1/products/inventory", data={"payload": json.dumps(payload)}, files=files)
 
@@ -128,13 +137,18 @@ async def test_creates_product_variants_skus_and_photos_in_one_request(world):
     assert (product["name"], product["brand"], product["total_quantity"], product["allocated_quantity"]) == ("Galaxy S26", "Samsung", 10, 0)
     assert product["original_image"] and product["barcode"]
     black, white = product["product_props"]
-    assert (black["color_name"], black["price"], black["quantity"], black["description"]) == ("أسود", "1500.00", 4, "128 GB")
+    assert (black["color_name"], black["price"], black["quantity"], black["description_ar"], black["description_en"]) == (
+        "أسود", "1500.00", 4, "128 GB عربي", "128 GB")
+    assert (product["name_ar"], product["description_ar"], product["description_en"]) == ("جالاكسي S26", "موبايل فلاجشيب", "Flagship phone")
     assert [(row["sku"], row["merchant_name"]) for row in black["merchant_skus"]] == [("NOON-S26-BLK", "Noon"), ("AMZ-S26-BLK", "Amazon Egypt")]
     assert white["merchant_skus"][0]["sku"] == "AMZ-S26-WHT" and white["photo_url"] and black["photo_url"]
     assert await _counts(world) == (1, 2, 3, 1)
     async with world.factory() as db:
         assert await db.scalar(select(func.count()).select_from(ProductMerchantStock)) == 0  # quantities stay unassigned
-        assert await db.scalar(select(func.count()).select_from(ProductBarcode)) == 1
+        # the product's barcode plus one barcode for each of its two variants
+        assert await db.scalar(select(func.count()).select_from(ProductBarcode)) == 3
+        assert await db.scalar(select(func.count()).select_from(ProductMedia).where(ProductMedia.kind == "photo")) == 2
+    assert black["barcode"] and white["barcode"] and black["barcode"] != white["barcode"]
     assert len(_media_files(world)) == 3  # product photo + one per variant
 
 
@@ -165,7 +179,7 @@ async def test_field_errors_name_the_input_they_are_about(world):
     assert closed.status_code == 422
     assert (closed.json()["detail"]["field"], closed.json()["detail"]["reason"], closed.json()["detail"]["values"]) == ("merchant", "merchant_inactive", ["CLOSED-1"])
 
-    files = [("product_photo", ("product.jpg", _jpeg(), "image/jpeg")), ("variant_photos", ("anim.gif", b"GIF89a", "image/gif"))]
+    files = [("product_photos", ("product.jpg", _jpeg(), "image/jpeg")), ("variant_photos", ("anim.gif", b"GIF89a", "image/gif"))]
     payload = json.dumps(_payload(_variant(world.amazon.id, "GIF-1"), name="Third phone"))
     photo = await world.client.post("/api/v1/products/inventory", data={"payload": payload}, files=files)
     assert photo.status_code == 422
@@ -184,7 +198,7 @@ async def test_invalid_requests_change_nothing(world, case):
     elif case == "not_an_image":
         kwargs["variant_photos"] = [_jpeg(), b"definitely not a jpeg"]
     else:
-        payload["variants"][0].pop("description")
+        payload["variants"][0].pop("description_en")
     response = await _post(world, payload, **kwargs)
     assert response.status_code in {400, 422}, response.text
     assert await _counts(world) == (0, 0, 0, 0) and _media_files(world) == []
@@ -281,20 +295,75 @@ async def test_identity_lookup_and_rename_collision(world):
 
     rename = await world.client.patch(f"/api/v1/products/{other['id']}", json={"name": "GALAXY S26"})
     assert rename.status_code == 409 and rename.json()["detail"]["product_id"] == created["id"]
-    keep_own_name = await world.client.patch(f"/api/v1/products/{created['id']}", json={"name": "Galaxy  S26", "description": "Same product"})
+    keep_own_name = await world.client.patch(f"/api/v1/products/{created['id']}", json={"name": "Galaxy  S26", "description_en": "Same product"})
     assert keep_own_name.status_code == 200, keep_own_name.text
 
 
 @needs_db
-async def test_dashboard_counts_products_not_units(world):
-    """Regression: products were cross-joined with variants, multiplying every total and never counting sold-out products."""
+async def test_dashboard_counts_variants_not_units(world):
+    """The dashboard counts variants (not products, not units); a product with two colours counts twice."""
     from app.api.admin import dashboard_metrics
 
     assert (await _post(world, _payload(_variant(world.noon.id, "DASH-1", quantity=4), _variant(world.noon.id, "DASH-2", quantity=6)))).status_code == 201
     assert (await _post(world, _payload(_variant(world.noon.id, "DASH-3", quantity=0), name="Galaxy S25"))).status_code == 201
     async with world.factory() as db:
-        products = (await dashboard_metrics(db=db, actor=SimpleNamespace(role="moderator")))["products"]
-    assert products == {"total": 2, "new_last_30_days": 2, "in_stock": 1, "sold_out": 1}
+        variants = (await dashboard_metrics(db=db, actor=SimpleNamespace(role="moderator")))["variants"]
+    assert variants == {"total": 3, "new_last_30_days": 3, "in_stock": 2, "sold_out": 1}
+
+
+@needs_db
+async def test_dashboard_sold_out_variants_are_counted_per_variant(world):
+    """One product, three colours: two in stock, one sold out. The old per-product count said "1 in stock, 0 sold out"."""
+    from app.api.admin import dashboard_metrics
+
+    assert (await _post(world, _payload(
+        _variant(world.noon.id, "VAR-1", quantity=4),
+        _variant(world.noon.id, "VAR-2", quantity=0, color_name="أبيض", color_hex="#FFFFFF"),
+        _variant(world.noon.id, "VAR-3", quantity=9, color_name="أحمر", color_hex="#FF0000"),
+    ))).status_code == 201
+    async with world.factory() as db:
+        variants = (await dashboard_metrics(db=db, actor=SimpleNamespace(role="moderator")))["variants"]
+    assert variants == {"total": 3, "new_last_30_days": 3, "in_stock": 2, "sold_out": 1}
+
+
+# Stock Out: everything by created_at, oldest first (the Stock In page keeps newest first) ------------------------
+
+@needs_db
+async def test_stock_out_lists_can_be_ordered_oldest_first(world):
+    from app.api.admin import admin_list_products
+
+    assert (await _post(world, _payload(_variant(world.noon.id, "ORD-1")))).status_code == 201
+    assert (await _post(world, _payload(_variant(world.noon.id, "ORD-2"), name="Galaxy S25"))).status_code == 201
+    async with world.factory() as db:
+        default = await admin_list_products(search=None, stock_status=None, limit=25, offset=0, db=db, actor=world.user)
+        newest = await admin_list_products(search=None, stock_status=None, order="desc", limit=25, offset=0, db=db, actor=world.user)
+        oldest = await admin_list_products(search=None, stock_status=None, order="asc", limit=25, offset=0, db=db, actor=world.user)
+    assert [item["name"] for item in default["items"]] == [item["name"] for item in newest["items"]] == ["Galaxy S25", "Galaxy S26"]
+    assert [item["name"] for item in oldest["items"]] == ["Galaxy S26", "Galaxy S25"]
+
+    skus = lambda listing: [row["sku"] for row in listing["items"]]
+    assert skus((await world.client.get("/api/v1/admin/receipts", params={"open_only": True})).json()) == ["ORD-2", "ORD-1"]
+    assert skus((await world.client.get("/api/v1/admin/receipts", params={"open_only": True, "order": "asc"})).json()) == ["ORD-1", "ORD-2"]
+    assert (await world.client.get("/api/v1/admin/receipts", params={"order": "sideways"})).status_code == 422
+
+
+@needs_db
+async def test_stock_search_finds_a_stock_row_and_its_product(world):
+    """Stock In / Out search: a stock row is found by its SKU, and its product is loaded by id for the row's action."""
+    from app.api.admin import admin_list_products
+
+    first = (await _post(world, _payload(_variant(world.noon.id, "HIT-ONE-1")))).json()["product"]
+    assert (await _post(world, _payload(_variant(world.noon.id, "HIT-TWO-2"), name="Galaxy S25"))).status_code == 201
+    listing = (await world.client.get("/api/v1/admin/receipts", params={"search": "HIT-TWO", "open_only": True})).json()
+    assert [row["sku"] for row in listing["items"]] == ["HIT-TWO-2"] and listing["items"][0]["product_id"] != first["id"]
+
+    async with world.factory() as db:
+        both = await admin_list_products(search=None, stock_status=None, limit=25, offset=0, db=db, actor=world.user)
+        only = await admin_list_products(
+            search=None, stock_status=None, product_ids=[UUID(listing["items"][0]["product_id"])], limit=25, offset=0, db=db, actor=world.user,
+        )
+    assert len(both["items"]) == 2
+    assert [item["id"] for item in only["items"]] == [listing["items"][0]["product_id"]]
 
 
 # Received from merchants: one row per variant × merchant, read live from the catalogue --------------------------
@@ -326,12 +395,12 @@ async def test_opening_stock_is_the_first_stock_in_and_edits_are_logged(world):
     items = (await world.client.get("/api/v1/admin/receipts")).json()["items"]
     assert (items[0]["receipt_type"], items[0]["quantity"], items[0]["variant_quantity_before"], items[0]["variant_quantity_after"]) == ("adjustment", -5, 40, 35)
     assert [row["color_name"] for row in items if row["product_prop_id"] == first_variant] == ["رمادي", "رمادي"]
-    unchanged = await world.client.patch(f"/api/v1/products/{product_id}/props/{first_variant}", json={"description": "256 GB"})
+    unchanged = await world.client.patch(f"/api/v1/products/{product_id}/props/{first_variant}", json={"description_en": "256 GB"})
     assert unchanged.status_code == 200 and (await world.client.get("/api/v1/admin/receipts")).json()["total"] == 3
 
     # A variant added later while editing the product (Add variant tab) gets its own opening stock-in too.
     added = await world.client.post(f"/api/v1/products/{product_id}/props", json={
-        "price": "999.00", "quantity": 6, "color_name": "أزرق", "color_hex": "#0000FF", "currency": "EGP", "description": "512 GB",
+        "price": "999.00", "quantity": 6, "color_name": "أزرق", "color_hex": "#0000FF", "currency": "EGP", "description_en": "512 GB",
         "merchant_skus": [{"merchant_id": str(world.noon.id), "sku": "RCV-NOON-3"}, {"merchant_id": str(world.amazon.id), "sku": "RCV-AMZ-3"}],
     })
     assert added.status_code == 201, added.text
@@ -340,7 +409,7 @@ async def test_opening_stock_is_the_first_stock_in_and_edits_are_logged(world):
         "initial", added.json()["product_prop"]["id"], "Noon", "RCV-NOON-3", 6, "999.00")
     # A variant created with no stock has nothing to receive yet: no row until stock is added.
     empty = await world.client.post(f"/api/v1/products/{product_id}/props", json={
-        "price": "10.00", "quantity": 0, "color_name": "أحمر", "color_hex": "#FF0000", "currency": "EGP", "description": "Demo",
+        "price": "10.00", "quantity": 0, "color_name": "أحمر", "color_hex": "#FF0000", "currency": "EGP", "description_en": "Demo",
         "merchant_skus": [{"merchant_id": str(world.noon.id), "sku": "RCV-NOON-4"}],
     })
     assert empty.status_code == 201 and (await world.client.get("/api/v1/admin/receipts")).json()["total"] == 4
@@ -411,21 +480,21 @@ async def test_dashboard_summary_follows_the_dashboard_filter(world):
     ))
     url = "/api/v1/admin/dashboard/summary"
     summary = (await world.client.get(url, params={"start_date": month_ago.isoformat(), "end_date": today.isoformat()})).json()
-    assert summary["products"] == {"total": 1, "new_in_period": 1, "in_stock": 1, "sold_out": 0}
+    assert summary["variants"] == {"total": 2, "new_in_period": 2, "in_stock": 2, "sold_out": 0}
     assert summary["inventory_value_by_currency"] == [{"currency": "EGP", "amount": "500.00"}]
     assert summary["received_value_by_currency"] == [{"currency": "EGP", "amount": "500.00"}]
     assert {"total", "new_in_period", "admins"} <= set(summary["users"])
 
     # Before the product existed: nothing was there and nothing was received.
     before = (await world.client.get(url, params={"start_date": (month_ago - timedelta(days=60)).isoformat(), "end_date": month_ago.isoformat()})).json()
-    assert before["products"]["total"] == 0 and before["received_value_by_currency"] == [] and before["inventory_value_by_currency"] == []
+    assert before["variants"]["total"] == 0 and before["received_value_by_currency"] == [] and before["inventory_value_by_currency"] == []
     # Merchant and product filters apply to every card.
     noon = (await world.client.get(url, params={"start_date": month_ago.isoformat(), "end_date": today.isoformat(), "merchant_id": str(world.noon.id)})).json()
-    assert noon["products"]["total"] == 1 and noon["received_value_by_currency"] == [{"currency": "EGP", "amount": "100.00"}]
+    assert noon["variants"]["total"] == 1 and noon["received_value_by_currency"] == [{"currency": "EGP", "amount": "100.00"}]
     closed = (await world.client.get(url, params={"start_date": month_ago.isoformat(), "end_date": today.isoformat(), "merchant_id": str(world.closed.id)})).json()
-    assert closed["products"]["total"] == 0 and closed["received_value_by_currency"] == []
+    assert closed["variants"]["total"] == 0 and closed["received_value_by_currency"] == []
     other = (await world.client.get(url, params={"start_date": month_ago.isoformat(), "end_date": today.isoformat(), "product_id": str(uuid4())})).json()
-    assert other["products"]["total"] == 0
+    assert other["variants"]["total"] == 0
 
     assert (await world.client.get(url, params={"start_date": today.isoformat(), "end_date": month_ago.isoformat()})).status_code == 422
     world.user.role = "moderator"  # moderators see the catalogue cards, never account counts
@@ -443,3 +512,185 @@ async def test_product_status_is_chosen_in_edit_product(world):
         assert response.json()["product"]["status"] == status
     for bad in ("active", "sold", ""):
         assert (await world.client.patch(url, json={"status": bad})).status_code == 422
+
+
+@needs_db
+async def test_titles_and_descriptions_in_two_languages_and_an_optional_brand(world):
+    """Add/Edit product: an English and an Arabic title, Arabic and English descriptions for the product and each
+    variant (stored together, edited one language at a time), and no brand needed."""
+    created = (await _post(world, _payload(_variant(world.noon.id, "TWO-1"), brand=""))).json()["product"]
+    assert created["brand"] is None and created["name_ar"] == "جالاكسي S26"
+    product_id, variant_id = created["id"], created["product_props"][0]["id"]
+
+    edited = await world.client.patch(f"/api/v1/products/{product_id}", json={"name_ar": "جالاكسي إس 26", "description_en": "A new phone"})
+    assert edited.status_code == 200, edited.text
+    product = edited.json()["product"]
+    assert (product["name_ar"], product["description_ar"], product["description_en"]) == ("جالاكسي إس 26", "موبايل فلاجشيب", "A new phone")
+
+    variant = await world.client.patch(f"/api/v1/products/{product_id}/props/{variant_id}", json={"description_ar": "١٢٨ جيجا"})
+    assert variant.status_code == 200, variant.text
+    data = variant.json()["product_prop"]
+    assert (data["description_ar"], data["description_en"]) == ("١٢٨ جيجا", "128 GB")
+    added = await world.client.post(f"/api/v1/products/{product_id}/props", json={
+        "price": "10.00", "quantity": 0, "color_name": "أحمر", "color_hex": "#FF0000", "description_ar": "أحمر", "description_en": "Red",
+        "merchant_skus": [{"merchant_id": str(world.noon.id), "sku": "TWO-2"}]})
+    assert added.status_code == 201 and added.json()["product_prop"]["description_en"] == "Red"
+
+
+def _mp4(extra: int = 0) -> bytes:
+    """The first bytes of an MP4 (an ``ftyp`` box): all the server checks before storing a video."""
+    return b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + b"\x00" * (64 + extra)
+
+
+async def _identity(world, name="Galaxy S26", brand="Samsung"):
+    return (await world.client.get("/api/v1/products/identity", params={"name": name, "brand": brand})).json()["product"]
+
+
+@needs_db
+async def test_every_new_variant_gets_its_own_barcode(world):
+    created = (await _post(world, _payload(
+        _variant(world.noon.id, "BC-1"), _variant(world.amazon.id, "BC-2", color_name="أبيض", color_hex="#FFFFFF"),
+    ))).json()["product"]
+    codes = [prop["barcode"] for prop in created["product_props"]]
+    assert all(codes) and len(set(codes)) == 2 and created["barcode"] not in codes
+    assert all(prop["barcode_image"] for prop in created["product_props"])
+    # a variant added later (Add variant tab) gets one as well, and its image can be fetched
+    added = await world.client.post(f"/api/v1/products/{created['id']}/props", json={
+        "price": "10.00", "quantity": 0, "color_name": "أحمر", "color_hex": "#FF0000", "currency": "EGP", "description_en": "Demo",
+        "merchant_skus": [{"merchant_id": str(world.noon.id), "sku": "BC-3"}],
+    })
+    assert added.status_code == 201, added.text
+    prop = added.json()["product_prop"]
+    assert prop["barcode"] and prop["barcode"] not in codes
+    image = await world.client.get(prop["barcode_image"])
+    assert image.status_code == 200 and image.headers["content-type"].startswith("image/svg+xml") and prop["barcode"] in image.text
+    # scanning a variant's barcode finds its product
+    async with world.factory() as db:
+        assert await db.scalar(select(func.count()).select_from(ProductBarcode).where(ProductBarcode.product_prop_id.is_not(None))) == 3
+
+
+@needs_db
+async def test_photos_and_videos_are_many_each_and_can_be_removed(world):
+    payload = _payload(_variant(world.noon.id, "MM-1", photo_count=3), photo_count=2)
+    files = [("product_photos", (f"p{i}.jpg", _jpeg((i * 60, 10, 10)), "image/jpeg")) for i in range(2)]
+    files += [("variant_photos", (f"v{i}.jpg", _jpeg((10, i * 60, 10)), "image/jpeg")) for i in range(3)]
+    response = await world.client.post("/api/v1/products/inventory", data={"payload": json.dumps(payload)}, files=files)
+    assert response.status_code == 201, response.text
+    product = response.json()["product"]
+    prop = product["product_props"][0]
+    originals = [image for image in product["images"] if image["image_type"] == "original"]
+    assert len(originals) == 2 and originals[0]["variant"] == "original"          # the first photo stays the main one
+    assert len(prop["photos"]) == 3 and prop["photo_url"] == prop["photos"][0]["url"] and prop["videos"] == []
+    pid, vid = product["id"], prop["id"]
+
+    # Videos are optional and many: one request each, on the product and on a variant.
+    first = await world.client.post(f"/api/v1/products/{pid}/videos", files={"file": ("a.mp4", _mp4(), "video/mp4")})
+    second = await world.client.post(f"/api/v1/products/{pid}/videos", files={"file": ("b.webm", b"\x1a\x45\xdf\xa3" + b"\x00" * 40, "video/webm")})
+    on_variant = await world.client.post(f"/api/v1/products/{pid}/props/{vid}/videos", files={"file": ("c.mp4", _mp4(5), "video/mp4")})
+    assert (first.status_code, second.status_code, on_variant.status_code) == (201, 201, 201)
+    assert len(on_variant.json()["product"]["videos"]) == 2
+    assert len(on_variant.json()["product"]["product_props"][0]["videos"]) == 1
+    assert (await _identity(world))["videos"][0]["url"].endswith(".mp4")
+    # A photo can be added to a variant without replacing the others.
+    extra = await world.client.post(f"/api/v1/products/{pid}/props/{vid}/image", files={"file": ("x.jpg", _jpeg((1, 2, 3)), "image/jpeg")})
+    assert extra.status_code == 201 and len(extra.json()["product"]["product_props"][0]["photos"]) == 4
+
+    # Wrong type, or a file that only claims to be a video: refused, nothing stored.
+    stored = len(list((world.media / "products").rglob("video-*")))
+    for name, data, kind in (("n.txt", b"hello", "text/plain"), ("fake.mp4", b"this is not a video at all", "video/mp4")):
+        bad = await world.client.post(f"/api/v1/products/{pid}/videos", files={"file": (name, data, kind)})
+        assert bad.status_code == 422 and (bad.json()["detail"]["field"], bad.json()["detail"]["reason"]) == ("video", "video_type")
+    assert len(list((world.media / "products").rglob("video-*"))) == stored
+
+    # Deleting: a video goes (file included); a photo goes unless it is the last one of its product / variant.
+    video_id = first.json()["media"]["id"]
+    assert (await world.client.delete(f"/api/v1/products/{pid}/media/{video_id}")).status_code == 204
+    assert len((await _identity(world))["videos"]) == 1
+    photo_ids = [item["id"] for item in (await _identity(world))["product_props"][0]["photos"]]
+    for photo_id in photo_ids[:-1]:
+        assert (await world.client.delete(f"/api/v1/products/{pid}/media/{photo_id}")).status_code == 204
+    last = await world.client.delete(f"/api/v1/products/{pid}/media/{photo_ids[-1]}")
+    assert last.status_code == 422 and last.json()["detail"]["reason"] == "photo_required"
+    left = (await _identity(world))["product_props"][0]
+    assert len(left["photos"]) == 1 and left["photo_url"] == left["photos"][0]["url"]   # the cover moved to a remaining photo
+    image_ids = [image["id"] for image in (await _identity(world))["images"] if image["image_type"] == "original"]
+    assert (await world.client.delete(f"/api/v1/products/{pid}/images/{image_ids[1]}")).status_code == 204
+    only = await world.client.delete(f"/api/v1/products/{pid}/images/{image_ids[0]}")
+    assert only.status_code == 422 and only.json()["detail"]["reason"] == "photo_required"
+
+
+@needs_db
+async def test_average_price_comes_from_the_stock_ins_of_the_variants(world):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    created = (await _post(world, _payload(_variant(world.noon.id, "AVG-1", quantity=10, price="100.00")))).json()["product"]
+    prop = created["product_props"][0]
+    assert prop["avg_price"] == "100.00" and created["avg_price_by_currency"] == [{"currency": "EGP", "amount": "100.00"}]
+    # 30 more units received at 120: (10 x 100 + 30 x 120) / 40 = 115, whatever the variant's own price says
+    stocked = await world.client.post(f"/api/v1/products/{created['id']}/props/{prop['id']}/stock-in",
+                                      json={"merchant_id": str(world.noon.id), "quantity": 30, "unit_price": "120"})
+    assert stocked.status_code == 201, stocked.text
+    after = stocked.json()["product"]
+    assert after["product_props"][0]["price"] == "100.00" and after["product_props"][0]["avg_price"] == "115.00"
+    assert after["avg_price_by_currency"] == [{"currency": "EGP", "amount": "115.00"}]
+    # a quantity correction is not a purchase and does not move the average
+    assert (await world.client.patch(f"/api/v1/products/{created['id']}/props/{prop['id']}", json={"quantity": 35})).status_code == 200
+    assert (await _identity(world))["avg_price_by_currency"] == [{"currency": "EGP", "amount": "115.00"}]
+    # a variant with no stock-in has no average; the statistics use the same rows
+    empty = await world.client.post(f"/api/v1/products/{created['id']}/props", json={
+        "price": "10.00", "quantity": 0, "color_name": "أحمر", "color_hex": "#FF0000", "currency": "EGP", "description_en": "Demo",
+        "merchant_skus": [{"merchant_id": str(world.noon.id), "sku": "AVG-2"}],
+    })
+    assert empty.json()["product_prop"]["avg_price"] is None
+    today = datetime.now(ZoneInfo("Africa/Cairo")).date()
+    summary = (await world.client.get("/api/v1/admin/dashboard/summary", params={
+        "start_date": (today - timedelta(days=30)).isoformat(), "end_date": today.isoformat()})).json()
+    assert summary["avg_price_by_currency"] == [{"currency": "EGP", "amount": "115.00"}]
+
+
+@needs_db
+async def test_products_page_lists_variants_with_who_added_them(world):
+    async with world.factory() as db:
+        author = User(id=uuid4(), email="author@example.com", role="admin", is_active=True)
+        db.add(author)
+        await db.commit()
+    world.user.id = author.id
+    created = (await _post(world, _payload(
+        _variant(world.noon.id, "VL-1", quantity=7, price="250.00"),
+        _variant(world.amazon.id, "VL-2", color_name="أبيض", color_hex="#FFFFFF", quantity=0),
+    ))).json()["product"]
+    page = (await world.client.get("/api/v1/admin/variants")).json()
+    assert page["total"] == 2 and len(page["items"]) == 2 and page["has_more"] is False
+    newest, oldest = page["items"]            # newest first: one row per variant, not per stock row
+    assert (newest["color_name"], newest["quantity"]) == ("أبيض", 0) and (oldest["color_name"], oldest["quantity"]) == ("أسود", 7)
+    assert oldest["product_name"] == "Galaxy S26" and oldest["price"] == "250.00" and oldest["avg_price"] == "250.00" and newest["avg_price"] is None
+    assert oldest["added_by"] == "author@example.com" and oldest["photo_url"] and oldest["barcode"] and oldest["created_at"]
+    searched = (await world.client.get("/api/v1/admin/variants", params={"search": oldest["barcode"]})).json()
+    assert [item["id"] for item in searched["items"]] == [oldest["id"]]
+    assert (await world.client.get("/api/v1/admin/variants", params={"search": "VL-2"})).json()["total"] == 1
+    assert (await world.client.get("/api/v1/admin/variants", params={"stock_status": "sold_out"})).json()["total"] == 1
+    # read-only accounts see the rows but neither the total nor who added them
+    world.user.role = "normal"
+    redacted = (await world.client.get("/api/v1/admin/variants")).json()
+    assert redacted["total"] is None and all(item["added_by"] is None for item in redacted["items"]) and len(redacted["items"]) == 2
+
+
+@needs_db
+async def test_descriptions_are_two_stored_fields_and_there_is_no_single_description(world):
+    created = (await _post(world, _payload(_variant(world.noon.id, "DS-1", description="256 GB")))).json()["product"]
+    prop = created["product_props"][0]
+    assert "description" not in created and "description" not in prop
+    assert (created["description_ar"], created["description_en"]) == ("موبايل فلاجشيب", "Flagship phone")
+    assert (prop["description_ar"], prop["description_en"]) == ("256 GB عربي", "256 GB")
+    async with world.factory() as db:
+        product = await db.get(Product, UUID(created["id"]))
+        variant = await db.get(ProductProp, UUID(prop["id"]))
+        assert (product.description_ar, product.description_en) == ("موبايل فلاجشيب", "Flagship phone")
+        assert (variant.description_ar, variant.description_en) == ("256 GB عربي", "256 GB")
+        assert not hasattr(product, "description") and not hasattr(variant, "description")
+    # Editing one language leaves the other alone, for the product and for a variant.
+    edited = await world.client.patch(f"/api/v1/products/{created['id']}", json={"description_en": "New phone"})
+    assert (edited.json()["product"]["description_ar"], edited.json()["product"]["description_en"]) == ("موبايل فلاجشيب", "New phone")
+    changed = await world.client.patch(f"/api/v1/products/{created['id']}/props/{prop['id']}", json={"description_ar": "٢٥٦ جيجا"})
+    assert (changed.json()["product_prop"]["description_ar"], changed.json()["product_prop"]["description_en"]) == ("٢٥٦ جيجا", "256 GB")

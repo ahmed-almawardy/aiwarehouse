@@ -9,6 +9,7 @@ import { ChevronLeft, ChevronRight, ImageOff, LoaderCircle, PackageOpen, Refresh
 import AdminShell from '../../components/AdminShell.vue'
 import LedgerDetailModal, { type LedgerFact } from '../../components/LedgerDetailModal.vue'
 import { useAdminApi, type AdminMerchant, type MerchantReceipt, type MerchantReceiptsResponse } from '../../composables/useAdminApi'
+import { descriptionBoth, descriptionFor } from '../../utils/descriptions'
 import { useAppPreferences } from '../../composables/useAppPreferences'
 import { useAutosave } from '../../composables/useAutosave'
 import { useCurrentUser } from '../../composables/useCurrentUser'
@@ -18,7 +19,7 @@ useSeoMeta({ title: 'Received from merchants — AI Warehouse', description: 'Ev
 
 const api = useAdminApi()
 const currentUser = useCurrentUser()
-const { t, intlLocale } = useAppPreferences()
+const { t, intlLocale, locale } = useAppPreferences()
 const pageSize = 25
 
 const data = ref<MerchantReceiptsResponse | null>(null)
@@ -63,7 +64,7 @@ function receiptFacts(item: MerchantReceipt): LedgerFact[] {
     { label: t('totalValue'), value: formatMoney(item.total, item.currency) },
     { label: t('variantNow'), value: `${formatNumber(item.variant_quantity_before)} → ${formatNumber(item.variant_quantity_after)}` },
     { label: t('receivedBy'), value: item.received_by || '—', ltr: true },
-    { label: t('description'), value: item.description || '—' },
+    { label: t('description'), value: descriptionBoth(item) || '—', wide: true },
     { label: t('noteLabel'), value: item.note || '—', wide: true },
   ]
 }
@@ -184,7 +185,7 @@ onBeforeUnmount(() => {
           </span>
           <span class="wd-cell wd-color" :data-label="t('invVariant')">
             <i :style="{ backgroundColor: item.color_hex || 'var(--muted-2)' }" />
-            <span class="wd-title"><bdi>{{ item.color_name || '—' }}</bdi><small v-if="item.description" dir="auto">{{ item.description }}</small></span>
+            <span class="wd-title"><bdi>{{ item.color_name || '—' }}</bdi><small v-if="descriptionFor(item, locale)" class="wd-desc" dir="auto">{{ descriptionFor(item, locale) }}</small></span>
           </span>
           <span class="wd-cell" :data-label="t('invSku')"><code dir="ltr">{{ item.sku || '—' }}</code></span>
           <span class="wd-cell wd-qty" :data-label="t('quantity')">

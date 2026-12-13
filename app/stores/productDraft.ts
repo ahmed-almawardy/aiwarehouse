@@ -13,9 +13,11 @@ import { useAdminApi, type AdminProduct } from '~/composables/useAdminApi'
 import { ApiError } from '~/utils/apiError'
 import { arabicColorName } from '~/utils/arabicColors'
 import {
-  MAX_VARIANTS, cloneDraft, createPayload, emptyPending, fieldValue, initialDraft, isDraft, newVariant, normalizeSku,
-  photoProblem, placeServerErrors, productErrors, skuProblem, variantChanges, variantErrors, variantPayload, variantValues,
-  type Draft, type FieldErrors, type SaveProblem, type Scope, type SkuRow, type Variant,
+  MAX_PHOTOS, MAX_VARIANTS, MAX_VIDEOS, cloneDraft, createPayload, emptyPending, fieldValue, initialDraft, isDraft, markCreated, mediaFiles,
+  newVariant, normalizeSku, photoProblem, placeServerErrors, productErrors, savedMedia, setProductDescription, skuProblem, variantChanges,
+  variantErrors, variantPayload, variantValues, videoProblem,
+  type DescriptionField, type Draft, type FieldErrors, type MediaKind, type MediaOwner, type SaveProblem, type SavedMedia, type Scope,
+  type SkuRow, type Variant,
 } from '~/utils/inventoryDraft'
 import { useMerchantsStore } from './merchants'
 
@@ -55,6 +57,8 @@ export const useProductDraftStore = defineStore('productDraft', () => {
     server: noServerErrors(),
     /** Set by resume(): the dialog opening next shows this draft as it is (no fresh start, no device restore). */
     resumed: false,
+    /** Counts photos/videos deleted from the server while editing, so the page can refresh its list. */
+    mediaChanged: 0,
   })
 
   const isEdit = computed(() => product.value !== null)
@@ -98,6 +102,8 @@ export const useProductDraftStore = defineStore('productDraft', () => {
   function start(target: AdminProduct | null) {
     product.value = target
     Object.assign(draft, initialDraft(target))
+    // A saved colour name that is not the colour's own name was typed by a user: changing the colour keeps it.
+    for (const variant of draft.variants) variant.colorNameEdited = Boolean(variant.colorName) && variant.colorName !== arabicColorName(variant.colorHex)
     Object.assign(ui, { showErrors: false, skuErrors: {}, photoErrors: {}, duplicate: null, server: noServerErrors(), resumed: false })
     setSubmitError()
   }
@@ -124,8 +130,9 @@ export const useProductDraftStore = defineStore('productDraft', () => {
       const incomplete = draft.variants.find(v => !isComplete(v) || hasServerError(v.key))
       return fail(blocker, blocker === 'invAddVariantLocked' || !incomplete ? 'product' : incomplete.key)
     }
-    // The variant being edited stays in the list as a draft chip; a fresh one opens.
-    const variant = newVariant(draft.nextKey++)
+    // The variant being edited stays in the list as a draft chip; a new one opens, copied from the previous variant
+    // (everything but its colour and merchants).
+    const variant = newVariant(draft.nextKey++, draft.product, draft.variants.at(-1))
     draft.variants.push(variant)
     draft.active = variant.key
     ui.showErrors = false // a new, untouched variant is not "wrong" yet; errors show again on the next submit
@@ -169,28 +176,74 @@ export const useProductDraftStore = defineStore('productDraft', () => {
     delete ui.skuErrors[variant.key]
   }
 
+  /** Choosing a colour with the colour picker names it (Arabic) unless the user typed a name of their own. */
   function setColor(variant: Variant, hex: string) {
     variant.colorHex = hex.toUpperCase()
-    variant.colorName = arabicColorName(hex)
+    if (!variant.colorNameEdited || !variant.colorName.trim()) {
+      variant.colorName = arabicColorName(hex)
+      variant.colorNameEdited = false
+    }
   }
 
-  /** Accept a photo (returns the replaced file so its preview can be released) or record why it was rejected. */
-  function setPhoto(target: { photo: File | null }, file: File, errorKey: string): File | null {
-    const problem = photoProblem(file)
-    ui.photoErrors[errorKey] = problem
-    if (problem) return null
-    const previous = target.photo
-    target.photo = file
-    return previous
+  /** The colour name is editable, but only once a colour was picked: no colour, no name is kept with the variant. */
+  function setColorName(variant: Variant, name: string) {
+    if (!variant.colorHex) return
+    variant.colorName = name
+    variant.colorNameEdited = true
+  }
+
+  const ownerOf = (scope: Scope): MediaOwner | null =>
+    scope === 'product' ? draft.product : draft.variants.find(v => v.key === scope) ?? null
+
+  /** Add chosen photos or videos; a rejected one (type, size, too many) is skipped and its reason recorded under the input. */
+  function addMedia(scope: Scope, kind: MediaKind, files: File[]): void {
+    const owner = ownerOf(scope)
+    if (!owner) return
+    const list = mediaFiles(owner, kind)
+    const limit = kind === 'photo' ? MAX_PHOTOS : MAX_VIDEOS
+    let problem = ''
+    for (const file of files) {
+      const issue = kind === 'photo' ? photoProblem(file) : videoProblem(file)
+      if (issue) { problem ||= issue; continue }
+      if (list.some(item => item.name === file.name && item.size === file.size && item.lastModified === file.lastModified)) continue
+      if (list.length + savedMedia(owner, kind).length >= limit) { problem ||= kind === 'photo' ? 'invPhotoLimit' : 'invVideoLimit'; break }
+      list.push(file)
+    }
+    ui.photoErrors[`${scope}:${kind}`] = problem
+  }
+
+  /** Drop a chosen file that is not saved yet (returns it so its preview can be released). */
+  function removePending(scope: Scope, kind: MediaKind, file: File): File | null {
+    const list = ownerOf(scope) && mediaFiles(ownerOf(scope)!, kind)
+    const index = list ? list.indexOf(file) : -1
+    if (!list || index < 0) return null
+    list.splice(index, 1)
+    delete ui.photoErrors[`${scope}:${kind}`]
+    return file
+  }
+
+  /** Delete a photo or video that is already saved (the caller asked the user to confirm first). */
+  async function deleteSaved(scope: Scope, kind: MediaKind, media: SavedMedia): Promise<void> {
+    const owner = ownerOf(scope)
+    if (!owner || !product.value) return
+    if (scope === 'product' && kind === 'photo') await api.deleteProductImage(product.value.id, media.id)
+    else await api.deleteProductMedia(product.value.id, media.id)
+    const list = savedMedia(owner, kind)
+    list.splice(list.findIndex(item => item.id === media.id), 1)
+    delete ui.photoErrors[`${scope}:${kind}`]
+    ui.mediaChanged++
   }
 
   let identityRequest = 0
+  /** A product description typed in one language, copied as it is typed to the variants that follow it. */
+  const setDescription = (field: DescriptionField, text: string) => setProductDescription(draft, field, text)
+
   /** Ask the API whether another product already uses this name + brand (the server enforces it on save too). */
   async function checkDuplicate() {
     const name = draft.product.name.trim()
-    const brand = draft.product.brand.trim()
+    const brand = draft.product.brand.trim() // optional: no brand matches products without one
     const request = ++identityRequest
-    if (!name || !brand) {
+    if (!name) {
       ui.duplicate = null
       return
     }
@@ -228,13 +281,55 @@ export const useProductDraftStore = defineStore('productDraft', () => {
 
   /** Create the product (one transaction) or apply the edits. Throws on failure; the job keeps what was saved. */
   async function runSave(job: SaveJob): Promise<{ product: AdminProduct; created: boolean }> {
-    const saved = job.product ? await saveEdits(job, job.product.id) : await createProduct(job.draft)
-    return { product: saved, created: !job.product }
+    const created = !job.product // createProduct() turns the job into an edit once the product exists
+    const saved = job.product ? await saveEdits(job, job.product.id) : await createProduct(job)
+    return { product: saved, created }
   }
 
-  async function createProduct(draft: Draft) {
-    const result = await api.createInventoryProduct(createPayload(draft), draft.product.photo!, draft.variants.map(v => v.photo!))
-    return result.product
+  /** One request creates the product, its variants and every photo. Videos (optional) follow, one request each: once
+   *  the product exists the job becomes an edit, so a failed video upload resumes without creating it twice. */
+  async function createProduct(job: SaveJob) {
+    const draft = job.draft
+    const result = await api.createInventoryProduct(createPayload(draft), draft.product.photos, draft.variants.flatMap(v => v.photos))
+    job.product = result.product
+    markCreated(draft, result.product, result.created_batch_ids)
+    return await sendVideos(job, result.product.id, result.product)
+  }
+
+  /** Upload the pending photos and videos of one owner (the product, or a variant with its id), one request each. A
+   *  file leaves the draft only once it is saved, so a failure keeps exactly what is still to send. */
+  async function sendMedia(job: SaveJob, productId: string, scope: Scope, owner: MediaOwner, batchId: string | undefined, latest: AdminProduct) {
+    job.step = scope
+    while (owner.photos.length) {
+      const file = owner.photos[0]!
+      if (batchId) {
+        const sent = await api.uploadProductBatchImage(productId, batchId, file)
+        if (sent.media) owner.savedPhotos.push({ id: sent.media.id, url: sent.media.url })
+        if (sent.product) latest = sent.product
+      } else {
+        const sent = await api.uploadProductImage(productId, file)
+        owner.savedPhotos.push({ id: sent.image_id, url: sent.url })
+        if (sent.product) latest = sent.product
+      }
+      owner.photos.shift()
+    }
+    while (owner.videos.length) {
+      const file = owner.videos[0]!
+      const sent = batchId ? await api.uploadProductBatchVideo(productId, batchId, file) : await api.uploadProductVideo(productId, file)
+      if (sent.media) owner.savedVideos.push({ id: sent.media.id, url: sent.media.url })
+      if (sent.product) latest = sent.product
+      owner.videos.shift()
+    }
+    return latest
+  }
+
+  /** The pending videos of every variant and then of the product. */
+  async function sendVideos(job: SaveJob, productId: string, latest: AdminProduct) {
+    for (const variant of job.draft.variants) {
+      if (variant.videos.length) latest = await sendMedia(job, productId, variant.key, variant, variant.id, latest)
+    }
+    if (job.draft.product.videos.length) latest = await sendMedia(job, productId, 'product', job.draft.product, undefined, latest)
+    return latest
   }
 
   /** Product fields, changed variants, new variants, then photos. A created variant keeps its id at once, so a
@@ -243,7 +338,8 @@ export const useProductDraftStore = defineStore('productDraft', () => {
     const draft = job.draft
     job.step = 'product'
     let latest = (await api.updateProduct(productId, {
-      name: draft.product.name.trim(), brand: draft.product.brand.trim(), description: draft.product.description.trim(),
+      name: draft.product.name.trim(), name_ar: draft.product.nameAr.trim(), brand: draft.product.brand.trim(),
+      description_ar: draft.product.descriptionAr.trim(), description_en: draft.product.descriptionEn.trim(),
       ...(draft.product.status ? { status: draft.product.status } : {}),
     })).product
     for (const variant of draft.variants) {
@@ -257,16 +353,10 @@ export const useProductDraftStore = defineStore('productDraft', () => {
         variant.id = created.product_prop.id
       }
       variant.original = variantValues(variant)
-      if (variant.photo) {
-        await api.uploadProductBatchImage(productId, variant.id, variant.photo)
-        variant.photo = null
-      }
+      if (variant.photos.length || variant.videos.length) latest = await sendMedia(job, productId, variant.key, variant, variant.id, latest)
     }
+    if (draft.product.photos.length || draft.product.videos.length) latest = await sendMedia(job, productId, 'product', draft.product, undefined, latest)
     job.step = 'product'
-    if (draft.product.photo) {
-      await api.uploadProductImage(productId, draft.product.photo)
-      draft.product.photo = null
-    }
     return latest
   }
 
@@ -298,6 +388,6 @@ export const useProductDraftStore = defineStore('productDraft', () => {
   return {
     draft, product, ui, isEdit, draftKey, activeVariant, errors, productComplete, isComplete, serverError, scopeInvalid,
     addVariantBlocker, start, takeResumed, replace, addVariant, removeVariant, confirmSku, openSkuRow, removeSku,
-    cancelPending, setColor, setPhoto, checkDuplicate, validate, detach, runSave, resume,
+    cancelPending, setColor, setColorName, addMedia, removePending, deleteSaved, setDescription, checkDuplicate, validate, detach, runSave, resume,
   }
 })

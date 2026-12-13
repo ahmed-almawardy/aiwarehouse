@@ -13,6 +13,7 @@ from app.core.permissions import can_manage_stock, can_write_products
 from app.models.entities import (
     Product, ProductBarcode, ProductImage, ProductMerchantStock, ProductProp, ProductPropsMerchantsSku,
 )
+from app.services.media import media_list
 from app.services.product_aggregates import first_sku, serialize_merchant_skus
 from app.services.product_descriptions import split_bilingual_description
 
@@ -21,7 +22,10 @@ def product_load_options():
     """Eager loads everything serialize_product reads (async sessions cannot lazy-load)."""
     return (
         selectinload(Product.images),
+        selectinload(Product.media),
         selectinload(Product.barcodes),
+        selectinload(Product.product_props).selectinload(ProductProp.media),
+        selectinload(Product.product_props).selectinload(ProductProp.barcodes),
         selectinload(Product.merchant_from),
         selectinload(Product.product_props).selectinload(ProductProp.merchant_stocks).selectinload(ProductMerchantStock.merchant),
         selectinload(Product.product_props).selectinload(ProductProp.sku_rel).selectinload(ProductPropsMerchantsSku.merchant),
@@ -71,6 +75,8 @@ def _serialize_prop(prop: ProductProp, product: Product) -> tuple[dict, int, int
     allocated = sum(item["quantity"] for item in allocations)
     total = (price * quantity).quantize(Decimal("0.01"))
     sku_rows = _loaded(prop, "sku_rel")
+    media = _loaded(prop, "media")
+    barcode = next(iter(_loaded(prop, "barcodes")), None)
     source = product.__dict__.get("merchant_from")
     data = {
         "id": str(prop.id),
@@ -84,8 +90,15 @@ def _serialize_prop(prop: ProductProp, product: Product) -> tuple[dict, int, int
         "currency": str(prop.currency or settings.product_currency).upper(),
         "color_name": prop.color_name,
         "color_hex": prop.color_hex,
-        "description": prop.description,
+        "description_ar": prop.description_ar,
+        "description_en": prop.description_en,
         "photo_url": media_url(prop.photo_path) if prop.photo_path and Path(prop.photo_path).is_file() else None,
+        # Every photo and video of the variant (the cover photo is the first photo), and the variant's own barcode.
+        "photos": media_list(media, "photo"),
+        "videos": media_list(media, "video"),
+        "barcode": barcode.value if barcode else None,
+        "barcode_image": f"/api/v1/products/{product.id}/props/{prop.id}/barcode.svg" if barcode else None,
+        "created_by_user_id": str(getattr(prop, "created_by_user_id", None) or "") or None,
         "sku": first_sku(sku_rows),
         "merchant_skus": serialize_merchant_skus(sku_rows),
         "created_at": _iso(prop.created_at),
@@ -105,8 +118,6 @@ def serialize_product(product: Product, confidence: float | None = None) -> dict
         if url and Path(image.image_path).is_file():
             images.append({"id": str(image.id), "url": url, "variant": image.variant or image.image_type, "image_type": image.image_type})
     original_image = next((item for item in images if item["image_type"] == "original"), None)
-    description_ar, description_en = split_bilingual_description(product.description)
-
     props = sorted(_loaded(product, "product_props"), key=lambda item: (item.created_at, str(item.id)))
     serialized_props, value_by_currency = [], defaultdict(lambda: Decimal("0.00"))
     total_quantity = allocated_quantity = 0
@@ -127,10 +138,10 @@ def serialize_product(product: Product, confidence: float | None = None) -> dict
         "id": str(product.id),
         "product_id": str(product.id),
         "name": product.name,
+        "name_ar": product.name_ar,
         "brand": product.brand,
-        "description": product.description,
-        "description_ar": description_ar,
-        "description_en": description_en,
+        "description_ar": product.description_ar,
+        "description_en": product.description_en,
         # Summaries of the newest variant (kept for older clients and the chat assistant).
         "price": latest["price"] if latest else "0.00",
         "currency": latest["currency"] if latest else settings.product_currency.upper(),
@@ -150,6 +161,7 @@ def serialize_product(product: Product, confidence: float | None = None) -> dict
         "barcode_format": primary.symbology if primary else None,
         "barcode_image": f"/api/v1/products/{product.id}/barcode.svg" if primary else None,
         "images": images,
+        "videos": media_list([item for item in _loaded(product, "media") if item.product_prop_id is None], "video"),
         "original_image": original_image,
         "product_props": serialized_props,
         "inventory_value": single_currency["amount"] if single_currency else None,
@@ -163,6 +175,26 @@ def serialize_product(product: Product, confidence: float | None = None) -> dict
         result["similarity_score"] = confidence
         result["score_percent"] = round(float(confidence) * 100.0, 2)
     return result
+
+
+async def serialize_products_priced(db: AsyncSession, products: list[Product]) -> list[dict]:
+    """serialize_product for a page of products, plus the averages taken from their stock-ins (services/stock_pricing.py)."""
+    from app.services.stock_pricing import apply_averages, stock_in_averages
+
+    serialized = [serialize_product(product) for product in products]
+    apply_averages(serialized, await stock_in_averages(db, [product.id for product in products]))
+    return serialized
+
+
+async def serialize_product_priced(db: AsyncSession, product: Product | None, confidence: float | None = None) -> dict | None:
+    """One product with its stock-in averages (``avg_price_by_currency``; ``avg_price`` on each variant)."""
+    if product is None:
+        return None
+    from app.services.stock_pricing import apply_averages, stock_in_averages
+
+    serialized = serialize_product(product, confidence)
+    apply_averages([serialized], await stock_in_averages(db, [product.id]))
+    return serialized
 
 
 def media_url(stored_path: str) -> str:
@@ -394,7 +426,8 @@ async def create_draft_product(
         raise ValueError("Choose a valid product color (hex format #RRGGBB).")
     if quantity and not can_manage_stock(actor_role):
         raise PermissionError("Only Admin/Dev may set a positive initial product quantity; merchant allocation happens later when stocking.")
-    if not all(split_bilingual_description(description)):
+    description_ar, description_en = split_bilingual_description(description)
+    if not (description_ar and description_en):
         raise ValueError(
             "AI-generated product descriptions must contain Arabic first and English second."
         )
@@ -413,7 +446,9 @@ async def create_draft_product(
 
     await set_audit_actor(db, actor_user_id)
     # Price, quantity and colour belong to the first variant (ProductProp), created below.
-    product = Product(name=name[:255] or "New product", description=description, merchant_id=None, status="draft")
+    product = Product(
+        name=name[:255] or "New product", description_ar=description_ar, description_en=description_en, merchant_id=None, status="draft",
+    )
     db.add(product)
     await db.flush()
     from app.services.inventory import create_product_prop_batch

@@ -27,7 +27,7 @@ def test_revision_graph_has_one_head_and_contains_schema_revisions():
     config = Config(str(BACKEND / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["20261208_0019"]
+    assert scripts.get_heads() == ["20261212_0023"]
     revisions = {revision.revision for revision in scripts.walk_revisions()}
     assert {
         "20261122_0001", "20261122_0002", "20261122_0003", "20261122_0004",
@@ -143,6 +143,8 @@ def test_frozen_baseline_contains_all_preapproval_orm_tables_and_columns():
         "product_creation_requests", "internal_chat_rooms", "internal_chat_messages",
         # Added by later revisions (0011-0013, 0015 and 69423ddd5a4f).
         "merchant_stock_movements", "call_rooms", "call_participants", "call_signals", "prop_merchant_sku", "stock_receipts", "background_jobs",
+        "accounting_templates", "accounting_template_columns", "accounting_uploads", "accounting_rows",
+        "product_media",  # revision 20261211_0022
     }
     assert set(created) == expected_tables
     for table_name in expected_tables:
@@ -157,12 +159,17 @@ def test_frozen_baseline_contains_all_preapproval_orm_tables_and_columns():
             expected_columns.remove("sale_price")
         if table_name == "product_props":
             # Optional batch descriptions and photo paths are introduced by revision 0010.
-            expected_columns.remove("description")
+            expected_columns -= {"description_ar", "description_en"}  # the two descriptions: revision 20261212_0023 (0010 added "description")
             expected_columns.remove("photo_path")
+            expected_columns.discard("created_by_user_id")  # who added the variant: revision 20261211_0022
+        if table_name == "product_barcodes":
+            expected_columns.discard("product_prop_id")  # a variant's own barcode: revision 20261211_0022
         if table_name == "products":
             # The baseline still had product-level price/quantity/sku/colour; 0f1a5cedf60d moved them to variants.
-            expected_columns |= {"price", "quantity", "sku", "color_name", "color_hex"}
+            expected_columns |= {"price", "quantity", "sku", "color_name", "color_hex", "description"}
+            expected_columns -= {"description_ar", "description_en"}  # replaced "description": revision 20261212_0023
             expected_columns.discard("merchant_id")  # the source merchant is added by revision 38e967db297e
+            expected_columns.discard("name_ar")  # the Arabic title is added by revision 20261211_0021
         assert created[table_name] == expected_columns, table_name
 
 
