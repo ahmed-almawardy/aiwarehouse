@@ -4,7 +4,7 @@ set -Eeuo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.dev.yml)
+COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.certbot.yml)
 
 usage() {
   cat <<'USAGE'
@@ -79,7 +79,7 @@ echo "Starting PostgreSQL first..."
 python3 scripts/sync_postgres_password.py
 
 echo "Starting Qdrant and FastAPI..."
-"${COMPOSE[@]}" up -d qdrant api --remove-orphans --renew-anon-volumes --force-recreate
+"${COMPOSE[@]}" up -d qdrant api certbot  --remove-orphans --renew-anon-volumes --force-recreate
 
 echo "Waiting for FastAPI health endpoint at http://127.0.0.1:8000/health ..."
 if ! python3 <<'PY'
