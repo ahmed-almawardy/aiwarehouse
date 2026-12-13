@@ -63,7 +63,7 @@ const navEntries = computed<NavEntry[]>(() => {
   return [
     ...link('dashboard', '/admin/dashboard', t('dashboard'), ChartNoAxesCombined, canViewMetrics.value),
     // Products (every variant) and Product inventory (add, edit and delete products) are two separate menu items.
-    ...link('products', '/admin/products', t('products'), PackageSearch, true),
+    ...link('products', '/admin/products', t('catalog'), PackageSearch, true),
     ...link('product-inventory', PRODUCT_INVENTORY_PATH, t('navProductInventory'), PackagePlus, canAddInventory.value),
     ...group('add-stock', t('navAddStock'), PackageOpen, [
       ...link('stock-in', '/admin/stock-in', t('stockIn'), PackageOpen, canManageMerchants.value),
