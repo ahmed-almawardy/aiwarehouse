@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, ImageOff, LoaderCircle, Lock, PackageOpen, RefreshCw, Search, X } from '@lucide/vue'
 import AdminShell from '../../components/AdminShell.vue'
 import AnimatedNumber from '../../components/AnimatedNumber.vue'
@@ -56,6 +56,24 @@ const media = (url?: string | null) => (url ? api.apiUrl(url) : '')
 const productImage = (product: AdminProduct) => media((product.images.find(image => image.image_type === 'original') || product.images[0])?.url || product.image)
 const variantImage = (product: AdminProduct, batch: ProductPropBatch) => media(batch.photo_url) || productImage(product)
 const productUnits = (product: AdminProduct) => product.product_props.reduce((sum, batch) => sum + batch.quantity, 0)
+
+/* A quantity that changes (a stock-in here, or a live update) flashes once while it counts, like on Stock out. */
+const ticked = ref<string[]>([])
+const lastQuantities = new Map<string, number>()
+let tickTimer: ReturnType<typeof setTimeout> | undefined
+watch(() => products.value.flatMap(product => [
+  [`product:${product.id}`, productUnits(product)] as const,
+  ...product.product_props.map(batch => [`variant:${batch.id}`, batch.quantity] as const),
+]), async (quantities) => {
+  const changed = quantities.filter(([key, value]) => lastQuantities.has(key) && lastQuantities.get(key) !== value).map(([key]) => key)
+  for (const [key, value] of quantities) lastQuantities.set(key, value)
+  if (!changed.length) return
+  ticked.value = []
+  await nextTick() // restart the flash if the same number changes again
+  ticked.value = changed
+  clearTimeout(tickTimer)
+  tickTimer = setTimeout(() => { ticked.value = [] }, 900)
+})
 const formatNumber = (value: number) => value.toLocaleString(intlLocale.value)
 /** Whole numbers while a count tweens to its new value. */
 const formatCount = (value: number) => formatNumber(Math.round(value))
@@ -216,6 +234,7 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => {
   clearTimeout(searchTimer)
+  clearTimeout(tickTimer)
   window.removeEventListener('keydown', closeOnEscape)
   window.removeEventListener('aiwarehouse:products-changed', handleProductsChanged)
   window.removeEventListener('aiwarehouse:merchants-changed', handleMerchantsChanged)
@@ -263,7 +282,7 @@ onBeforeUnmount(() => {
             </span>
             <span class="so-title"><strong dir="auto">{{ product.name }}</strong><small dir="auto">{{ product.brand || '—' }}</small></span>
             <span class="so-cell" :data-label="t('variants')">{{ formatNumber(product.product_props.length) }}</span>
-            <span class="so-cell so-strong" :data-label="t('quantity')"><AnimatedNumber :value="productUnits(product)" :format="formatCount" :from-zero="false" /></span>
+            <span class="so-cell so-strong" :data-label="t('quantity')"><b :class="{ tick: ticked.includes(`product:${product.id}`) }"><AnimatedNumber :value="productUnits(product)" :format="formatCount" :from-zero="false" /></b></span>
             <ChevronDown class="so-chevron" :size="18" />
           </button>
 
@@ -300,7 +319,7 @@ onBeforeUnmount(() => {
                   <img v-if="variantImage(product, batch)" v-lightbox="`product-${product.id}`" :title="t('lightboxHint')" :src="variantImage(product, batch)" :alt="batch.color_name" loading="lazy">
                   <ImageOff v-else :size="15" />
                 </span>
-                <span class="so-cell so-strong" :data-label="t('quantity')"><AnimatedNumber :value="batch.quantity" :format="formatCount" :from-zero="false" /><UBadge v-if="batch.quantity <= 0" :label="t('soldOut')" color="error" variant="subtle" size="sm" class="sold-out-badge" /></span>
+                <span class="so-cell so-strong" :data-label="t('quantity')"><b :class="{ tick: ticked.includes(`variant:${batch.id}`) }"><AnimatedNumber :value="batch.quantity" :format="formatCount" :from-zero="false" /></b><UBadge v-if="batch.quantity <= 0" :label="t('soldOut')" color="error" variant="subtle" size="sm" class="sold-out-badge" /></span>
                 <span class="so-cell" :data-label="t('price')">{{ formatMoney(unitPrice(batch), batch.currency) }}<small class="so-avg" :title="t('avgPriceHint')"> · {{ t('avgPrice') }}: {{ batch.avg_price ? formatMoney(batch.avg_price, batch.currency) : '—' }}</small></span>
                 <span class="so-cell so-color" :data-label="t('color')"><i :style="{ backgroundColor: batch.color_hex }" /><bdi>{{ batch.color_name }}</bdi></span>
                 <span class="so-cell so-muted so-desc" :data-label="t('description')" :title="descriptionBoth(batch)"><bdi>{{ shortText(descriptionFor(batch, locale)) }}</bdi></span>
@@ -450,6 +469,8 @@ onBeforeUnmount(() => {
 .si-product-grid { display: grid; grid-template-columns: 52px minmax(0, 2.6fr) 100px 110px 24px; gap: 14px; align-items: center; }
 .si-variant-grid { display: grid; grid-template-columns: 44px 70px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr) auto; gap: 12px; align-items: center; }
 .si-variant { cursor: pointer; }
+/* Quantities flash green: stock went up (premium.css motion-tick). */
+.so-strong b { --tick: var(--success); font-weight: inherit; }
 .si-variant:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .si-detail-footer { display: flex; justify-content: flex-end; padding: 0 22px 20px; }
 .si-merchants { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }

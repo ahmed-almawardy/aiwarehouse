@@ -194,9 +194,9 @@ html[data-theme] .stock-row-leave-active { position: absolute; inset-inline: 0; 
 .stock-row-leave-to { opacity: 0; transform: translateX(28px) scale(.97); }
 html[dir="rtl"] .stock-row-leave-to { transform: translateX(-28px) scale(.97); }
 
-/* A quantity that just went down flashes once */
-@keyframes motion-tick { 0% { background: color-mix(in srgb, var(--warning) 38%, transparent); transform: scale(1.15); } 100% { background: transparent; transform: none; } }
-html[data-theme] .si-qty .tick { display: inline-block; border-radius: 6px; padding-inline: 4px; margin-inline: -4px; animation: motion-tick .7s var(--ease-out) both; }
+/* A quantity that just changed flashes once: amber when it went down (Stock out), green when it went up (Stock in, --tick). */
+@keyframes motion-tick { 0% { background: color-mix(in srgb, var(--tick, var(--warning)) 38%, transparent); transform: scale(1.15); } 100% { background: transparent; transform: none; } }
+html[data-theme] :is(.si-qty, .so-strong) .tick { display: inline-block; border-radius: 6px; padding-inline: 4px; margin-inline: -4px; animation: motion-tick .7s var(--ease-out) both; }
 
 /* A refused save: the fields marked wrong (and a locked Add variant) give a short nudge */
 @keyframes motion-nudge { 0%, 100% { transform: none; } 25% { transform: translateX(-5px); } 50% { transform: translateX(4px); } 75% { transform: translateX(-2px); } }
