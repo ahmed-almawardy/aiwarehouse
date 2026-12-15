@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { defineAsyncComponent, computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { canManageMerchants as canManageMerchantsFor, canViewDashboard } from '~/utils/access'
 import { useAutosave } from '~/composables/useAutosave'
 import {
   ArrowUpRight, Boxes, CalendarDays, CircleCheck,
@@ -276,18 +277,15 @@ function handleRealtimeStatus(event: Event) {
 }
 
 onMounted(async () => {
-  void merchants.load()
-  void filtersDraft.ready.then(() => Promise.all([loadMetrics(), loadStockAnalytics()]))
   window.addEventListener('aiwarehouse:dashboard-snapshot', handleDashboardSnapshot)
   window.addEventListener('aiwarehouse:realtime-status', handleRealtimeStatus)
-  try {
-    const user = await currentUser.load()
-    canManageMerchants.value = user.role === 'admin' || user.role === 'dev'
-    canViewUsers.value = canManageMerchants.value
-  } catch {
-    canManageMerchants.value = false
-    canViewUsers.value = false
-  }
+  const user = await currentUser.load().catch(() => null)
+  canManageMerchants.value = canManageMerchantsFor(user?.role)
+  canViewUsers.value = canManageMerchants.value
+  // A role without the dashboard sees AdminShell's "read-only" card: load nothing it would be refused.
+  if (!canViewDashboard(user?.role)) return
+  void merchants.load()
+  void filtersDraft.ready.then(() => Promise.all([loadMetrics(), loadStockAnalytics()]))
 })
 onBeforeUnmount(() => {
   clearTimeout(snapshotTimer)

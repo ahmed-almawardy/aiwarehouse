@@ -108,7 +108,8 @@ async function remove(item: Item) {
 
     <p class="mp-hint">{{ kind === 'photo' ? t('invPhotosHint') : t('invVideoHint') }}</p>
 
-    <ul :class="['mp-grid', kind]" role="tabpanel">
+    <div role="tabpanel">
+    <ul :class="['mp-grid', kind]">
       <li v-for="(item, index) in items" :key="item.key" :class="['mp-item', { busy: deleting === item.key }]">
         <img v-if="kind === 'photo'" v-lightbox :title="t('lightboxHint')" :src="item.url" :alt="item.name">
         <video v-else controls playsinline preload="metadata" :src="`${item.url}#t=0.1`" :aria-label="item.name" />
@@ -134,6 +135,7 @@ async function remove(item: Item) {
         </label>
       </li>
     </ul>
+    </div>
     <p v-if="kind === 'video' && !videoCount && !error" class="mp-empty">{{ t('invNoVideos') }}</p>
     <small v-if="error" class="mp-error" role="alert"><TriangleAlert :size="13" />{{ error }}</small>
   </div>

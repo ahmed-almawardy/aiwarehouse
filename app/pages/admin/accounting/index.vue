@@ -5,12 +5,16 @@ import { Calculator, ChevronLeft, ChevronRight, FileSpreadsheet, LoaderCircle, P
 import AdminShell from '../../../components/AdminShell.vue'
 import { useAccountingApi, type AccountingTemplate } from '../../../composables/useAccountingApi'
 import { useAppPreferences } from '../../../composables/useAppPreferences'
+import { useCurrentUser } from '../../../composables/useCurrentUser'
+import { canUseAccounting } from '../../../utils/access'
 import { useAutosave } from '../../../composables/useAutosave'
 
 useSeoMeta({ title: 'Accounting · AI Warehouse', description: 'Accounting templates and profit or loss per product.' })
 
 const PAGE_SIZE = 12
 const api = useAccountingApi()
+const currentUser = useCurrentUser()
+const accountingAllowed = () => currentUser.load().then(user => canUseAccounting(user.role), () => false)
 const route = useRoute()
 const { t, intlLocale } = useAppPreferences()
 const items = ref<AccountingTemplate[]>([])
@@ -55,7 +59,8 @@ const formatNumber = (value: number) => value.toLocaleString(intlLocale.value)
 const formatDate = (value: string | null) => (value ? new Intl.DateTimeFormat(intlLocale.value, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—')
 const open = (template: AccountingTemplate) => navigateTo(`/admin/accounting/${template.id}`)
 
-onMounted(load)
+// Roles without Accounting see AdminShell's "access restricted" card: request nothing they would be refused.
+onMounted(async () => { if (await accountingAllowed()) await load() })
 onBeforeUnmount(() => clearTimeout(searchTimer))
 </script>
 

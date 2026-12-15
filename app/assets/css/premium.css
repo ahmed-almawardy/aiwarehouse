@@ -209,3 +209,42 @@ html[data-theme] .inv-tab-add.nudge { animation: motion-nudge .34s var(--ease-ou
 
 /* Buttons give a small press */
 html[data-theme] :is(.so-primary, .so-withdraw, .add-product-button, .product-edit-button, .inv-status-option, .admin-sidebar-toggle):active { transform: scale(.97); }
+
+/* 10 · Pointer motion (plugins/motion.client.ts) ------------------------------
+   Cards light up softly where the mouse is; primary buttons ripple out from the press. Theme changes reveal the new
+   theme in a circle from the clicked option; the active menu item's highlight glides from the page you came from.
+   The prefers-reduced-motion rule in section 7 (and the plugin) switch all of it off. */
+html[data-theme] :is(.metric-card, .analytics-kpi, .users-stats article, .ac-template, .inventory-value-item) { position: relative; isolation: isolate; }
+html[data-theme] :is(.metric-card, .analytics-kpi, .users-stats article, .ac-template, .inventory-value-item)::after {
+  content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; opacity: 0;
+  background: radial-gradient(380px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--accent) 12%, transparent), transparent 50%);
+  transition: opacity .35s var(--ease-out);
+}
+html[data-theme] :is(.metric-card, .analytics-kpi, .users-stats article, .ac-template, .inventory-value-item):hover::after { opacity: 1; }
+
+html[data-theme] :is(.add-product-button, .inv-primary, .pi-import, .so-primary, .so-withdraw, .analytics-apply, .ac-btn-primary) { position: relative; overflow: hidden; isolation: isolate; }
+.motion-ripple { position: absolute; z-index: -1; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, color-mix(in srgb, currentColor 28%, transparent) 0%, transparent 62%); transform: scale(0); animation: motion-ripple .65s cubic-bezier(.22, 1, .36, 1) forwards; }
+@keyframes motion-ripple { 60% { opacity: 1; } to { transform: scale(1); opacity: 0; } }
+/* Buttons give a little under the finger. */
+html[data-theme] :is(.add-product-button, .inv-primary, .pi-import, .so-primary, .so-withdraw, .analytics-apply, .ac-btn-primary):not(:disabled):active { scale: .97; }
+
+/* Theme change: the new theme opens as a circle from the option that was clicked (components/AppPreferencesControl.vue). */
+html.theme-reveal::view-transition-old(root), html.theme-reveal::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+html.theme-reveal::view-transition-new(root) { z-index: 1; }
+
+/* Side menu: while a new page opens, the active item's highlight glides in from the item of the page you came from. */
+html[data-theme] .admin-nav-link.active.gliding { isolation: isolate; background: transparent !important; box-shadow: none !important; }
+html[data-theme] .admin-nav-link.active.gliding::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--sidebar-active); box-shadow: inset 3px 0 var(--accent);
+  animation: motion-glide .5s cubic-bezier(.22, 1, .36, 1) both;
+}
+html[dir="rtl"][data-theme] .admin-nav-link.active.gliding::before { box-shadow: inset -3px 0 var(--accent); }
+html[data-theme] .admin-nav-link { position: relative; }
+@keyframes motion-glide { from { translate: 0 var(--glide, 0); } }
+
+/* More lists arrive in the light cascade of section 9: the catalogue, merchants, templates and users. */
+html[data-theme] :is(.product-entry, .merchant-row, .ac-template-list > li, .users-table tbody tr) { animation: motion-drop var(--dur-base) var(--ease-out) backwards; }
+html[data-theme] :is(.product-entry, .merchant-row, .ac-template-list > li, .users-table tbody tr):nth-child(2) { animation-delay: 35ms; }
+html[data-theme] :is(.product-entry, .merchant-row, .ac-template-list > li, .users-table tbody tr):nth-child(3) { animation-delay: 70ms; }
+html[data-theme] :is(.product-entry, .merchant-row, .ac-template-list > li, .users-table tbody tr):nth-child(4) { animation-delay: 105ms; }
+html[data-theme] :is(.product-entry, .merchant-row, .ac-template-list > li, .users-table tbody tr):nth-child(n+5) { animation-delay: 140ms; }

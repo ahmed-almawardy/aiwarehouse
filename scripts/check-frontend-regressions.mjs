@@ -96,10 +96,10 @@ assert.match(inventoryModal, /v-if="!store\.isEdit" class="inv-send"/)
 assert.match(inventoryModal, /:disabled="!store\.canSendToWebsite"/)
 assert.ok(inventoryModal.indexOf('class="inv-send"') < inventoryModal.indexOf('<nav class="inv-tabs"'), '"Send to website" sits in the header; the footer keeps two buttons')
 assert.match(read('app/stores/productDraft.ts'), /const canSendToWebsite = computed\(\(\) => !isEdit\.value\s*\n\s*&& draft\.variants\.length > 0/)
-assert.match(read('app/app.vue'), /<UToaster[^>]*:duration="5000"/)
+assert.match(read('app/app.vue'), /<AppToaster \/>/, 'one toaster for the whole app')
 assert.match(read('app/pages/admin/productInventory.vue'), /sendProductToWebsite\(product\.id\)[\s\S]*actionToast\.done\('sentToWebsite'/)
 // Every save, edit, delete, stock-in and withdrawal ends with the same 5-second toast and an audit line.
-assert.match(read('app/composables/useActionToast.ts'), /duration: 5000, progress: true/)
+assert.match(read('app/composables/useActionToast.ts'), /tone: 'success', duration: 5000/)
 assert.match(read('app/pages/admin/productInventory.vue'), /actionToast\.done\(created \? 'created' : 'updated'/)
 assert.match(read('app/pages/admin/productInventory.vue'), /actionToast\.done\('deleted'/)
 assert.match(read('app/pages/admin/stock-in.vue'), /actionToast\.done\('stockIn'/)
@@ -264,7 +264,7 @@ assert.match(receivedPage, /receipt_type/, 'each row says whether it is opening 
 // fixed, price and quantity default to the variant's, and the merchant is one of the variant's SKU merchants.
 const stockInPage = read('app/pages/admin/stock-in.vue')
 assert.match(stockInPage, /api\.stockInVariant\(/)
-assert.match(stockInPage, /quantity: String\(batch\.quantity \|\| ''\), price: batch\.price/)
+assert.match(stockInPage, /quantity: String\(batch\.quantity \|\| ''\), price: unitPrice\(batch\)/)
 assert.match(stockInPage, /batch\.merchant_skus/)
 assert.doesNotMatch(stockInPage, /color_hex"? *v-model|v-model="form\.color/, 'the colour cannot be changed on a stock-in')
 assert.doesNotMatch(stockInPage, /updateProductProp|createProductProp/, 'Stock In never edits or creates variants')
@@ -458,4 +458,84 @@ assert.equal(descriptions.descriptionFor({ description_ar: '', description_en: '
 assert.equal(descriptions.descriptionBoth({ description_ar: 'عربي', description_en: 'English' }), 'عربي\nEnglish')
 assert.equal(descriptions.descriptionBoth({}), '')
 
-console.log('Frontend regression checks passed: type exports, API/logout behavior, internal-chat guards, read-only products, Add inventory rules (Pinia + pure logic), colour names, auto-save and accounting rules.')
+// Import from a store link: only Amazon / Noon / Jumia links; the imported draft fills the Add product form and
+// nothing is saved until the user creates the product there.
+{
+  const imports = await import('../app/utils/productImport.ts')
+  assert.equal(imports.importStore('https://www.amazon.eg/-/en/x/dp/B0H8QVNW89/ref=sr_1_1?th=1'), 'amazon')
+  assert.equal(imports.importStore('https://amzn.eu/d/abc'), 'amazon')
+  assert.equal(imports.importStore('https://www.noon.com/egypt-en/x/N70386260V/p/?o=1'), 'noon')
+  assert.equal(imports.importStore(' https://www.jumia.com.eg/x-133881305.html '), 'jumia')
+  for (const bad of ['https://amazon.eg.evil.com/dp/1', 'https://example.com', 'ftp://www.amazon.eg/dp/B0', 'not a link']) assert.equal(imports.importStore(bad), null, bad)
+  const listing = {
+    source: 'amazon', merchant_name: 'Amazon', url: 'https://www.amazon.eg/dp/B1', merchant: { id: 'm-1', name: 'Amazon' },
+    name: 'Box', name_ar: null, brand: 'Homely', description_en: 'Fabric box', description_ar: null,
+    photos: ['p1', 'p2'], videos: ['v1'], skipped: ['name_ar', 'description_ar', 'quantity'], notes: [],
+    variants: [
+      { sku: 'B1', sku_generated: false, color_name: 'Beige', color_name_ar: 'بيج', color_hex: '#d9c3a0', options: 'Large', options_ar: null, price: '299.00', quantity: 3, photos: ['p1'], videos: ['v1'] },
+      { sku: 'AMZ-1A2B', sku_generated: true, color_name: 'Mist Blue', color_name_ar: null, color_hex: null, options: null, options_ar: null, price: null, quantity: null, photos: ['p3'], videos: ['v2'] },
+    ],
+  }
+  const plan = imports.mediaPlan(listing)
+  assert.deepEqual(plan.variants.map(item => item.videos), [[], ['v2']], "the product's videos are not repeated on its variants")
+  assert.deepEqual(imports.mediaJobs(plan).map(job => `${job.kind}:${job.url}`), ['photo:p1', 'photo:p2', 'video:v1', 'photo:p3', 'video:v2'], 'each address is downloaded once')
+  assert.equal(imports.mediaName('amazon', 'B0H8/QV?', 1, 'image/jpeg'), 'amazon-B0H8QV-2.jpg')
+  const file = name => new File(['x'], name, { type: 'image/jpeg' })
+  const draft = imports.importedDraft(listing, { product: { photos: [file('a.jpg')], videos: [] }, variants: [{ photos: [file('b.jpg')], videos: [] }, { photos: [], videos: [] }] })
+  assert.equal(draft.product.name, 'Box'); assert.equal(draft.product.nameAr, ''); assert.equal(draft.product.brand, 'Homely')
+  const [beige, blue] = draft.variants
+  assert.equal(beige.colorName, 'بيج / Large', 'the Arabic colour name when the store has one, then the other choices')
+  assert.equal(beige.colorHex, '#D9C3A0'); assert.equal(beige.price, '299.00'); assert.equal(beige.quantity, '3')
+  assert.deepEqual(beige.skus.map(row => [row.sku, row.merchantId, row.merchantName]), [['B1', 'm-1', 'Amazon']], "the variant's SKU belongs to the store's dealer")
+  assert.equal(beige.descriptionEn, 'Fabric box', 'variants follow the product description')
+  assert.equal(blue.colorName, 'Mist Blue'); assert.equal(blue.colorHex, ''); assert.equal(blue.colorNameEdited, true, 'the store name stays when a swatch is picked')
+  assert.equal(blue.quantity, ''); assert.equal(blue.price, '')
+  assert.ok(draft.nextKey > Math.max(...draft.variants.flatMap(v => [v.key, ...v.skus.map(row => row.key)])))
+  assert.equal(draftLogic.isDraft(draft), true, 'an imported draft auto-saves like any other')
+  assert.deepEqual(Object.keys(draftLogic.variantErrors(blue)).sort(), ['color', 'descriptionAr', 'photo', 'price', 'quantity'], 'what the store did not show is marked for the user')
+  const page = read('app/pages/admin/productInventory.vue')
+  assert.match(page, /productDraft\.loadImported\(draft, info\)\s*\n\s*inventory\.open\(\{ kind: 'add' \}\)/, 'an import opens Add product; it does not save')
+  const dialog = read('app/components/ProductImportDialog.vue')
+  assert.doesNotMatch(dialog, /createInventoryProduct|runSave/, 'the import dialog never creates the product')
+  assert.match(dialog, /addDraftInUse\(\) && !await confirm\(/, 'an unsaved Add product draft is replaced only after the user confirms')
+  assert.match(read('app/stores/productDraft.ts'), /function loadImported\(next: Draft, info: ImportInfo\) \{\s*\n\s*product\.value = null/)
+}
+
+// Page access: one rule per page (utils/access.ts) for the menu and AdminShell; pages that load data check it first.
+{
+  const access = await import('../app/utils/access.ts')
+  const keys = ['dashboard', 'products', 'product-inventory', 'stock-in', 'received', 'stock-out', 'withdrawals', 'accounting', 'merchants', 'users']
+  assert.deepEqual(access.PAGE_ACCESS.map(page => page.key), keys)
+  const allowed = role => keys.filter(key => access.canOpenPage(key, role))
+  assert.deepEqual(allowed('admin'), keys)
+  assert.deepEqual(allowed('moderator'), ['dashboard', 'products', 'received', 'withdrawals'])
+  assert.deepEqual(allowed('normal'), ['products'])
+  const shell = read('app/components/AdminShell.vue')
+  assert.match(shell, /if \(!canOpenPage\(props\.active, user\.value\?\.role\)\)/, 'AdminShell shows the access card from the same rule')
+  assert.match(shell, /const link = \(key: PageKey, to: string, label: string, icon: Component\) => \(canOpenPage\(key, role\)/, 'the menu shows exactly the pages a role may open')
+  assert.match(read('app/pages/admin/dashboard.vue'), /if \(!canViewDashboard\(user\?\.role\)\) return\n\s*void merchants\.load\(\)/, 'no dashboard request for a role that cannot see it')
+  assert.match(read('app/pages/admin/accounting/index.vue'), /if \(await accountingAllowed\(\)\) await load\(\)/)
+}
+// Toasts: the app's own toaster; each toast is announced (status, or alert for an error) and closes on a JS timer
+// (so it still closes under reduced motion, where CSS animations are switched off).
+{
+  const toaster = read('app/components/AppToaster.vue')
+  assert.match(toaster, /:role="toast\.tone === 'error' \? 'alert' : 'status'"/)
+  assert.match(toaster, /timer\.handle = setTimeout\(\(\) => close\(toast\.id\), timer\.left\)/)
+  assert.match(toaster, /watch\(paused, now =>/, 'hovering or focusing the toasts pauses them')
+  assert.doesNotMatch(read('app/app.vue'), /UToaster/)
+  assert.doesNotMatch(read('app/composables/useActionToast.ts'), /useToast\(\)/)
+}
+// Motion: pointer effects and view transitions stay off under reduced motion.
+{
+  const motion = read('app/plugins/motion.client.ts')
+  assert.equal((motion.match(/if \(reduced\.matches/g) || []).length, 2, 'spotlight and ripple both check reduced motion')
+  assert.match(read('app/components/AppPreferencesControl.vue'), /const canAnimate = \(\) => 'startViewTransition' in document && !window\.matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches/)
+  assert.match(read('app/components/AdminShell.vue'), /prefers-reduced-motion: reduce\)'\)\.matches\) return\n\s*link\.style\.setProperty\('--glide'/)
+}
+// Accessibility: a tablist holds only tabs, a list keeps its list role, a plain span carries no aria-label.
+assert.match(inventoryModal, /<div class="inv-tablist" role="tablist"/)
+assert.doesNotMatch(read('app/components/MediaPicker.vue'), /<ul[^>]*role="tabpanel"/)
+assert.doesNotMatch(read('app/components/AnimatedNumber.vue'), /aria-label/)
+
+console.log('Frontend regression checks passed: type exports, API/logout behavior, internal-chat guards, read-only products, Add inventory rules (Pinia + pure logic), colour names, auto-save, accounting rules, import from link, page access, toasts and motion.')

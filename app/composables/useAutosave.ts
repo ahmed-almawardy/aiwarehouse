@@ -47,6 +47,16 @@ export async function clearUserDrafts(userId: string | null | undefined) {
   await deleteDraftsWithPrefix(`${PREFIX}${userId}:`)
 }
 
+/** The saved draft of a user under ``key`` (as ``useAutosave`` stores it), or null; e.g. before replacing it. */
+export async function savedDraft<T>(userId: string | null | undefined, key: string): Promise<T | null> {
+  if (!userId) return null
+  try {
+    return (await readDraft<Envelope<T>>(`${PREFIX}${userId}:${key}`))?.value ?? null
+  } catch {
+    return null
+  }
+}
+
 export interface AutosaveOptions {
   /** Debounce in ms (default 300). */
   delay?: number

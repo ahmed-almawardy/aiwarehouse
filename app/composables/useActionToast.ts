@@ -1,24 +1,25 @@
 /**
  * The toast shown after every save, edit, delete, stock-in, withdrawal and "send to website": a title that says what
  * happened and a short audit line (who did it, when) under it. Toasts last 5 seconds, show a progress bar and wait
- * while the pointer or focus is on them (the single <UToaster> lives in app.vue).
+ * while the pointer or focus is on them (the single <AppToaster> lives in app.vue, see composables/useAppToast.ts).
  *
  * The audit line mirrors what the server records for the action (the PostgreSQL audit triggers store the signed-in
  * user with each product, variant and stock change). It is built here from the signed-in user and the current time.
  */
 import { useAppPreferences } from './useAppPreferences'
+import { useAppToast } from './useAppToast'
 import { useCurrentUser } from './useCurrentUser'
 
 export type ActionKind = 'created' | 'updated' | 'deleted' | 'stockIn' | 'withdrawn' | 'sentToWebsite'
 
 /** Title key and audit-action key of each action. */
-const ACTIONS: Record<ActionKind, { title: string; audit: string; icon: string }> = {
-  created: { title: 'invCreated', audit: 'auditCreated', icon: 'i-lucide-circle-check' },
-  updated: { title: 'invUpdated', audit: 'auditUpdated', icon: 'i-lucide-circle-check' },
-  deleted: { title: 'toastDeleted', audit: 'auditDeleted', icon: 'i-lucide-circle-check' },
-  stockIn: { title: 'toastStockIn', audit: 'auditStockIn', icon: 'i-lucide-circle-check' },
-  withdrawn: { title: 'toastWithdrawn', audit: 'auditWithdrawn', icon: 'i-lucide-circle-check' },
-  sentToWebsite: { title: 'invSentToWebsite', audit: 'auditSentToWebsite', icon: 'i-lucide-circle-check' },
+const ACTIONS: Record<ActionKind, { title: string; audit: string }> = {
+  created: { title: 'invCreated', audit: 'auditCreated' },
+  updated: { title: 'invUpdated', audit: 'auditUpdated' },
+  deleted: { title: 'toastDeleted', audit: 'auditDeleted' },
+  stockIn: { title: 'toastStockIn', audit: 'auditStockIn' },
+  withdrawn: { title: 'toastWithdrawn', audit: 'auditWithdrawn' },
+  sentToWebsite: { title: 'invSentToWebsite', audit: 'auditSentToWebsite' },
 }
 
 export interface ActionToastValues {
@@ -33,7 +34,7 @@ export interface ActionToastValues {
 }
 
 export function useActionToast() {
-  const toast = useToast()
+  const toast = useAppToast()
   const { t, intlLocale } = useAppPreferences()
   const { user } = useCurrentUser()
 
@@ -52,15 +53,12 @@ export function useActionToast() {
 
   /** The action went through. */
   function done(kind: ActionKind, values: ActionToastValues = {}) {
-    toast.add({
-      title: fill(t(ACTIONS[kind].title), values), description: auditLine(kind, values),
-      color: 'success', icon: ACTIONS[kind].icon, duration: 5000, progress: true,
-    })
+    toast.add({ title: fill(t(ACTIONS[kind].title), values), description: auditLine(kind, values), tone: 'success', duration: 5000 })
   }
 
   /** The action failed after part of it went through (a plain failure stays in its form). */
   function failed(title: string, description?: string) {
-    toast.add({ title, description, color: 'error', icon: 'i-lucide-triangle-alert', duration: 5000, progress: true })
+    toast.add({ title, description, tone: 'error', duration: 5000 })
   }
 
   return { done, failed, auditLine }

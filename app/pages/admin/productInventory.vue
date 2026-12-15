@@ -6,12 +6,15 @@
  * A valid product closes its dialog at once and is saved in the background; if the save fails the dialog reopens.
  * "Send to website" (Add product only) saves the product and sends it to the website as one action with one combined toast.
  * Every save, edit and delete ends with a 5-second toast and an audit line (composables/useActionToast.ts).
+ * "Import from link" reads a product from an Amazon, Noon or Jumia link and opens Add product filled in with it
+ * (ProductImportDialog); the product is created only when the user saves it there.
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
-import { LoaderCircle, PackagePlus, Pencil, Trash2 } from '@lucide/vue'
+import { Link2, LoaderCircle, PackagePlus, Pencil, Trash2 } from '@lucide/vue'
 import AdminShell from '~/components/AdminShell.vue'
 import ProductCatalogList from '~/components/ProductCatalogList.vue'
+import ProductImportDialog from '~/components/ProductImportDialog.vue'
 import ProductInventoryModal from '~/components/ProductInventoryModal.vue'
 import { useAdminApi, type AdminProduct } from '~/composables/useAdminApi'
 import { useAppPreferences } from '~/composables/useAppPreferences'
@@ -20,7 +23,9 @@ import { useConfirm } from '~/composables/useConfirm'
 import { useAutosave } from '~/composables/useAutosave'
 import { useCurrentUser } from '~/composables/useCurrentUser'
 import { useInventoryStore } from '~/stores/inventory'
-import { useProductDraftStore, type SaveJob } from '~/stores/productDraft'
+import { useMerchantsStore } from '~/stores/merchants'
+import { useProductDraftStore, type ImportInfo, type SaveJob } from '~/stores/productDraft'
+import type { Draft } from '~/utils/inventoryDraft'
 import { canManageInventory } from '~/utils/access'
 
 useSeoMeta({ title: 'Product inventory — AI Warehouse', description: 'Add and manage products with their variants, merchant SKUs, photos and videos.' })
@@ -46,6 +51,16 @@ watch(() => productDraft.ui.mediaChanged, () => { void list.value?.reload() })
 const panelDraft = useAutosave('addInventory.panel', () => panel.value, saved => inventory.restore(saved))
 
 const open = (kind: 'edit', product: AdminProduct) => inventory.open({ kind, product })
+
+/** Import from a link: the dialog reads the store page, then Add product opens with what it found. */
+const importing = ref(false)
+const merchants = useMerchantsStore()
+async function onImported(draft: Draft, info: ImportInfo) {
+  importing.value = false
+  await merchants.load(true) // the store's dealer may have just been added
+  productDraft.loadImported(draft, info)
+  inventory.open({ kind: 'add' })
+}
 /** Close the modal and record that at once, so a refresh right after a submit does not reopen it. */
 function closePanel() {
   inventory.close()
@@ -116,6 +131,9 @@ onMounted(() => { currentUser.load().catch(() => undefined) })
 
     <ProductCatalogList ref="list" draft-key="addInventory.filters" :hint="t('addInventoryHint')">
       <template #overview-actions>
+        <button v-if="canManage" type="button" class="add-product-button" @click="importing = true">
+          <Link2 :size="15" />{{ t('importFromLink') }}
+        </button>
         <button v-if="canManage" type="button" class="add-product-button" @click="inventory.open({ kind: 'add' })">
           <PackagePlus :size="15" />{{ t('addProduct') }}
         </button>
@@ -133,6 +151,7 @@ onMounted(() => { currentUser.load().catch(() => undefined) })
       </template>
     </ProductCatalogList>
 
+    <ProductImportDialog v-if="canManage && importing" @close="importing = false" @imported="onImported" />
     <template v-if="canManage && panel">
       <ProductInventoryModal v-if="panel.kind === 'add'" @close="closePanel" @submitted="onSubmitted" @open-existing="openExisting" />
       <ProductInventoryModal

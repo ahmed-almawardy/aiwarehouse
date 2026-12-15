@@ -21,13 +21,13 @@ async function createProduct(page: Page) {
   const merchants = await (await page.request.get(`${API}/api/v1/admin/merchants`)).json()
   const amazon = merchants.items.find((item: { name: string }) => item.name === 'Amazon Egypt')
   const payload = {
-    name: `E2E Acc ${stamp}`, name_ar: `منتج حسابات ${stamp}`, brand: 'Samsung', description_ar: 'منتج اختبار الحسابات', description_en: 'Accounting e2e product',
-    variants: [{ price: '1000.00', quantity: 5, color_name: 'أسود', color_hex: '#000000', description_ar: '١٢٨ جيجا', description_en: '128 GB', merchant_skus: [{ merchant_id: amazon.id, sku }] }],
+    name: `E2E Acc ${stamp}`, name_ar: `منتج حسابات ${stamp}`, brand: 'Samsung', description_ar: 'منتج اختبار الحسابات', description_en: 'Accounting e2e product', photo_count: 1,
+    variants: [{ price: '1000.00', quantity: 5, color_name: 'أسود', color_hex: '#000000', description_ar: '١٢٨ جيجا', description_en: '128 GB', merchant_skus: [{ merchant_id: amazon.id, sku }], photo_count: 1 }],
   }
   const response = await page.request.post(`${API}/api/v1/products/inventory`, {
     multipart: {
       payload: JSON.stringify(payload),
-      product_photo: { name: 'p.png', mimeType: 'image/png', buffer: PNG },
+      product_photos: { name: 'p.png', mimeType: 'image/png', buffer: PNG },
       variant_photos: { name: 'v.png', mimeType: 'image/png', buffer: PNG },
     },
   })
@@ -183,8 +183,8 @@ test('the sheet and its settings in Arabic; the merchant can be changed', async 
   await page.locator('.sp-upload input[type="file"]').setInputFiles({
     name: 'roundtrip.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer,
   })
-  await expect(page.getByRole('status').filter({ hasText: 'اتضاف ٤ صف من roundtrip.xlsx.' })).toBeVisible()
-  await expect(page.locator('.sp-chip').filter({ hasText: '٨ صف' })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'اتضاف 4 صف من roundtrip.xlsx.' })).toBeVisible()
+  await expect(page.locator('.sp-chip').filter({ hasText: '8 صف' })).toBeVisible()
   await expect(page.locator('td[aria-invalid="true"]')).toHaveCount(0)
 })
 

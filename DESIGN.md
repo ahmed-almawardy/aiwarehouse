@@ -11,7 +11,7 @@ same change rather than working around it.
 | Product name | **AI Warehouse** (written `<span>AI</span> Warehouse`, the "AI" in the accent colour). Never "AI Warehouse" or "WarehouseAI". |
 | Brand mark | `Sparkles` icon on an accent tile (assistant sidebar, admin sidebar, login). |
 | Name | **AI Warehouse**, tagline "Powered by AI" / "مدعوم بالذكاء الاصطناعي" (a warehouse powered by AI, not a catalog). In code: `aiwarehouse` / `AIWarehouse` / `AIWAREHOUSE_`. |
-| Areas | **Dashboard** (landing page; one filter on top drives every number, default: previous month → today) · **Products** and **Product inventory** are two plain menu items (not grouped) · menu groups: **Add stock** (Stock in, Received from merchants) · **Stock out** (Stock out, Withdrawals); the menu folds to an icon strip · **Products** (view only; one row per variant: photo, name, price, quantity, date added, who added it) · **Product inventory** (`/admin/productInventory`, Admin/Dev; a missing merchant can be created from a variant SKU row) · **Stock in** (Admin/Dev: add stock to a variant) · **Stock out** · **Received from merchants** (stock-in ledger) · **Withdrawals** (stock-out ledger) · **Merchants** · **Users** · **Internal chat** · **Product assistant** (`/assistant`). |
+| Areas | **Dashboard** (landing page; one filter on top drives every number, default: previous month → today) · **Products** and **Product inventory** are two plain menu items (not grouped) · menu groups: **Add stock** (Stock in, Received from merchants) · **Stock out** (Stock out, Withdrawals); the menu folds to an icon strip · **Products** (view only; one row per variant: photo, name, price, quantity, date added, who added it) · **Product inventory** (`/admin/productInventory`, Admin/Dev; a missing merchant can be created from a variant SKU row; **Import from link** fills Add product from an Amazon, Noon or Jumia page) · **Stock in** (Admin/Dev: add stock to a variant) · **Stock out** · **Received from merchants** (stock-in ledger) · **Withdrawals** (stock-out ledger) · **Merchants** · **Users** · **Internal chat** · **Product assistant** (`/assistant`). |
 | Page titles | `<Page> — AI Warehouse` (for example `Dashboard — AI Warehouse`). |
 | Personality | Calm, precise, premium. Quiet surfaces; colour is reserved for actions, status and data. |
 | Voice (EN) | Short, plain and active: "Save changes", "Could not load the chat." No exclamation marks in system messages. |
@@ -67,9 +67,34 @@ Page-specific styles go in the component's `<style scoped>`.
   - It saves the product exactly like **Add product** (dialog closes at once, saved in the background); the page then calls
     `POST /api/v1/products/{id}/send-to-website`, which stores a `product.sent_to_website` notification for every active Admin/Dev
     (the bell in `AdminShell`). That endpoint is where a real website publish call goes once one exists.
-- **Toasts:** `useToast()` from Nuxt UI, rendered by the single `<UToaster>` in `app.vue` (end side of the page: right in English, left in
-  Arabic). Use `duration: 5000` with `progress: true`: the bar below the message shrinks and everything pauses while the pointer or focus is on it.
-  Success is `color: 'success'`, a failure `color: 'error'`; the text is an i18n key, like every other string.
+- **Import from link** (Product inventory, Admin/Dev): a button beside **Add product** opens `ProductImportDialog.vue`.
+  - The user pastes an Amazon Egypt, Noon or Jumia Egypt product link. The store chip lights up as the link is typed; any
+    other link is refused in the browser. The API (`POST /api/v1/product-import`) reads the product, every variant
+    (colour, price, quantity, SKU), the Arabic and English titles and descriptions, photos and MP4 videos.
+  - Photos and videos are downloaded through `GET /api/v1/product-import/media` (the stores' media hosts only), with a
+    "{done} of {total}" progress bar. One that fails is skipped and counted in the dialog's note.
+  - Then **Add product** opens filled in (`productDraft.loadImported`). Nothing is saved until the user presses **Add product** or
+    **Send to website**. A note at the top names the store, links to the page, and lists what the page did not show. Those
+    fields are already marked as errors, so the user sees what is left.
+  - A field the store does not show stays empty, never guessed: no price, no quantity, no Arabic text. The swatch comes from the
+    colour name, else from the colour's photo. A variant without a store SKU gets one (`AMZ-…`, `NOON-…`, `JUM-…`).
+  - Each variant's SKU belongs to the store's dealer, named **Amazon**, **Noon** or **Jumia** (merchant type always `dealer`).
+    It is the only thing the import itself writes.
+  - Replacing an unsaved Add product draft asks first (the confirm dialog).
+- **Toasts:** `useAppToast().add({ title, description, tone, duration })` (`composables/useAppToast.ts`), rendered by the single
+  `<AppToaster />` in `app.vue`. Don't use Nuxt UI's `useToast()` / `<UToaster>`.
+  - **Place:** the end side of the page (bottom right in English, bottom left in Arabic), full width at the bottom of a phone.
+  - **Card:** frosted glass (`--panel` at 86% with blur), a soft glow of its tone from the start edge, an icon badge, the title in bold, the
+    audit line under it, a close button, and a 3px line along the bottom that shrinks over the toast's life.
+  - **Tones:** `success` (`--success`, the tick draws itself), `error` (`--danger`, the badge nudges once), `info` (`--accent`).
+  - **Stack:** up to 5 toasts, stacked like a deck with the newest in front. Hovering or focusing the stack fans it out and pauses every timer;
+    so does a hidden tab.
+  - **Closing:** after 5 seconds, with the close button, with Escape (focus moves to the next toast), or by swiping it sideways. F8 focuses
+    the front toast.
+  - **Screen readers:** success and info toasts are `role="status"`, errors `role="alert"`, so each one is announced at once.
+  - **Reduced motion:** timers run in JavaScript, so toasts still close; under reduced motion they appear and leave without moving, and the
+    progress line is hidden.
+  - The text is an i18n key, like every other string.
   Every save, edit, delete, stock-in, withdrawal and send-to-website ends with `useActionToast().done(kind, values)`
   (`composables/useActionToast.ts`): the title says what happened and a short audit line under it says who did it and when
   (the same actor the audit triggers store). Don't add inline success notices next to it.
@@ -166,13 +191,27 @@ Page-specific styles go in the component's `<style scoped>`.
 - A number that changes in place flashes once (`.tick`). Counts tween with `<AnimatedNumber :from-zero="false">`, rounded while they move.
 - A refused save gives the wrong fields a short nudge (`.nudge`, 0.34s).
 - Notices leave with `notice-fade`.
+- **Pointer motion** (`plugins/motion.client.ts`, `premium.css` section 10):
+  - **Spotlight:** cards (dashboard metrics, KPIs, user stats, accounting templates) light up softly where the mouse is: a radial accent
+    glow at `--mx` / `--my`.
+  - **Ripple:** primary buttons send a ripple out from the press point and give a little (`scale: .97`) under the finger.
+  - Keep both off elements that hold popovers: the spotlight isolates its card, which would trap a dropdown under the next row.
+- **Theme change:** the new theme opens as a circle from the option that was clicked (View Transitions, 650ms). A new language cross-fades,
+  so the flip between right-to-left and left-to-right doesn't jump. Browsers without view transitions simply switch.
+- **Side menu:** when a page opens, the active item's highlight glides in from the item of the page you came from (`.gliding`, 0.5s).
+- The catalogue, merchant rows, accounting templates and user rows arrive in the same light cascade as the other lists.
 - `prefers-reduced-motion` must turn every animation off. The global rule in `premium.css` does this, so don't
-  bypass it with JavaScript timers that animate visible layout.
+  bypass it with JavaScript timers that animate visible layout. JavaScript-driven motion (view transitions, the menu glide, pointer
+  effects) checks `matchMedia('(prefers-reduced-motion: reduce)')` itself.
 
 ## 7. Permissions in the UI
 
 - Role rules for navigation live in **`app/utils/access.ts`** (`canUseAssistant`, `canViewDashboard`, `canManageInventory`, `landingPathFor`).
   Use them; don't repeat role lists in components.
+- **`PAGE_ACCESS`** in `access.ts` says who may open each admin page:
+  - The side menu shows exactly those pages, and `AdminShell` shows anyone else the "access restricted" (or "read-only") card.
+  - A page that loads its own data checks the same rule first (`canOpenPage` / `canViewDashboard` / `canUseAccounting`), so a role
+    without access never sends a request the API would refuse.
 - Hide what a role can't use (links, buttons, nav items) instead of showing it disabled. The API still enforces every rule.
 - **Products** is view only for every role. Every product write (add, edit, restock, stock at a merchant, delete) lives on
   **Product inventory** (`/admin/productInventory`, Admin/Dev; the old `/admin/addInventory` address redirects here).

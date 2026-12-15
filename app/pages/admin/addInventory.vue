@@ -13,6 +13,7 @@ import ProductCatalogList from '~/components/ProductCatalogList.vue'
 import ProductInventoryModal from '~/components/ProductInventoryModal.vue'
 import { useAdminApi, type AdminProduct } from '~/composables/useAdminApi'
 import { useAppPreferences } from '~/composables/useAppPreferences'
+import { useConfirm } from '~/composables/useConfirm'
 import { useAutosave } from '~/composables/useAutosave'
 import { useCurrentUser } from '~/composables/useCurrentUser'
 import { useInventoryStore } from '~/stores/inventory'
@@ -22,6 +23,7 @@ import { canManageInventory } from '~/utils/access'
 useSeoMeta({ title: 'Add inventory — AI Warehouse', description: 'Add products with their variants, merchant SKUs and photos.' })
 
 const api = useAdminApi()
+const { confirm } = useConfirm()
 const { t, intlLocale } = useAppPreferences()
 const currentUser = useCurrentUser()
 const inventory = useInventoryStore()
@@ -63,7 +65,7 @@ async function onSubmitted(job: SaveJob) {
 const openExisting = (product: AdminProduct) => inventory.open({ kind: 'edit', product })
 
 async function removeProduct(product: AdminProduct) {
-  if (!window.confirm(t('confirmDeleteProduct').replace('{name}', product.name))) return
+  if (!await confirm({ message: t('confirmDeleteProduct').replace('{name}', product.name) })) return
   pageError.value = ''
   try {
     await api.deleteProduct(product.id)

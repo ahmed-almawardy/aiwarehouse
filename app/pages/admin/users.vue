@@ -138,8 +138,8 @@ function roleLabel(role: AdminUser['role']) {
       <header class="directory-header"><div><h2>{{ t('userDirectory') }}</h2><p>{{ t('userDirectoryHint') }}</p></div><span class="directory-count">{{ filteredUsers.length.toLocaleString(intlLocale) }} / {{ users.length.toLocaleString(intlLocale) }}</span></header>
       <div class="users-filters">
         <label class="users-search"><Search :size="15" /><input v-model="search" type="search" :placeholder="t('searchUsers')" /><button v-if="search" type="button" :aria-label="t('clearSearch')" @click="search = ''"><X :size="14" /></button></label>
-        <label class="filter-select"><Filter :size="14" /><select v-model="roleFilter"><option value="all">{{ t('allRoles') }}</option><option value="admin">{{ t('admin') }}</option><option value="dev">{{ t('dev') }}</option><option value="moderator">{{ t('moderator') }}</option><option value="normal">{{ t('normal') }}</option></select></label>
-        <label class="filter-select"><Activity :size="14" /><select v-model="statusFilter"><option value="all">{{ t('allStatuses') }}</option><option value="active">{{ t('active') }}</option><option value="inactive">{{ t('inactive') }}</option></select></label>
+        <label class="filter-select"><Filter :size="14" /><select v-model="roleFilter" :aria-label="t('role')"><option value="all">{{ t('allRoles') }}</option><option value="admin">{{ t('admin') }}</option><option value="dev">{{ t('dev') }}</option><option value="moderator">{{ t('moderator') }}</option><option value="normal">{{ t('normal') }}</option></select></label>
+        <label class="filter-select"><Activity :size="14" /><select v-model="statusFilter" :aria-label="t('status')"><option value="all">{{ t('allStatuses') }}</option><option value="active">{{ t('active') }}</option><option value="inactive">{{ t('inactive') }}</option></select></label>
       </div>
       <p v-if="error" class="users-error" role="alert">{{ error }} <button @click="loadUsers(true)">{{ t('retry') }}</button></p>
       <div v-if="loading" class="users-state">{{ t('loadingAccounts') }}</div>

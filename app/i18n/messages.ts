@@ -1,4 +1,5 @@
 import { accountingMessages } from './accounting'
+import { productImportMessages } from './productImport'
 
 export type AppLocale = 'ar' | 'en'
 export type AppTheme = 'aurum' | 'porcelain' | 'sapphire'
@@ -95,6 +96,7 @@ export const messages: Record<AppLocale, Record<string, string>> = {
     noVariants: 'مفيش أنواع لسه', variantsLoadFailed: 'معرفناش نحمّل الأنواع.', noAvgPrice: 'لسه مفيش استلام مخزون',
     albumOpen: 'افتح الألبوم', albumPlay: 'شغّل الفيديو',
     ...accountingMessages.ar,
+    ...productImportMessages.ar,
   },
   en: {
     avgPrice: 'Avg price', avgPriceHint: 'Average unit price of the units in stock now: sum of (price × units left) ÷ total units left', restockAction: 'Restock', restockTitle: 'Restock batches', restockHint: 'Add new batches copied from existing ones (colour, currency, description, photo) with a new quantity and price.', restockPickBatches: 'Choose batches', restockSearchPlaceholder: 'Search by colour or price…', restockAllPicked: 'All batches are selected', restockNoRows: 'Pick one or more batches to add a row for each.', restockNoDescription: 'No description', restockQuantityInvalid: 'Enter a whole quantity greater than zero.', restockConfirm: 'Confirm and create batches', restockFailed: 'Could not create the batches.', restockDone: '{count} new batch(es) created.',
@@ -179,5 +181,6 @@ export const messages: Record<AppLocale, Record<string, string>> = {
     noVariants: 'No variants yet', variantsLoadFailed: 'Could not load the variants.', noAvgPrice: 'No stock received yet',
     albumOpen: 'Open album', albumPlay: 'Play video',
     ...accountingMessages.en,
+    ...productImportMessages.en,
   },
 }

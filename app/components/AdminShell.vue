@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import {
   Bell, BellRing, ChartNoAxesCombined, ChevronDown, CircleUserRound, Globe, LogOut, PanelLeftClose, PanelLeftOpen,
   PackageMinus, PackageOpen, PackagePlus, PackageSearch, ScrollText, Truck, ShieldCheck, Sparkles, Store, UserRound, Users, Volume2, VolumeX, X, MessageCircle, Calculator } from '@lucide/vue'
-import { ACCOUNTING_PATH, PRODUCT_INVENTORY_PATH, ASSISTANT_PATH, canManageInventory, canUseAccounting, canUseAssistant, canViewDashboard, landingPathFor } from '../utils/access'
+import { ACCOUNTING_PATH, PRODUCT_INVENTORY_PATH, ASSISTANT_PATH, canOpenPage, canUseAssistant, canViewDashboard, landingPathFor, type PageKey } from '../utils/access'
 import { clearUserDrafts, useAutosave } from '../composables/useAutosave'
 import { useCurrentUser } from '../composables/useCurrentUser'
 import { useAdminApi } from '../composables/useAdminApi'
@@ -32,11 +32,6 @@ const canViewMetrics = computed(() => canViewDashboard(user.value?.role))
 // The assistant button only appears for roles the chatbot accepts (the API enforces it too).
 const canOpenAssistant = computed(() => canUseAssistant(user.value?.role))
 const homePath = computed(() => (user.value ? landingPathFor(user.value.role) : '/'))
-const canUseProducts = computed(() => ['admin', 'dev', 'moderator', 'normal'].includes(user.value?.role || ''))
-const canManageMerchants = computed(() => ['admin', 'dev'].includes(user.value?.role || ''))
-const canAddInventory = computed(() => canManageInventory(user.value?.role))
-const canOpenAccounting = computed(() => canUseAccounting(user.value?.role))
-const canManageUsers = computed(() => ['admin', 'dev'].includes(user.value?.role || ''))
 const isReadOnly = computed(() => user.value?.role === 'normal')
 const notificationApi = useAdminNotifications()
 const notificationsOpen = ref(false)
@@ -57,25 +52,27 @@ const internalChatOpen = ref(false)
 type NavEntry = { key: string; label: string; icon: Component; to?: string; items?: NavEntry[] }
 /** Grouped menu; each page shows only for the roles allowed to open it, and a group with one page is a plain link. */
 const navEntries = computed<NavEntry[]>(() => {
-  const link = (key: string, to: string, label: string, icon: Component, show: boolean) => (show ? [{ key, to, label, icon }] : [])
+  const role = user.value?.role
+  // A page shows for exactly the roles that may open it (utils/access.ts PAGE_ACCESS).
+  const link = (key: PageKey, to: string, label: string, icon: Component) => (canOpenPage(key, role) ? [{ key, to, label, icon }] : [])
   const group = (key: string, label: string, icon: Component, items: NavEntry[]): NavEntry[] =>
     items.length > 1 ? [{ key, label, icon, items }] : items
   return [
-    ...link('dashboard', '/admin/dashboard', t('dashboard'), ChartNoAxesCombined, canViewMetrics.value),
+    ...link('dashboard', '/admin/dashboard', t('dashboard'), ChartNoAxesCombined),
     // Products (every variant) and Product inventory (add, edit and delete products) are two separate menu items.
-    ...link('products', '/admin/products', t('catalog'), PackageSearch, true),
-    ...link('product-inventory', PRODUCT_INVENTORY_PATH, t('navProductInventory'), PackagePlus, canAddInventory.value),
+    ...link('products', '/admin/products', t('catalog'), PackageSearch),
+    ...link('product-inventory', PRODUCT_INVENTORY_PATH, t('navProductInventory'), PackagePlus),
     ...group('add-stock', t('navAddStock'), PackageOpen, [
-      ...link('stock-in', '/admin/stock-in', t('stockIn'), PackageOpen, canManageMerchants.value),
-      ...link('received', '/admin/receivedFromMerchants', t('receivedFromMerchants'), Truck, canViewMetrics.value),
+      ...link('stock-in', '/admin/stock-in', t('stockIn'), PackageOpen),
+      ...link('received', '/admin/receivedFromMerchants', t('receivedFromMerchants'), Truck),
     ]),
     ...group('stock-out', t('navStockOut'), PackageMinus, [
-      ...link('stock-out', '/admin/stock-out', t('stockOut'), PackageMinus, canManageMerchants.value),
-      ...link('withdrawals', '/admin/withdrawals', t('withdrawals'), ScrollText, canViewMetrics.value),
+      ...link('stock-out', '/admin/stock-out', t('stockOut'), PackageMinus),
+      ...link('withdrawals', '/admin/withdrawals', t('withdrawals'), ScrollText),
     ]),
-    ...link('accounting', ACCOUNTING_PATH, t('accounting'), Calculator, canOpenAccounting.value),
-    ...link('merchants', '/admin/merchants', t('merchants'), Store, canManageMerchants.value),
-    ...link('users', '/admin/users', t('users'), Users, canManageUsers.value),
+    ...link('accounting', ACCOUNTING_PATH, t('accounting'), Calculator),
+    ...link('merchants', '/admin/merchants', t('merchants'), Store),
+    ...link('users', '/admin/users', t('users'), Users),
   ]
 })
 /** Menu state kept in a cookie, so the server renders it the same way after a refresh. */
@@ -103,13 +100,7 @@ watch(navEntries, (entries) => {
 onMounted(async () => {
   try {
     await currentUser.load({ force: true })
-    const allowed = props.active === 'dashboard' || props.active === 'received' ? canViewMetrics.value
-      : props.active === 'merchants' ? canManageMerchants.value
-        : props.active === 'users' ? canManageUsers.value
-          : props.active === 'product-inventory' ? canAddInventory.value
-            : props.active === 'accounting' ? canOpenAccounting.value
-            : canUseProducts.value
-    if (!allowed) {
+    if (!canOpenPage(props.active, user.value?.role)) {
       authMessage.value = props.active === 'dashboard' && !canViewMetrics.value
         ? t('readOnlyAccess')
         : t('accessRestricted')
@@ -117,13 +108,38 @@ onMounted(async () => {
       return
     }
     authState.value = 'ready'
+    void glideActiveLink()
     await notificationApi.start()
   } catch (error) {
     authMessage.value = error instanceof Error ? error.message : t('accessRestricted')
     authState.value = 'denied'
   }
 })
-onBeforeUnmount(() => notificationApi.stop())
+onBeforeUnmount(() => {
+  notificationApi.stop()
+  glideFrom.value = activeLinkTop() // the next page's menu glides from here
+})
+
+/* The active item's highlight glides from where it was on the previous page (premium.css, section 10). */
+const sidebar = ref<HTMLElement | null>(null)
+const glideFrom = useState<number | null>('admin-nav-glide-from', () => null)
+function activeLink() { return sidebar.value?.querySelector<HTMLElement>('.admin-nav-link.active') ?? null }
+function activeLinkTop() {
+  const link = activeLink()
+  return link && sidebar.value ? link.getBoundingClientRect().top - sidebar.value.getBoundingClientRect().top : null
+}
+async function glideActiveLink() {
+  await nextTick()
+  const link = activeLink()
+  const from = glideFrom.value
+  const to = activeLinkTop()
+  if (!link || from === null || to === null || Math.abs(from - to) < 4 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  link.style.setProperty('--glide', `${from - to}px`)
+  link.classList.add('gliding')
+  const done = () => link.classList.remove('gliding')
+  link.addEventListener('animationend', done, { once: true })
+  setTimeout(done, 800)
+}
 
 function formatNotificationDate(value: string | null) {
   if (!value) return t('justNow')
@@ -222,7 +238,7 @@ async function signOut() {
 
 <template>
   <div class="admin-shell" :class="{ 'nav-collapsed': collapsed }">
-    <aside class="admin-sidebar">
+    <aside ref="sidebar" class="admin-sidebar">
       <NuxtLink :to="homePath" class="admin-brand" aria-label="AI Warehouse home">
         <span class="admin-brand-mark"><Sparkles :size="20" /></span>
         <span class="admin-brand-copy"><strong><span>AI</span> Warehouse</strong><small>{{ t('warehouseControl') }}</small></span>

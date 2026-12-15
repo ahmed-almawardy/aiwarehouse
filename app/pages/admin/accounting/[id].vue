@@ -20,6 +20,8 @@ import {
   useAccountingApi, type AccountingRow, type AccountingRowsPage, type AccountingTemplate, type AccountingUploadSummary, type CalcResult, type ColumnPatch,
 } from '../../../composables/useAccountingApi'
 import { useAppPreferences } from '../../../composables/useAppPreferences'
+import { useCurrentUser } from '../../../composables/useCurrentUser'
+import { canUseAccounting } from '../../../utils/access'
 import { useConfirm } from '../../../composables/useConfirm'
 import { useAutosave } from '../../../composables/useAutosave'
 import { ACCOUNTING_REASON_KEYS } from '../../../i18n/accounting'
@@ -32,6 +34,8 @@ const PAGE_SIZE = 100
 const route = useRoute()
 const id = computed(() => String(route.params.id))
 const api = useAccountingApi()
+const currentUser = useCurrentUser()
+const accountingAllowed = () => currentUser.load().then(user => canUseAccounting(user.role), () => false)
 const { t, locale, intlLocale } = useAppPreferences()
 const { confirm } = useConfirm()
 const sharedNotice = useState<string>('accounting.notice', () => '')
@@ -299,7 +303,7 @@ async function deleteTemplate() {
 
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 onMounted(() => {
-  void load()
+  void accountingAllowed().then(allowed => { if (allowed) void load() }) // others see AdminShell's "access restricted" card
   document.addEventListener('mousedown', closeDownloads)
   if (notice.value) noticeTimer = setTimeout(() => { notice.value = '' }, 6000)
 })

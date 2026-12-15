@@ -31,7 +31,7 @@ onBeforeUnmount(() => cancelAnimationFrame(frame))
 </script>
 
 <template>
-  <span class="animated-number" :aria-label="format(value)"><span aria-hidden="true">{{ format(shown) }}</span></span>
+  <span class="animated-number">{{ format(shown) }}</span>
 </template>
 
 <style scoped>

@@ -1,0 +1,94 @@
+/**
+ * Import from a store link (Amazon, Noon, Jumia): which links are accepted, which photos and videos to download, and
+ * the Add product draft made from what the API read. Pure functions, unit-tested by scripts/check-frontend-regressions.mjs.
+ * Nothing here saves anything: the draft opens in the Add product dialog and the user creates the product from there.
+ */
+import type { ImportedListing } from '../composables/useAdminApi'
+import { MAX_PHOTOS, MAX_VARIANTS, MAX_VIDEOS, emptyMedia, type Draft, type Variant } from './inventoryDraft'
+
+export const IMPORT_STORES = [
+  { id: 'amazon', label: 'Amazon', domains: ['amazon.eg', 'amzn.eu', 'amzn.to', 'amzn.eg'] },
+  { id: 'noon', label: 'Noon', domains: ['noon.com'] },
+  { id: 'jumia', label: 'Jumia', domains: ['jumia.com.eg'] },
+] as const
+export type ImportStore = typeof IMPORT_STORES[number]['id']
+
+/** The store of a pasted link, or null (not a link, or not Amazon / Noon / Jumia). */
+export function importStore(text: string): ImportStore | null {
+  let url: URL
+  try { url = new URL(text.trim()) } catch { return null }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+  const host = url.hostname.toLowerCase()
+  return IMPORT_STORES.find(store => store.domains.some(domain => host === domain || host.endsWith(`.${domain}`)))?.id ?? null
+}
+
+export interface MediaUrls { photos: string[]; videos: string[] }
+export interface MediaPlan { product: MediaUrls; variants: MediaUrls[] }
+export interface MediaFiles { product: { photos: File[]; videos: File[] }; variants: Array<{ photos: File[]; videos: File[] }> }
+
+/** What each tab gets, within the form's limits. The product's videos are not repeated on its variants. */
+export function mediaPlan(listing: ImportedListing): MediaPlan {
+  const productVideos = listing.videos.slice(0, MAX_VIDEOS)
+  return {
+    product: { photos: listing.photos.slice(0, MAX_PHOTOS), videos: productVideos },
+    variants: listing.variants.slice(0, MAX_VARIANTS).map(variant => ({
+      photos: variant.photos.slice(0, MAX_PHOTOS),
+      videos: variant.videos.filter(url => !productVideos.includes(url)).slice(0, MAX_VIDEOS),
+    })),
+  }
+}
+
+/** Every download of a plan, once per address (a photo shared by the product and a variant is fetched once). */
+export function mediaJobs(plan: MediaPlan): Array<{ url: string; kind: 'photo' | 'video' }> {
+  const jobs = new Map<string, { url: string; kind: 'photo' | 'video' }>()
+  for (const owner of [plan.product, ...plan.variants]) {
+    for (const url of owner.photos) jobs.set(`photo|${url}`, { url, kind: 'photo' })
+    for (const url of owner.videos) jobs.set(`video|${url}`, { url, kind: 'video' })
+  }
+  return [...jobs.values()]
+}
+
+const EXTENSIONS: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' }
+/** "amazon-B0H8QVNW90-2.jpg": unique per tab and kind, so a server message about a file finds its tab. */
+export function mediaName(store: string, owner: string, index: number, type: string) {
+  return `${store}-${owner.replace(/[^\w-]+/g, '').slice(0, 40) || 'item'}-${index + 1}.${EXTENSIONS[type] ?? 'bin'}`
+}
+
+const HEX = /^#[0-9A-F]{6}$/i
+/** "أزرق ضبابي / 512 GB": the colour (Arabic when the store has it) and the variant's other choices. */
+export function importedColorName(variant: ImportedListing['variants'][number]) {
+  const colour = variant.color_name_ar || variant.color_name || ''
+  const options = variant.options_ar || variant.options || ''
+  return [colour, options].filter(Boolean).join(' / ').slice(0, 80)
+}
+
+/**
+ * The Add product draft of an import: every field the store showed, the store's dealer on each variant's SKU, and the
+ * downloaded photos and videos. A field the store did not show stays empty (the form marks it). A variant follows the
+ * product's descriptions, like a variant added by hand.
+ */
+export function importedDraft(listing: ImportedListing, files: MediaFiles): Draft {
+  const descriptionAr = listing.description_ar ?? ''
+  const descriptionEn = listing.description_en ?? ''
+  const variants: Variant[] = listing.variants.slice(0, MAX_VARIANTS).map((item, index) => {
+    const key = index + 1
+    const colorName = importedColorName(item)
+    return {
+      key, allocated: 0, price: item.price ?? '', quantity: item.quantity === null ? '' : String(item.quantity),
+      colorHex: item.color_hex && HEX.test(item.color_hex) ? item.color_hex.toUpperCase() : '', colorName,
+      // The store's colour name is kept when the user picks another swatch (it is still editable).
+      colorNameEdited: Boolean(colorName),
+      descriptionAr, descriptionEn,
+      ...emptyMedia(), photos: files.variants[index]?.photos ?? [], videos: files.variants[index]?.videos ?? [],
+      skus: [{ key: key * 100, sku: item.sku, merchantId: String(listing.merchant.id), merchantName: listing.merchant.name }],
+      pending: null,
+    }
+  })
+  return {
+    product: {
+      name: listing.name ?? '', nameAr: listing.name_ar ?? '', brand: listing.brand ?? '', descriptionAr, descriptionEn,
+      ...emptyMedia(), photos: files.product.photos, videos: files.product.videos,
+    },
+    variants, active: 'product', nextKey: variants.length * 100 + 1,
+  }
+}

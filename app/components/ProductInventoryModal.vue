@@ -20,7 +20,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  Check, CloudCheck, Globe, Lock, Package, Plus, RotateCcw, Tag, Trash2, TriangleAlert, X
+  Check, CloudCheck, Globe, Link2, Lock, Package, Plus, RotateCcw, Tag, Trash2, TriangleAlert, X
 } from '@lucide/vue'
 import EntityAutocomplete from './common/EntityAutocomplete.vue'
 import MediaPicker from './MediaPicker.vue'
@@ -117,6 +117,16 @@ async function focusFirstInvalid() {
   target.focus({ preventScroll: true })
   target.scrollIntoView({ block: 'center', behavior: 'smooth' })
 }
+/** Imported from a store link: what the page did not show (to fill in by hand) and other things to check. */
+const importMissing = computed(() => new Intl.ListFormat(locale.value, { type: 'conjunction' })
+  .format((store.ui.imported?.skipped ?? []).map(field => t(`importField_${field}`))))
+const importNotes = computed(() => {
+  const info = store.ui.imported
+  if (!info) return []
+  const notes = info.notes.map(note => t(`importNote_${note}`))
+  if (info.missingMedia) notes.push(t('importNote_media').replace('{count}', String(info.missingMedia)))
+  return notes
+})
 const duplicateMessage = computed(() => {
   const existing = store.ui.duplicate
   return existing ? t('invDuplicate').replace('{name}', existing.name).replace('{brand}', existing.brand || '—') : ''
@@ -203,7 +213,7 @@ onMounted(async () => {
     autosave.restored.value = false
     await autosave.flush() // keep the reopened draft on this device again
     await focusFirstInvalid()
-    void nudge()
+    if (!store.ui.imported) void nudge() // an import is not a refused save: just mark what is left to fill in
   }
 })
 
@@ -237,7 +247,8 @@ onBeforeUnmount(() => {
         </div>
       </header>
 
-      <nav class="inv-tabs" role="tablist" :aria-label="t('invTabsLabel')">
+      <nav class="inv-tabs" :aria-label="t('invTabsLabel')">
+        <div class="inv-tablist" role="tablist" :aria-label="t('invTabsLabel')">
         <button
           type="button"
           role="tab"
@@ -264,6 +275,7 @@ onBeforeUnmount(() => {
           <span class="inv-chip-label">{{ store.draft.active === variant.key ? `${t('invVariant')} ${index + 1}` : index + 1 }}</span>
           <TriangleAlert v-if="store.scopeInvalid(variant.key)" :size="12" class="inv-chip-alert" />
         </button>
+        </div>
 
         <button
           ref="addVariantButton"
@@ -283,6 +295,15 @@ onBeforeUnmount(() => {
         <p v-if="autosave.restored.value" class="inv-restored" role="status">
           <RotateCcw :size="14" />{{ t('invDraftRestored') }}
         </p>
+        <div v-if="store.ui.imported" class="inv-imported" role="status">
+          <Link2 :size="16" />
+          <div>
+            <p>{{ t('importLoaded').replace('{store}', store.ui.imported.store) }}
+              <a :href="store.ui.imported.url" target="_blank" rel="noopener noreferrer">{{ t('importOpenSource') }}</a></p>
+            <p v-if="importMissing">{{ t('importMissing') }} <strong>{{ importMissing }}</strong></p>
+            <p v-for="note in importNotes" :key="note">{{ note }}</p>
+          </div>
+        </div>
         <div v-if="duplicateMessage" class="inv-duplicate" role="alert">
           <TriangleAlert :size="16" />
           <span>{{ duplicateMessage }}</span>
@@ -501,6 +522,7 @@ onBeforeUnmount(() => {
 .inv-header-actions { display: flex; align-items: center; gap: 10px; flex: none; }
 .inv-header .inv-outline { height: 34px; padding-inline: 12px; font-size: 13px; } /* same height as the close button beside it */
 
+.inv-tablist { display: flex; align-items: center; gap: 8px; }
 .inv-tabs { display: flex; align-items: center; gap: 8px; padding: 0 22px 12px; overflow-x: auto; border-bottom: 1px solid var(--line); scrollbar-width: thin; }
 .inv-tab, .inv-chip { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 38px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--muted); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; transition: border-color var(--dur-fast), background var(--dur-fast), color var(--dur-fast); }
 .inv-tab { padding-inline: 13px; }
@@ -593,6 +615,11 @@ onBeforeUnmount(() => {
 
 .inv-restored, .inv-hint { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--muted); font-size: 13px; }
 .inv-restored { padding: 9px 12px; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent-text); }
+.inv-imported { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--accent-border); border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent-text); font-size: 13px; }
+.inv-imported svg { flex: none; margin-top: 2px; }
+.inv-imported div { display: grid; gap: 4px; min-width: 0; }
+.inv-imported p { margin: 0; line-height: 1.5; }
+.inv-imported a { color: inherit; font-weight: 800; margin-inline-start: 6px; }
 .inv-alert { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--danger); font-size: 13px; }
 .inv-alert[tabindex] { justify-content: flex-start; border: 1px solid var(--danger); font-weight: 650; outline: none; }
 .inv-alert svg { flex: none; }

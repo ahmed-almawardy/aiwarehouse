@@ -2,7 +2,7 @@
  * Live end-to-end checks for the read-only Products page, the Add inventory page and auto-save.
  *
  * Live tests (see helpers/live.ts for the accounts and environment variables). Merchants named "Jumia",
- * "Amazon Egypt" and "Cairo Dealer" must exist and be active.
+ * "Amazon Egypt" and "Cairo Dealer" must exist as active dealers (the SKU picker lists dealers only).
  */
 import { expect, test, type Page } from '@playwright/test'
 import { LIVE, signIn, skipUnlessLive } from './helpers/live'
@@ -66,7 +66,7 @@ test('admin adds a product with two variants; the draft (photos included) surviv
   test.setTimeout(60_000) // a long walk through the whole form
   await signIn(page, ADMIN)
   await page.goto('/admin/productInventory')
-  await expect(page.getByRole('heading', { name: 'Add inventory' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Product inventory' })).toBeVisible()
   await page.getByRole('button', { name: 'Add product' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('heading', { name: 'Add product' })).toBeVisible()
@@ -74,7 +74,7 @@ test('admin adds a product with two variants; the draft (photos included) surviv
   // Every field is required: an empty form marks each missing field red with its message under it, and the first
   // one gets the focus. The dialog stays open.
   await dialog.getByRole('button', { name: 'Add product' }).click()
-  await expect(dialog.getByRole('alert')).toHaveText('Complete the highlighted fields.')
+  await expect(dialog.locator('.inv-alert')).toHaveText('Complete the highlighted fields.')
   const nameInput = dialog.getByLabel('Title (English) *')
   await expect(nameInput).toBeFocused()
   await expect(nameInput).toHaveAttribute('aria-invalid', 'true')
@@ -84,7 +84,7 @@ test('admin adds a product with two variants; the draft (photos included) surviv
   // "Add variant" is locked until the product is complete.
   await expect(dialog.getByRole('button', { name: 'Add variant' })).toHaveAttribute('aria-disabled', 'true')
   await dialog.getByRole('button', { name: 'Add variant' }).click({ force: true })
-  await expect(dialog.getByRole('alert')).toHaveText('Complete the product first (both titles, both descriptions and the photo), then add a variant.')
+  await expect(dialog.locator('.inv-alert')).toHaveText('Complete the product first (both titles, both descriptions and the photo), then add a variant.')
   await expect(dialog.getByRole('tab', { name: 'Variant 1' })).toHaveCount(0)
   await expect(nameInput).toBeFocused()
 
@@ -97,7 +97,7 @@ test('admin adds a product with two variants; the draft (photos included) surviv
   await dialog.locator('.inv-grid .mp-file').setInputFiles(photo('product.png', PNG_BLUE))
   await expect(dialog.locator('.inv-field.invalid')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Add product' }).click()
-  await expect(dialog.getByRole('alert')).toHaveText('Add at least one variant.')
+  await expect(dialog.locator('.inv-alert')).toHaveText('Add at least one variant.')
   await expect(dialog.getByRole('button', { name: 'Add variant' })).toBeFocused()
   await expect(dialog.getByRole('button', { name: 'Add variant' })).toHaveAttribute('aria-disabled', 'false')
 
@@ -108,7 +108,7 @@ test('admin adds a product with two variants; the draft (photos included) surviv
   // A SKU needs a merchant chosen from the list before ✓ accepts it.
   await dialog.getByLabel('SKU *').fill(`E2E-${stamp}-BLK`)
   await dialog.getByRole('button', { name: 'Save SKU' }).click()
-  await expect(dialog.getByRole('alert')).toHaveText('Choose a merchant from the list.')
+  await expect(dialog.locator('.inv-skus .inv-error')).toHaveText('Choose a merchant from the list.')
   await dialog.getByLabel('SKU *').fill('')
   await fillVariant(page, {
     skus: [[`E2E-${stamp}-BLK`, 'Jumia'], [`AMZ-${stamp}-BLK`, 'Amazon Egypt']],
@@ -219,9 +219,9 @@ test('stock in adds stock to a variant and Received from merchants logs every st
   await dialog.getByLabel(/^Unit price/).fill('1450')
   await dialog.getByRole('button', { name: 'Add stock' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(page.getByRole('status').filter({ hasText: 'Added 7 units from Amazon Egypt.' })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: /Added 7 units to .+ from Amazon Egypt\./ })).toBeVisible()
   await expect(black.locator('.so-strong')).toHaveText('12')
-  await expect(black).toContainText('1,499.50') // the variant keeps its own price
+  await expect(black).toContainText('1,450.00') // a variant's price is the unit price of its newest stock row (DESIGN.md)
 
   // Every Add stock is its own stock record: a new row under the variant (newest first, highlighted).
   const blackStocks = page.getByLabel('Stock records: أسود').locator('.si-stock')
@@ -295,7 +295,7 @@ test('stock in adds stock to a variant and Received from merchants logs every st
   await page.context().addCookies([{ name: 'aiwarehouse_locale', value: 'ar', url: page.url() }])
   await page.goto('/admin/stock-in')
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
-  await expect(page.getByRole('heading', { name: 'إدخال مخزون' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'إضافة مخزون' })).toBeVisible()
 })
 
 test('product and variant photos open in the lightbox', async ({ page }) => {
@@ -520,13 +520,14 @@ test('the products page lists variants (one row each) and is view-only, even for
   await page.goto('/admin/products')
   await expect(page.getByRole('heading', { name: 'Products' })).toBeVisible()
   await page.getByLabel('Search by product, colour, SKU or barcode').fill(productName)
-  const rows = page.locator('.wd-row')
-  await expect(rows).toHaveCount(2) // the product has two variants: one row for each, not one per stock row
+  const rows = page.locator('.wd-row').filter({ hasNotText: `${productName} M` }) // not the "Mini" / "Max" products added later
+  await expect.poll(() => rows.count()).toBeGreaterThanOrEqual(2) // one row per variant (earlier tests add one), not one per stock row
+  await expect(rows.filter({ hasText: 'أسود' })).toHaveCount(1)
   const black = rows.filter({ hasText: 'أسود' })
   await expect(black.locator('img')).toHaveCount(1) // the variant's avatar
   await expect(black).toContainText(productName)    // variant name
-  await expect(black).toContainText('1,499.50')     // variant price
-  await expect(black.locator('.wd-strong')).toHaveText('5') // variant quantity
+  await expect(black).toContainText(/EGP\s?[\d,]+\.\d{2}/) // variant price (earlier tests change it, see Stock in)
+  await expect(black.locator('.wd-strong')).toHaveText(/^\d+$/) // variant quantity
   await expect(black.locator('time')).toBeVisible() // date added
   await expect(black).toContainText(ADMIN)          // who added it
   await black.click()
@@ -575,13 +576,13 @@ test('both catalogue pages fit a 390px phone screen in Arabic (RTL)', async ({ p
   await page.getByRole('button', { name: 'ضيف منتج' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: 'ضيف نوع' }).click({ force: true })
-  await expect(dialog.getByRole('alert')).toHaveText('كمّل بيانات المنتج الأول (الاسمين والوصفين والصورة) قبل ما تضيف نوع.')
+  await expect(dialog.locator('.inv-alert')).toHaveText('كمّل بيانات المنتج الأول (الاسمين والوصفين والصورة) قبل ما تضيف نوع.')
   await expect(dialog.getByLabel('اسم المنتج بالإنجليزي *')).toBeFocused()
   await expect(dialog.getByLabel('اسم المنتج بالعربي *')).toHaveAttribute('dir', 'rtl')
   await expect(dialog.getByLabel('الماركة (اختياري)')).toBeVisible()
   await expect(dialog.locator('.inv-field.invalid .inv-error').first()).toHaveText('الخانة دي مطلوبة.')
   await dialog.getByRole('button', { name: 'ضيف المنتج' }).click()
-  await expect(dialog.getByRole('alert')).toHaveText('كمّل الخانات اللي متعلّم عليها.')
+  await expect(dialog.locator('.inv-alert')).toHaveText('كمّل الخانات اللي متعلّم عليها.')
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false)
 })
 

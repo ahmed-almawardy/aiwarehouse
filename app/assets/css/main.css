@@ -653,6 +653,9 @@ html[data-theme] .admin-breadcrumb, html[data-theme] .admin-account-details smal
 html[data-theme] .admin-content :is(p,small,label,td), html[data-theme] .product-description,
 html[data-theme] .product-title-copy small, html[data-theme] .detail-meta-grid span,
 html[data-theme] .muted, html[data-theme] .metric-footnote, html[data-theme] .role-name { color:var(--muted) !important; }
+/* …but error messages stay red: the muted rule above would grey any <p>, <small>, <label> or <td> that is an error. */
+html[data-theme] .admin-content :is(p,small,label,td):is(.pi-error, .inv-error, .so-error, .wd-error, .ac-error, .ac-alert, .mp-error, .merchant-error, .users-error, .page-error, .call-error, .notification-error, .approval-error, .user-review-error, .internal-chat-error),
+html[data-theme] .admin-content :is(.pi-error, .inv-error, .so-error, .wd-error, .ac-error, .ac-alert, .mp-error, .merchant-error, .users-error, .page-error, .call-error, .notification-error, .approval-error, .user-review-error, .internal-chat-error) :is(p,small) { color:var(--danger) !important; }
 html[data-theme] .chat-scroll-area, html[data-theme] .admin-content { background:transparent !important; }
 
 /* Premium workspace frame: the admin area now feels like one coherent product. */

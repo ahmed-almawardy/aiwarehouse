@@ -280,6 +280,18 @@ export interface MerchantReceiptsResponse {
   has_more: boolean
   totals: Array<{ currency: string; receipts: number; quantity: number; amount: string; remaining: number }>
 }
+/** A product read from an Amazon, Noon or Jumia link (POST /api/v1/product-import). Empty fields were not found on the
+ *  page (``skipped`` lists them); photos and videos are store addresses, downloaded through ``importMedia``. */
+export interface ImportedVariantData {
+  sku: string; sku_generated: boolean; color_name: string | null; color_name_ar: string | null; color_hex: string | null
+  options: string | null; options_ar: string | null; price: string | null; quantity: number | null; photos: string[]; videos: string[]
+}
+export interface ImportedListing {
+  source: 'amazon' | 'noon' | 'jumia'; merchant_name: string; url: string; merchant: AdminMerchant
+  name: string | null; name_ar: string | null; brand: string | null; description_en: string | null; description_ar: string | null
+  photos: string[]; videos: string[]; variants: ImportedVariantData[]; skipped: string[]; notes: string[]
+}
+
 export interface AdminMerchant {
   id: string
   name: string
@@ -518,6 +530,21 @@ export function useAdminApi() {
 
   /** Add Inventory: product, variants, merchant SKUs and every photo in one transaction (multipart HTTP). Videos are
    *  uploaded afterwards, one request each (uploadProductVideo / uploadProductBatchVideo). */
+  function importProduct(url: string, signal?: AbortSignal) {
+    return request<ImportedListing>('/api/v1/product-import', { method: 'POST', body: JSON.stringify({ url }), signal })
+  }
+
+  /** One store photo or video of an import, through the API (the store's servers do not allow the browser directly). */
+  async function importMedia(url: string, kind: 'photo' | 'video', signal?: AbortSignal): Promise<Blob | null> {
+    try {
+      const response = await fetch(apiUrl(`/api/v1/product-import/media?${new URLSearchParams({ url, kind })}`), { credentials: 'include', signal })
+      return response.ok ? await response.blob() : null
+    } catch (cause) {
+      if (signal?.aborted) throw cause
+      return null // a photo or video that cannot be downloaded is skipped
+    }
+  }
+
   function createInventoryProduct(payload: InventoryProductPayload, productPhotos: File[], variantPhotos: File[]) {
     const form = new FormData()
     form.append('payload', JSON.stringify(payload))
@@ -662,5 +689,5 @@ export function useAdminApi() {
     }
   }
 
-  return { apiUrl, request, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getDashboardSummary, getProducts, createProduct, createInventoryProduct, sendProductToWebsite, findProductIdentity, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, copyBatches, withdrawBatch, stockInVariant, getWithdrawals, getReceipts, uploadProductImage, uploadProductBatchImage, uploadProductVideo, uploadProductBatchVideo, deleteProductImage, deleteProductMedia, getVariants, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
+  return { apiUrl, request, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getDashboardSummary, getProducts, createProduct, createInventoryProduct, importProduct, importMedia, sendProductToWebsite, findProductIdentity, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, copyBatches, withdrawBatch, stockInVariant, getWithdrawals, getReceipts, uploadProductImage, uploadProductBatchImage, uploadProductVideo, uploadProductBatchVideo, deleteProductImage, deleteProductMedia, getVariants, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
 }

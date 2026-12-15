@@ -29,7 +29,7 @@ test('language preference is cookie-persisted and restores RTL/LTR', async ({ pa
 test('Aurum, Porcelain and Sapphire are selectable and persist across refresh', async ({ page }) => {
   await openAssistant(page, 'en')
   for (const [id, label] of [['porcelain', 'Porcelain'], ['sapphire', 'Sapphire'], ['aurum', 'Aurum']]) {
-    await page.locator('.theme-picker').locator('summary').click()
+    await page.locator('.theme-picker-trigger').click()
     const option = page.locator('.theme-picker-option').filter({ hasText: label })
     await expect(option).toBeVisible()
     await option.click()

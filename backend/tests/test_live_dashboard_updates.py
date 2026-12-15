@@ -6,10 +6,14 @@ ROOT = Path(__file__).parents[2]
 def test_users_page_is_present_and_admin_shell_gates_it_to_admin_and_dev():
     page = ROOT / "app/pages/admin/users.vue"
     shell = (ROOT / "app/components/AdminShell.vue").read_text(encoding="utf-8")
+    access = (ROOT / "app/utils/access.ts").read_text(encoding="utf-8")
     assert page.is_file()
-    assert "const canManageUsers = computed(() => ['admin', 'dev'].includes(user.value?.role || ''))" in shell
-    assert "link('users', '/admin/users', t('users'), Users, canManageUsers.value)" in shell  # menu entry gated the same way
-    assert "props.active === 'users' ? canManageUsers.value" in shell
+    # One rule per page (utils/access.ts PAGE_ACCESS) gates both the menu entry and the page itself.
+    assert "export const canManageMerchants = (role?: string | null) => ADMIN_ROLES.includes(role || '')" in access
+    assert "const ADMIN_ROLES = ['admin', 'dev']" in access
+    assert "{ key: 'users', path: '/admin/users', allowed: canManageMerchants }" in access
+    assert "link('users', '/admin/users', t('users'), Users)" in shell
+    assert "if (!canOpenPage(props.active, user.value?.role))" in shell
 
 
 def test_users_endpoint_is_server_restricted_to_admin_and_dev():

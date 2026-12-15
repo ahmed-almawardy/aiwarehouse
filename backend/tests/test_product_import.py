@@ -1,0 +1,378 @@
+"""Import from a store link (Amazon, Noon, Jumia): the readers on sample pages shaped like the stores' real ones, the
+host allow-list, skipped fields, the media proxy and the dealer merchant. The stores are never contacted: every
+request is answered by an httpx.MockTransport."""
+import io
+import json
+import os
+import re
+from types import SimpleNamespace
+from uuid import uuid4
+
+import httpx
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+from PIL import Image
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.db.base import Base
+from app.models.entities import Merchant
+from app.services import product_import
+from app.services.product_import import colors, web
+from app.services.product_import.web import ImportProblem, money, stock_count
+
+DB_URL = os.environ.get("TEST_DATABASE_URL")
+needs_db = pytest.mark.skipif(not DB_URL, reason="TEST_DATABASE_URL (PostgreSQL) is not set")
+IMG = "https://m.media-amazon.com/images/I/"
+
+
+def _photo(color=(30, 90, 200), size=(40, 40), fmt="JPEG") -> bytes:
+    image = Image.new("RGB", size, (255, 255, 255))
+    for x in range(10, 30):
+        for y in range(10, 30):
+            image.putpixel((x, y), color)
+    buffer = io.BytesIO()
+    image.save(buffer, format=fmt)
+    return buffer.getvalue()
+
+
+def _amazon_page(asin, *, title, price, availability, gallery, lang="en", twister=True):
+    images = json.dumps([{"hiRes": f"{IMG}{name}._AC_SL1500_.jpg", "large": f"{IMG}{name}.jpg", "main": {f"{IMG}{name}.jpg": [500, 500]}} for name in gallery])
+    values = {"B0H8QVNW89": ["Beige"], "B0H8QVNW90": ["Grey"]} if lang == "en" else {"B0H8QVNW89": ["بيج"], "B0H8QVNW90": ["رمادي"]}
+    about = "حول هذا المنتج" if lang == "ar" else "About this item"
+    bullets = ["٢٤ جيب للتخزين", "قابل للطي"] if lang == "ar" else ["24 compartments for bras and socks", "Foldable fabric, saves space"]
+    return f"""<html><head><title>Amazon.eg</title></head><body>
+<div id="centerCol"><h1 id="title"><span id="productTitle" class="a-size-large product-title-word-break">   {title}   </span></h1>
+<a id="bylineInfo" class="a-link-normal" href="/stores/Homely">Visit the Homely Store</a>
+<div id="corePriceDisplay_desktop_feature_div"><span class="a-price priceToPay"><span class="a-offscreen">EGP{price}</span></span></div>
+<input type="hidden" id="twister-plus-price-data-price" value="{price}" />
+<div id="availability" class="a-section"><span class="a-size-medium a-color-success"> {availability} </span></div>
+<table><tr class="a-spacing-small po-brand"><td class="a-span3"><span class="a-text-bold">Brand</span></td><td class="a-span9"><span class="po-break-word">Homely</span></td></tr></table>
+<div id="feature-bullets"><h1>{about}</h1><ul class="a-unordered-list">
+{''.join(f'<li><span class="a-list-item"> {line} </span></li>' for line in bullets)}
+<li id="replacementPartsFitmentBullet"><span class="a-list-item">Make sure this fits by entering your model number.</span></li></ul></div>
+</div>
+<div id="productDescription" class="a-section"><p><span>{'منظم أدراج من القماش' if lang == 'ar' else 'A fabric drawer organizer.<br>Keeps lingerie tidy.'}</span></p></div>
+<script type="text/javascript">P.when('A').register("ImageBlockATF", function(A){{ var data = {{
+'colorImages': {{ 'initial': {images}}},
+'colorToAsin': {{'initial': {{}}}},
+'videos': [{{"title":"Demo","url":"https://m.media-amazon.com/images/S/vse/demo.hls.m3u8"}},{{"title":"Clip","url":"https://m.media-amazon.com/images/S/vse/clip.mp4"}}],
+'heroImage': {{}}  }}; return data; }});</script>
+{'<script>P.register("twister-js-init-dpx-data", function() { var dataToReturn = { "dimensionValuesDisplayData" : ' + json.dumps(values) + ', "dimensions" : ["color_name"], "variationDisplayLabels" : {"color_name":"Colour"}, "currentAsin" : "' + asin + '", "colorImages" : {} }; return dataToReturn; });</script>' if twister else ''}
+</body></html>"""
+
+
+AMAZON = {
+    "/-/en/dp/B0H8QVNW89": _amazon_page("B0H8QVNW89", title="Lingerie Storage Box with 24 Compartments", price="299.00", availability="Only 3 left in stock - order soon.", gallery=["beige1", "beige2"]),
+    "/-/ar/dp/B0H8QVNW89": _amazon_page("B0H8QVNW89", title="صندوق تخزين الملابس الداخلية ٢٤ جيب", price="299.00", availability="متبقي 3 فقط", gallery=["beige1"], lang="ar"),
+    "/-/en/dp/B0H8QVNW90": _amazon_page("B0H8QVNW90", title="Lingerie Storage Box with 24 Compartments", price="349.50", availability="In Stock", gallery=["grey1"]),
+}
+
+NOON_PRODUCT = {
+    "sku": "N70386260V", "product_title": "Apple iPhone 17 Mist Blue 512 Gigabyte Nano + eSIM 5G", "brand": "Apple",
+    "feature_bullets": ["6.3-inch Super Retina XDR display", "A19 chip"], "long_description": "<p>The new <b>iPhone 17</b>.</p>",
+    "image_keys": ["pzsku/Z31C70CBD5E6F3B5B9CF9Z/45/_/1784038484/1d1bb2c7", "pzsku/Z31C70CBD5E6F3B5B9CF9Z/45/_/1784038484/c38a9ed9"],
+    "variants": [{"sku": "N70386260V-1", "variant": "512 GB", "offers": [{"offer_code": "fe026a2b935e413b", "price": 92000, "sale_price": 89800, "stock": 1}]}],
+    "groups": [{"code": "colour_name", "name": "Colour", "options": [
+        {"name": "Mist Blue", "sku": "N70386260V", "url": "iphone-17-mist-blue/N70386260V/p/"},
+        {"name": "Black", "sku": "N70386261V", "url": "iphone-17-black/N70386261V/p/"},
+    ]}],
+    "specifications": [{"code": "colour_name", "name": "Colour", "value": "Mist Blue"}],
+}
+NOON_BLACK = {**NOON_PRODUCT, "sku": "N70386261V", "image_keys": ["pzsku/BLACK/1"],
+              "variants": [{"sku": "N70386261V-1", "variant": "256 GB", "offers": [{"price": 80000, "stock": 4}]},
+                           {"sku": "N70386261V-2", "variant": "512 GB", "offers": [{"sale_price": "88,500.00", "stock": 0}]}]}
+NOON_AR = {**NOON_PRODUCT, "product_title": "ابل ايفون 17 ازرق ضبابي 512 جيجابايت", "feature_bullets": ["شاشة 6.3 بوصة"],
+           "long_description": "هاتف ايفون الجديد", "groups": [{"code": "colour_name", "name": "اللون", "options": [
+               {"name": "أزرق ضبابي", "sku": "N70386260V"}, {"name": "أسود", "sku": "N70386261V"}]}]}
+
+JUMIA_EN = """<html><head><script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"24PCS Silver Christmas Tree Baubles","sku":"GE810FD2HHUR5NAFAMZ","image":["https://eg.jumia.is/unsafe/fit-in/500x500/filters:fill(white)/product/50/3188331/1.jpg?4242"],"offers":{"@type":"Offer","price":125,"priceCurrency":"EGP"}}</script></head><body>
+<section class="col12 -df -d-co"><div id="imgs" class="sldr _img _prod">
+<a class="itm" href="https://eg.jumia.is/unsafe/fit-in/500x500/filters:fill(white)/product/50/3188331/1.jpg?4242"><img data-src="https://eg.jumia.is/unsafe/fit-in/500x500/filters:fill(white)/product/50/3188331/1.jpg?4242"></a>
+<a class="itm" href="https://eg.jumia.is/unsafe/fit-in/500x500/filters:fill(white)/product/50/3188331/2.jpg?4242"></a></div>
+<h1 class="-fs20 -pts -pbxs">24PCS Silver Christmas Tree Baubles &amp; Ornaments</h1>
+<div class="-pvxs">Brand: <a href="/generic/" class="_more">Generic</a></div>
+<span class="-b -ubpt -tal -fs24 -prxs" dir="ltr" data-price="">EGP 125.00</span>
+<span class="-tal -gy5 -lthr -fs16" dir="ltr" data-price-old="">EGP 250.00</span>
+<p class="-df -i-ctr -fs12 -pbs -rd5">4 units left</p></section>
+<div class="markup -mhm -pvl -oxa -sc"><p>A 24-piece set of silver baubles.</p><ul><li>30mm</li><li>Glossy finish</li></ul></div>
+<ul class="-pvs -mvxs -phm -lsn"><li class="-pvxs"><span class="-b">SKU</span>: GE810FD2HHUR5NAFAMZ</li><li class="-pvxs"><span class="-b">Color</span>: Silver</li></ul>
+<div class="recommendations"><img data-src="https://eg.jumia.is/unsafe/fit-in/300x300/filters:fill(white)/product/99/1/1.jpg?1"></div>
+<script>window.__STORE__={"products":[{"sku":"GE810FD2HHUR5NAFAMZ","name":"24PCS Silver Christmas Tree Baubles","brand":{"name":"Generic"},"prices":{"rawPrice":"125.00"},"simples":[{"sku":"GE810FD2HHUR5NAFAMZ-123","isBuyable":true,"prices":{"rawPrice":"125.00"}}]}]};</script>
+</body></html>"""
+JUMIA_AR = JUMIA_EN.replace("24PCS Silver Christmas Tree Baubles &amp; Ornaments", "24 قطعة كرات شجرة الكريسماس فضية").replace(
+    "A 24-piece set of silver baubles.", "مجموعة من 24 كرة فضية لتزيين الشجرة").replace('"name":"24PCS Silver Christmas Tree Baubles","brand"', '"name":"24 قطعة كرات شجرة الكريسماس فضية","brand"').replace(
+    '<span class="-b">Color</span>: Silver', '<span class="-b">اللون</span>: فضي')
+
+
+def _handler(seen: list[str]):
+    def handle(request: httpx.Request) -> httpx.Response:
+        url, path = str(request.url), request.url.path
+        seen.append(url)
+        host = request.url.host
+        if host == "www.amazon.eg":  # any page address with /dp/<ASIN> is that product, in English unless it says /-/ar/
+            asin = re.search(r"/dp/([A-Z0-9]{10})", path)
+            key = f"/-/{'ar' if path.startswith('/-/ar/') else 'en'}/dp/{asin.group(1) if asin else ''}"
+            return httpx.Response(200, text=AMAZON[key], headers={"content-type": "text/html; charset=utf-8"}) if key in AMAZON else httpx.Response(404)
+        if host == "amzn.eu":
+            return httpx.Response(301, headers={"location": "https://www.amazon.eg/-/en/Lingerie/dp/B0H8QVNW89/ref=sr_1_1?th=1"})
+        if host == "www.noon.com" and path.startswith("/_svc/catalog/api/v3/u/"):
+            product = NOON_AR if request.headers.get("x-locale") == "ar-eg" else (NOON_BLACK if "N70386261V" in path else NOON_PRODUCT)
+            return httpx.Response(200, json={"product": product})
+        if host == "www.jumia.com.eg":
+            return httpx.Response(200, text=JUMIA_AR if path.startswith("/ar/") else JUMIA_EN, headers={"content-type": "text/html"})
+        if host in ("m.media-amazon.com", "f.nooncdn.com", "eg.jumia.is"):
+            if path.endswith(".mp4"):
+                return httpx.Response(200, content=b"\x00\x00\x00\x18ftypmp42" + b"\0" * 64, headers={"content-type": "video/mp4"})
+            if "grey" in path:
+                return httpx.Response(200, content=_photo((128, 128, 128), fmt="PNG"), headers={"content-type": "image/gif"})
+            return httpx.Response(200, content=_photo(), headers={"content-type": "image/jpeg"})
+        return httpx.Response(599)
+    return handle
+
+
+@pytest.fixture
+def stores(monkeypatch):
+    seen: list[str] = []
+    monkeypatch.setattr(web, "TRANSPORT", httpx.MockTransport(_handler(seen)))
+    return seen
+
+
+def test_money_and_stock_texts():
+    assert str(money("EGP 1,299.00")) == "1299.00"
+    assert str(money("١٬٢٩٩٫٥٠ ج.م.")) == "1299.50"
+    assert str(money("1.299,90 EGP")) == "1299.90"
+    assert money("Free") is None and money(None) is None
+    assert stock_count("Only 3 left in stock - order soon.") == 3
+    assert stock_count("4 units left") == 4
+    assert stock_count("متبقي 2 فقط - اطلبه الآن.") == 2
+    assert stock_count("Currently unavailable.") == 0
+    assert stock_count("In Stock") is None
+
+
+def test_colour_from_name_then_photo():
+    assert colors.hex_from_name("Black") == "#111111"
+    assert colors.hex_from_name("Mist Blue") == colors.hex_from_name("blue")
+    assert colors.hex_from_name("أسود") == "#111111"
+    assert colors.hex_from_name("Multicolour") is None
+    red, green, blue = (int(colors.hex_from_photo(_photo((200, 40, 40)))[i:i + 2], 16) for i in (1, 3, 5))
+    assert red > 150 and green < 90 and blue < 90  # the subject, not the white background
+
+
+async def test_amazon_product_with_two_colours(stores):
+    data = await product_import.import_listing("https://www.amazon.eg/-/en/Lingerie/dp/B0H8QVNW89/ref=sr_1_1?crid=X&th=1")
+    assert data["source"] == "amazon" and data["merchant_name"] == "Amazon"
+    assert data["name"] == "Lingerie Storage Box with 24 Compartments" and data["name_ar"].startswith("صندوق")
+    assert data["brand"] == "Homely"
+    assert data["description_en"].startswith("• 24 compartments for bras and socks\n• Foldable fabric")
+    assert "Make sure this fits" not in data["description_en"] and "Keeps lingerie tidy." in data["description_en"]
+    assert data["description_ar"].startswith("• ٢٤ جيب")
+    assert data["photos"] == [f"{IMG}beige1._AC_SL1500_.jpg", f"{IMG}beige2._AC_SL1500_.jpg"]
+    assert data["videos"] == ["https://m.media-amazon.com/images/S/vse/clip.mp4"]  # the streamed (.m3u8) one cannot be imported
+    beige, grey = data["variants"]
+    assert (beige["sku"], beige["color_name"], beige["color_name_ar"], beige["price"], beige["quantity"]) == ("B0H8QVNW89", "Beige", "بيج", "299.00", 3)
+    assert (grey["sku"], grey["color_name"], grey["color_name_ar"], grey["price"], grey["quantity"]) == ("B0H8QVNW90", "Grey", "رمادي", "349.50", None)
+    assert beige["color_hex"] == colors.hex_from_name("beige") and grey["color_hex"] == colors.hex_from_name("grey")
+    assert grey["photos"] == [f"{IMG}grey1._AC_SL1500_.jpg"]
+    assert data["skipped"] == ["quantity"]  # the grey one only says "In Stock"
+    assert not any(variant["sku_generated"] for variant in data["variants"])
+
+
+async def test_amazon_short_link_is_followed(stores):
+    data = await product_import.import_listing("https://amzn.eu/d/abc123")
+    assert data["variants"][0]["sku"] == "B0H8QVNW89"
+
+
+async def test_noon_colours_each_with_their_sizes(stores):
+    url = "https://www.noon.com/egypt-en/iphone-17-mist-blue-512-gigabyte-nano-esim-5g-with-facetime-middle-east-version/N70386260V/p/?o=fe026a2b935e413b"
+    data = await product_import.import_listing(url)
+    assert data["merchant_name"] == "Noon" and data["brand"] == "Apple"
+    assert data["name_ar"].startswith("ابل ايفون") and data["description_ar"].startswith("• شاشة")
+    assert data["description_en"] == "• 6.3-inch Super Retina XDR display\n• A19 chip\n\nThe new iPhone 17 ."
+    assert data["photos"][0] == "https://f.nooncdn.com/p/pzsku/Z31C70CBD5E6F3B5B9CF9Z/45/_/1784038484/1d1bb2c7.jpg"
+    blue, black_256, black_512 = data["variants"]
+    assert (blue["color_name"], blue["color_name_ar"], blue["price"], blue["quantity"], blue["options"]) == ("Mist Blue", "أزرق ضبابي", "89800.00", 1, None)
+    assert (black_256["sku"], black_256["options"], black_256["price"], black_256["quantity"]) == ("N70386261V-1", "256 GB", "80000.00", 4)
+    assert (black_512["price"], black_512["quantity"], black_512["color_name_ar"]) == ("88500.00", 0, "أسود")
+    assert black_256["photos"] == ["https://f.nooncdn.com/p/pzsku/BLACK/1.jpg"]
+    assert data["skipped"] == []
+
+
+async def test_jumia_product(stores):
+    url = "https://www.jumia.com.eg/generic-24pcs-silver-christmas-tree-baubles-30mm-hanging-ball-ornaments-133881305.html"
+    data = await product_import.import_listing(url)
+    assert data["merchant_name"] == "Jumia"
+    assert data["name"] == "24PCS Silver Christmas Tree Baubles" and data["name_ar"] == "24 قطعة كرات شجرة الكريسماس فضية"
+    assert data["brand"] is None  # "Generic" is not a brand
+    assert data["description_en"] == "A 24-piece set of silver baubles.\n30mm\nGlossy finish"
+    assert data["photos"] == [
+        "https://eg.jumia.is/unsafe/fit-in/680x680/filters:fill(white)/product/50/3188331/1.jpg?4242",
+        "https://eg.jumia.is/unsafe/fit-in/680x680/filters:fill(white)/product/50/3188331/2.jpg?4242",
+    ]  # the gallery only: not the recommendations
+    (variant,) = data["variants"]
+    assert (variant["sku"], variant["color_name"], variant["color_name_ar"], variant["price"], variant["quantity"]) == (
+        "GE810FD2HHUR5NAFAMZ-123", "Silver", "فضي", "125.00", 4)
+    assert variant["color_hex"] == "#C0C0C0" and variant["photos"] == data["photos"]
+    assert data["skipped"] == ["brand"]
+
+
+async def test_missing_fields_are_skipped_and_a_sku_is_generated(stores, monkeypatch):
+    page = _amazon_page("B0H8QVNW89", title="Plain box", price="", availability="In Stock", gallery=["plain"], twister=False)
+    page = page.replace('<tr class="a-spacing-small po-brand">', "<tr>").replace("Visit the Homely Store", "")
+    monkeypatch.setitem(AMAZON, "/-/en/dp/B0H8QVNW89", page)
+    monkeypatch.delitem(AMAZON, "/-/ar/dp/B0H8QVNW89")
+    data = await product_import.import_listing("https://www.amazon.eg/dp/B0H8QVNW89")
+    (variant,) = data["variants"]
+    assert variant["sku"] == "B0H8QVNW89" and variant["price"] is None and variant["color_name"] is None and variant["color_hex"] is None
+    assert data["skipped"] == ["name_ar", "brand", "description_ar", "price", "quantity", "color"]
+    listing = product_import.Listing(source="jumia", url="x", name="X", variants=[product_import.ImportedVariant(), product_import.ImportedVariant(sku="A")])
+    product_import.complete(listing)
+    generated = product_import.result(listing, {})["variants"][0]
+    assert generated["sku_generated"] and generated["sku"].startswith("JUM-")
+
+
+@pytest.mark.parametrize("url", [
+    "https://example.com/dp/B0H8QVNW89", "ftp://www.amazon.eg/dp/B0H8QVNW89", "https://amazon.eg.evil.com/dp/B0H8QVNW89",
+    "https://www.noon.com/egypt-en/search/?q=phone", "https://www.jumia.com.eg/phones/",
+])
+async def test_links_that_are_not_store_products_are_refused(stores, url):
+    with pytest.raises(ImportProblem) as problem:
+        await product_import.import_listing(url)
+    assert problem.value.reason in ("unsupported_url", "not_a_product")
+    assert not any("example.com" in seen or "evil.com" in seen for seen in stores)
+
+
+async def test_redirects_leaving_the_stores_and_captchas_are_refused(monkeypatch):
+    def handle(request):
+        if request.url.host == "amzn.eu":
+            return httpx.Response(302, headers={"location": "http://169.254.169.254/latest/meta-data/"})
+        return httpx.Response(503, text="<form action='/errors/validateCaptcha'>Type the characters you see</form>")
+    monkeypatch.setattr(web, "TRANSPORT", httpx.MockTransport(handle))
+    with pytest.raises(ImportProblem) as problem:
+        await product_import.import_listing("https://amzn.eu/d/x")
+    assert problem.value.reason == "unsupported_url"
+    with pytest.raises(ImportProblem) as problem:
+        await product_import.import_listing("https://www.amazon.eg/dp/B0H8QVNW89")
+    assert (problem.value.reason, problem.value.status) == ("store_blocked", 502)
+
+
+async def test_media_proxy_reads_only_store_media(stores):
+    body, kind = await product_import.fetch_photo(f"{IMG}grey1._AC_SL1500_.jpg")
+    assert kind == "image/jpeg" and Image.open(io.BytesIO(body)).format == "JPEG"  # an image in another format becomes a JPEG
+    with pytest.raises(ImportProblem):
+        await product_import.fetch_photo("https://example.com/a.jpg")
+    kind, chunks = await product_import.open_video("https://m.media-amazon.com/images/S/vse/clip.mp4", 1024)
+    assert kind == "video/mp4" and b"ftyp" in b"".join([chunk async for chunk in chunks])
+    with pytest.raises(ImportProblem) as problem:
+        await product_import.open_video("https://m.media-amazon.com/images/S/vse/clip.mp4", 10)
+    assert problem.value.reason == "media_too_large"
+
+
+@pytest_asyncio.fixture
+async def api(stores):
+    from app.api.dependencies import get_current_user
+    from app.db.session import get_db
+    from app.main import app
+
+    engine = create_async_engine(DB_URL)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+        await conn.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
+    async with factory() as db:
+        db.add(Merchant(id=uuid4(), name="noon", slug="noon", merchant_type="marketplace", is_active=False))
+        await db.commit()
+    user = SimpleNamespace(id=None, role="admin")
+
+    async def override_db():
+        async with factory() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_current_user] = lambda: user
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        yield SimpleNamespace(client=client, factory=factory, user=user)
+    app.dependency_overrides.clear()
+    await engine.dispose()
+
+
+@needs_db
+async def test_import_endpoint_creates_only_the_dealer(api):
+    response = await api.client.post("/api/v1/product-import", json={"url": "https://www.amazon.eg/dp/B0H8QVNW89"})
+    assert response.status_code == 200, response.text
+    assert response.json()["merchant"]["name"] == "Amazon" and response.json()["merchant"]["merchant_type"] == "dealer"
+    response = await api.client.post("/api/v1/product-import", json={"url": "https://www.noon.com/egypt-en/x/N70386260V/p/"})
+    merchant = response.json()["merchant"]
+    assert (merchant["name"], merchant["merchant_type"], merchant["is_active"]) == ("noon", "dealer", True)  # the existing one, made a dealer
+    async with api.factory() as db:
+        assert len((await db.scalars(select(Merchant))).all()) == 2
+        from app.models.entities import Product
+        assert (await db.scalars(select(Product))).first() is None  # nothing is created before the user confirms
+    bad = await api.client.post("/api/v1/product-import", json={"url": "https://example.com/item/1"})
+    assert bad.status_code == 422 and bad.json()["detail"]["reason"] == "unsupported_url"
+    photo = await api.client.get("/api/v1/product-import/media", params={"url": f"{IMG}beige1._AC_SL1500_.jpg"})
+    assert photo.status_code == 200 and photo.headers["content-type"] == "image/jpeg"
+    video = await api.client.get("/api/v1/product-import/media", params={"url": "https://m.media-amazon.com/x/clip.mp4", "kind": "video"})
+    assert video.status_code == 200 and video.content.startswith(b"\x00\x00\x00\x18ftyp")
+    api.user.role = "moderator"
+    assert (await api.client.post("/api/v1/product-import", json={"url": "https://www.amazon.eg/dp/B0H8QVNW89"})).status_code == 403
+
+
+class _FakeBrowser:
+    """Stands in for curl_cffi's AsyncSession: answers by URL, records what was requested."""
+
+    def __init__(self, answer):
+        self.answer, self.seen, self.closed = answer, [], False
+
+    async def get(self, url, headers=None, allow_redirects=True):
+        assert allow_redirects is False  # every hop is checked against the allow-list
+        self.seen.append(url)
+        found = self.answer(url)
+        if isinstance(found, Exception):
+            raise found
+        status, body, location = found
+        return SimpleNamespace(status_code=status, headers={"location": location} if location else {}, content=body.encode(), encoding="utf-8")
+
+    async def close(self):
+        self.closed = True
+
+
+async def _browser_text(answer, url):
+    http = web.StoreClient()
+    http.browser = browser = _FakeBrowser(answer)
+    try:
+        return await web.get_text(http, url, web.STORES["noon"]), browser
+    finally:
+        await http.aclose()
+        assert browser.closed
+
+
+async def test_store_pages_go_through_the_chrome_like_session():
+    page = "https://www.noon.com/egypt-en/x/N1/p/"
+    (final, text), browser = await _browser_text(
+        lambda url: (301, "", "/egypt-en/x/N1/p/?lang=en") if url == page else (200, "<h1>ok</h1>", None), page)
+    assert (final, text) == ("https://www.noon.com/egypt-en/x/N1/p/?lang=en", "<h1>ok</h1>")
+    assert browser.seen == [page, final]
+
+
+@pytest.mark.parametrize("answer, reason, message", [
+    (lambda url: TimeoutError("Operation timed out after 30001 milliseconds"), "fetch_failed",
+     "www.noon.com did not answer (TimeoutError: Operation timed out after 30001 milliseconds)."),
+    (lambda url: (403, "<html>Access Denied</html>", None), "store_blocked", "www.noon.com refused the request (HTTP 403)."),
+    (lambda url: (500, "", None), "fetch_failed", "www.noon.com answered HTTP 500."),
+    (lambda url: (302, "", "https://169.254.169.254/latest/"), "unsupported_url", "This link leads outside Amazon, Noon and Jumia."),
+])
+async def test_store_failures_say_exactly_what_happened(answer, reason, message, caplog):
+    with pytest.raises(ImportProblem) as problem:
+        await _browser_text(answer, "https://www.noon.com/egypt-en/x/N1/p/")
+    assert (problem.value.reason, problem.value.message) == (reason, message)
+    if reason != "unsupported_url":
+        assert "product import: https://www.noon.com/egypt-en/x/N1/p/" in caplog.text  # and the server log says it too
+
+
+async def test_a_real_import_uses_chrome_s_fingerprint(monkeypatch):
+    monkeypatch.setattr(web, "TRANSPORT", None)
+    async with web.client() as http:
+        assert web.BrowserSession is not None and isinstance(http.browser, web.BrowserSession)
+    assert http.browser is None  # closed with the import

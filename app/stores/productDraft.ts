@@ -34,6 +34,8 @@ export interface SaveJob {
   /** Created with "Send to website": once the product is saved the page sends it to the website. */
   sendToWebsite?: boolean
 }
+/** Where an imported draft came from and what the store page did not show (Add product opened from a link). */
+export interface ImportInfo { store: string; url: string; skipped: string[]; notes: string[]; missingMedia: number }
 /** A server message under one input; it disappears once the input's value changes. */
 interface ServerError { text?: string; key?: string; value: string; values: string[] }
 type ServerErrors = { product: Record<string, ServerError>; variants: Record<number, Record<string, ServerError>> }
@@ -61,6 +63,8 @@ export const useProductDraftStore = defineStore('productDraft', () => {
     resumed: false,
     /** Counts photos/videos deleted from the server while editing, so the page can refresh its list. */
     mediaChanged: 0,
+    /** Set when the draft was imported from a store link (shown as a note at the top of the dialog). */
+    imported: null as ImportInfo | null,
   })
 
   const isEdit = computed(() => product.value !== null)
@@ -106,7 +110,16 @@ export const useProductDraftStore = defineStore('productDraft', () => {
     Object.assign(draft, initialDraft(target))
     // A saved colour name that is not the colour's own name was typed by a user: changing the colour keeps it.
     for (const variant of draft.variants) variant.colorNameEdited = Boolean(variant.colorName) && variant.colorName !== arabicColorName(variant.colorHex)
-    Object.assign(ui, { showErrors: false, skuErrors: {}, photoErrors: {}, duplicate: null, server: noServerErrors(), resumed: false })
+    Object.assign(ui, { showErrors: false, skuErrors: {}, photoErrors: {}, duplicate: null, server: noServerErrors(), resumed: false, imported: null })
+    setSubmitError()
+  }
+
+  /** Open Add product with a draft imported from a store link: nothing is saved until the user creates it. What the
+   *  store did not show is marked at once, so the user sees what is left to fill in. */
+  function loadImported(next: Draft, info: ImportInfo) {
+    product.value = null
+    Object.assign(draft, next)
+    Object.assign(ui, { showErrors: true, skuErrors: {}, photoErrors: {}, duplicate: null, server: noServerErrors(), resumed: true, imported: info })
     setSubmitError()
   }
 
@@ -402,7 +415,7 @@ export const useProductDraftStore = defineStore('productDraft', () => {
 
   return {
     draft, product, ui, isEdit, draftKey, activeVariant, errors, productComplete, isComplete, serverError, scopeInvalid,
-    addVariantBlocker, canSendToWebsite, sendToWebsiteBlocker, start, takeResumed, replace, addVariant, removeVariant, confirmSku, openSkuRow, removeSku,
+    addVariantBlocker, canSendToWebsite, sendToWebsiteBlocker, start, loadImported, takeResumed, replace, addVariant, removeVariant, confirmSku, openSkuRow, removeSku,
     cancelPending, setColor, setColorName, addMedia, removePending, deleteSaved, setDescription, checkDuplicate, validate, detach, runSave, resume,
   }
 })

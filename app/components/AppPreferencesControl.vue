@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
 import { useAppPreferences } from '../composables/useAppPreferences'
-import { localeLabels, type AppLocale, type AppTheme } from '../i18n/messages'
+import { localeDirections, localeLabels, type AppLocale, type AppTheme } from '../i18n/messages'
 import { Check, ChevronDown, Languages, Palette, Sparkles } from '@lucide/vue'
 
 const { locale, theme, t, setLocale, setTheme } = useAppPreferences()
@@ -17,12 +17,45 @@ const selectedThemeLabel = () => {
   const option = themeOptions.find((item) => item.value === theme.value)
   return option ? t(option.nameKey) : t('themeSapphire')
 }
+/** View transitions (theme reveal, language cross-fade) when the browser has them and motion is welcome. */
+const canAnimate = () => 'startViewTransition' in document && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+/** A new language cross-fades: the page flips between right-to-left and left-to-right without a jump. */
 function onLocaleChange(event: Event) {
-  setLocale((event.target as HTMLSelectElement).value as AppLocale)
+  const value = (event.target as HTMLSelectElement).value as AppLocale
+  if (!canAnimate()) return setLocale(value)
+  document.startViewTransition(async () => {
+    document.documentElement.lang = value
+    document.documentElement.dir = localeDirections[value]
+    setLocale(value)
+    await nextTick()
+  })
 }
-async function chooseTheme(value: AppTheme) {
-  setTheme(value)
-  themePickerOpen.value = false
+
+/** The new theme opens as a circle from the option that was clicked; without view transitions it simply switches. */
+async function chooseTheme(value: AppTheme, event?: MouseEvent) {
+  const root = document.documentElement
+  if (value !== theme.value && canAnimate()) {
+    const box = (event?.currentTarget as HTMLElement | undefined)?.getBoundingClientRect()
+    const x = box ? box.left + box.width / 2 : window.innerWidth / 2
+    const y = box ? box.top + box.height / 2 : 0
+    const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y))
+    root.classList.add('theme-reveal')
+    const transition = document.startViewTransition(async () => {
+      root.dataset.theme = value
+      setTheme(value)
+      themePickerOpen.value = false
+      await nextTick()
+    })
+    transition.ready.then(() => root.animate(
+      { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
+      { duration: 650, easing: 'cubic-bezier(.22, 1, .36, 1)', pseudoElement: '::view-transition-new(root)' },
+    )).catch(() => undefined)
+    transition.finished.finally(() => root.classList.remove('theme-reveal'))
+  } else {
+    setTheme(value)
+    themePickerOpen.value = false
+  }
   await nextTick()
   themePickerTrigger.value?.focus()
 }
@@ -56,7 +89,7 @@ function closeThemePicker(event: KeyboardEvent) {
           class="theme-picker-option"
           :class="{ selected: theme === option.value }"
           :aria-pressed="theme === option.value"
-          @click="chooseTheme(option.value)"
+          @click="chooseTheme(option.value, $event)"
         >
           <span class="theme-preview" :class="`theme-preview--${option.value}`" aria-hidden="true">
             <i class="theme-preview-sidebar"><b /><b /><b /></i>
