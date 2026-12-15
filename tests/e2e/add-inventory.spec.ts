@@ -66,7 +66,7 @@ test('admin adds a product with two variants; the draft (photos included) surviv
   test.setTimeout(60_000) // a long walk through the whole form
   await signIn(page, ADMIN)
   await page.goto('/admin/productInventory')
-  await expect(page.getByRole('heading', { name: 'Product inventory' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Add new product' })).toBeVisible()
   await page.getByRole('button', { name: 'Add product' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('heading', { name: 'Add product' })).toBeVisible()
@@ -201,7 +201,7 @@ test('stock in adds stock to a variant and Received from merchants logs every st
 
   // Stock In: variants are read-only; Add stock keeps the colour, defaults price and quantity to the variant's.
   await page.goto('/admin/stock-in')
-  await page.getByLabel('Search by name, brand, SKU, barcode, or ID').fill(productName)
+  await page.getByLabel('Search by name, brand, product code, barcode or number').fill(productName)
   await page.getByRole('button', { name: new RegExp(productName) }).click()
   const black = page.locator('.si-variant').filter({ hasText: 'أسود' })
   await expect(black).toContainText(`AMZ-${stamp}-BLK`)
@@ -301,7 +301,7 @@ test('stock in adds stock to a variant and Received from merchants logs every st
 test('product and variant photos open in the lightbox', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.goto('/admin/stock-in')
-  await page.getByLabel('Search by name, brand, SKU, barcode, or ID').fill(productName)
+  await page.getByLabel('Search by name, brand, product code, barcode or number').fill(productName)
   const row = page.getByRole('button', { name: new RegExp(productName) })
   await row.locator('img').click()
   const viewer = page.getByRole('dialog', { name: 'Photo viewer' })
@@ -370,7 +370,7 @@ test('a merchant missing from the list can be created from the variant SKU row',
 test('stock out withdraws from a stock row; a row withdrawn to 0 leaves Stock Out and Stock In', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.goto('/admin/stock-out')
-  await page.getByLabel('Search by name, brand, SKU, barcode, or ID').fill(productName)
+  await page.getByLabel('Search by name, brand, product code, barcode or number').fill(productName)
   await page.getByRole('button', { name: new RegExp(productName) }).click()
   // Black: +3 (Jumia), +7 (Amazon) and the opening +5, of which the -3 correction took 3 (oldest first).
   const blackRows = page.getByLabel('Stock records: أسود').locator('.si-stock')
@@ -420,7 +420,7 @@ test('stock out withdraws from a stock row; a row withdrawn to 0 leaves Stock Ou
 
   // Stock In no longer lists the emptied row either.
   await page.goto('/admin/stock-in')
-  await page.getByLabel('Search by name, brand, SKU, barcode, or ID').fill(productName)
+  await page.getByLabel('Search by name, brand, product code, barcode or number').fill(productName)
   await page.getByRole('button', { name: new RegExp(productName) }).click()
   const inRows = page.getByLabel('Stock records: أسود').locator('.si-stock')
   await expect(inRows).toHaveCount(2)
@@ -441,7 +441,7 @@ test('stock out withdraws from a stock row; a row withdrawn to 0 leaves Stock Ou
 test('a variant with more than five stock rows pages them', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.goto('/admin/stock-in')
-  await page.getByLabel('Search by name, brand, SKU, barcode, or ID').fill(productName)
+  await page.getByLabel('Search by name, brand, product code, barcode or number').fill(productName)
   await page.getByRole('button', { name: new RegExp(productName) }).click()
   const white = page.locator('.si-variant').filter({ hasText: 'أبيض' })
   const whiteRows = page.getByLabel('Stock records: أبيض')
@@ -541,12 +541,12 @@ test('the products page lists variants (one row each) and is view-only, even for
   await expect(page.getByLabel('Search by product, colour, SKU or barcode')).toHaveValue(productName)
 })
 
-test('Products and Product inventory are two separate menu items', async ({ page }) => {
+test('Products and Add new product are two separate menu items', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.goto('/admin/products')
   const nav = page.locator('.admin-nav')
   await expect(nav.getByRole('link', { name: 'Products', exact: true })).toBeVisible()
-  await expect(nav.getByRole('link', { name: 'Product inventory' })).toBeVisible()
+  await expect(nav.getByRole('link', { name: 'Add new product' })).toBeVisible()
   await page.goto('/admin/addInventory') // the old address still works
   await expect(page).toHaveURL(/\/admin\/productInventory$/)
 })
@@ -558,7 +558,7 @@ test('only Admin and Dev see Add inventory', async ({ page }) => {
     await signIn(page, email)
     await page.goto('/admin/products')
     await expect(page.getByRole('heading', { name: 'Products' })).toBeVisible()
-    await expect(page.getByRole('link', { name: 'Product inventory' })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: 'Add new product' })).toHaveCount(0)
     await page.goto('/admin/productInventory')
     await expect(page.getByText('Access restricted').first()).toBeVisible()
   }

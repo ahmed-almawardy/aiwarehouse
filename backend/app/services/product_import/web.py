@@ -26,6 +26,10 @@ except ImportError:  # pragma: no cover - the package is in requirements.txt
     BrowserSession = None
 
 logger = logging.getLogger("app.product_import")
+if BrowserSession is None:  # pragma: no cover - says loudly why imports fail on a server built without it
+    logger.warning(
+        "product import: curl_cffi is not installed, so store pages are fetched with plain httpx, which Amazon and Noon "
+        "usually block or stall. Rebuild the API image so requirements.txt is installed (docker compose build api).")
 STORES = {"amazon": ("amazon.eg", "amzn.eu", "amzn.to", "amzn.eg"), "noon": ("noon.com",), "jumia": ("jumia.com.eg",)}
 MEDIA_HOSTS = ("media-amazon.com", "ssl-images-amazon.com", "nooncdn.com", "jumia.is")
 PAGE_LIMIT = 8 * 1024 * 1024
@@ -154,8 +158,49 @@ async def open_stream(http: httpx.AsyncClient, url: str, domains: Iterable[str],
     raise ImportProblem("fetch_failed", f"{urlparse(url).hostname} redirected too many times.", 502)
 
 
+class CapturedPages:
+    """Pages the person's own browser fetched for this import ("Send to AI Warehouse", used when a store refuses our
+    server). The store readers ask for pages exactly as when the server fetches them: one this browser sent is answered
+    from it, and every one not sent yet is listed in ``missing`` for the browser to fetch, after which the import runs
+    again. The browser fetches without the person's store cookies first (their store account is left untouched); a page
+    the store refused that way is asked for once more with them."""
+
+    browser = None
+
+    def __init__(self, pages: dict[str, dict] | None = None):
+        self.pages = pages or {}
+        self.missing: dict[str, dict] = {}
+
+    @staticmethod
+    def key(url: str, headers: dict | None = None) -> str:
+        """One page: its address, plus the language header Noon's catalogue answers by."""
+        locale = (headers or {}).get("x-locale")
+        return f"{url}|{locale}" if locale else url
+
+    def get(self, url: str, domains: tuple[str, ...], headers: dict | None) -> tuple[str, str]:
+        url = _allowed(url, domains)
+        key = self.key(url, headers)
+        page = self.pages.get(key)
+        if page is None:
+            return self._ask(key, url, headers, cookies=False)
+        status, text = int(page.get("status") or 0), str(page.get("text") or "")
+        problem = (ImportProblem("fetch_failed", f"{urlparse(url).hostname} could not be opened in the browser.", 502)
+                   if status == 0 else _page_problem(url, status, text))
+        if problem and problem.reason in ("store_blocked", "fetch_failed") and not page.get("cookies"):
+            return self._ask(key, url, headers, cookies=True)
+        if problem:
+            raise problem
+        return url, text
+
+    def _ask(self, key: str, url: str, headers: dict | None, cookies: bool):
+        self.missing[key] = {"key": key, "url": url, "headers": dict(headers or {}), "cookies": cookies}
+        raise ImportProblem("not_captured", f"{url} is not in the pages the browser sent yet.", 424)
+
+
 async def get_text(http: httpx.AsyncClient, url: str, domains: Iterable[str], headers: dict | None = None) -> tuple[str, str]:
     """(final url, body text) of a page; a store's error page raises ImportProblem."""
+    if isinstance(http, CapturedPages):
+        return http.get(url, tuple(domains), headers)
     if getattr(http, "browser", None) is not None:
         return await _browser_get(http, url, tuple(domains), headers)
     response = await open_stream(http, url, domains, headers)

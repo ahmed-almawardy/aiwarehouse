@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { LockKeyhole, Mail, Phone, ShieldCheck, Sparkles } from '@lucide/vue'
+import { Languages, LockKeyhole, Mail, Phone, ShieldCheck, Sparkles } from '@lucide/vue'
+import { useAppPreferences } from '../composables/useAppPreferences'
+import { friendlyError } from '../utils/friendlyError'
 
 useSeoMeta({ title: 'Create account — AI Warehouse', description: 'Register for a AI Warehouse workspace account.' })
 const config = useRuntimeConfig()
@@ -12,12 +14,13 @@ const confirmPassword = ref('')
 const busy = ref(false)
 const error = ref('')
 const submitted = ref(false)
+const { t, locale, setLocale } = useAppPreferences()
 
 async function submit() {
   if (busy.value) return
   error.value = ''
   if (password.value !== confirmPassword.value) {
-    error.value = 'Passwords do not match.'
+    error.value = t('passwordsDiffer')
     return
   }
   busy.value = true
@@ -29,8 +32,9 @@ async function submit() {
     })
     submitted.value = true
   } catch (cause: unknown) {
-    const value = cause as { data?: { detail?: string }; message?: string }
-    error.value = value.data?.detail || value.message || 'Unable to create your account. Please check your details and try again.'
+    const value = cause as { statusCode?: number; data?: { detail?: unknown } }
+    error.value = value.statusCode ? friendlyError(value.statusCode, String(value.data?.detail ?? '')) : friendlyError(undefined, String(cause))
+    if (error.value === t('err_checkInput')) error.value = t('registerFailed')
   } finally {
     busy.value = false
   }
@@ -40,37 +44,41 @@ async function submit() {
 <template>
   <main class="register-page">
     <section class="register-panel">
-      <div class="brand-mark"><Sparkles :size="24" /></div>
-      <p class="eyebrow">AIWAREHOUSE WORKSPACE</p>
-      <h1>Create your account</h1>
-      <p class="intro">Register to access your product intelligence workspace.</p>
+      <div class="auth-top">
+        <div class="brand-mark"><Sparkles :size="24" /></div>
+        <button type="button" class="language-switch" :lang="locale === 'ar' ? 'en' : 'ar'" @click="setLocale(locale === 'ar' ? 'en' : 'ar')"><Languages :size="16" />{{ locale === 'ar' ? 'English' : 'العربية' }}</button>
+      </div>
+      <p class="eyebrow">{{ t('authEyebrow') }}</p>
+      <h1>{{ t('registerTitle') }}</h1>
+      <p class="intro">{{ t('registerIntro') }}</p>
       <section v-if="submitted" class="pending-approval" role="status">
         <ShieldCheck :size="28" />
-        <h2>Registration submitted</h2>
-        <p>Your account is inactive while an administrator reviews your registration. You will be able to sign in after it is approved and activated.</p>
-        <NuxtLink to="/login">Go to sign in</NuxtLink>
+        <h2>{{ t('registerSubmittedTitle') }}</h2>
+        <p>{{ t('registerSubmittedText') }}</p>
+        <NuxtLink to="/login">{{ t('goToSignIn') }}</NuxtLink>
       </section>
       <form v-else class="register-form" @submit.prevent="submit">
-        <label for="phone">Phone number</label>
+        <label for="phone">{{ t('phoneLabel') }}</label>
         <div class="field"><Phone :size="18" /><input id="phone" v-model="phone" type="tel" dir="ltr" autocomplete="tel" inputmode="tel" placeholder="+20 1XX XXX XXXX" minlength="7" maxlength="32" required /></div>
-        <label for="email">Email address</label>
+        <label for="email">{{ t('emailLabel') }}</label>
         <div class="field"><Mail :size="18" /><input id="email" v-model="email" type="email" dir="ltr" autocomplete="email" placeholder="you@company.com" required /></div>
-        <label for="password">Password</label>
-        <div class="field"><LockKeyhole :size="18" /><input id="password" v-model="password" type="password" dir="ltr" autocomplete="new-password" minlength="10" maxlength="128" placeholder="At least 10 characters" required /></div>
-        <label for="confirm-password">Confirm password</label>
-        <div class="field"><LockKeyhole :size="18" /><input id="confirm-password" v-model="confirmPassword" type="password" dir="ltr" autocomplete="new-password" minlength="10" maxlength="128" placeholder="Re-enter your password" required /></div>
+        <label for="password">{{ t('passwordLabel') }}</label>
+        <div class="field"><LockKeyhole :size="18" /><input id="password" v-model="password" type="password" dir="ltr" autocomplete="new-password" minlength="10" maxlength="128" :placeholder="t('passwordMin')" required /></div>
+        <label for="confirm-password">{{ t('confirmPasswordLabel') }}</label>
+        <div class="field"><LockKeyhole :size="18" /><input id="confirm-password" v-model="confirmPassword" type="password" dir="ltr" autocomplete="new-password" minlength="10" maxlength="128" :placeholder="t('passwordAgain')" required /></div>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <button type="submit" :disabled="busy || !phone.trim() || !email.trim() || password.length < 10 || !confirmPassword">
-          {{ busy ? 'Creating account…' : 'Create account' }}
+          {{ busy ? t('creatingAccount') : t('createAccount') }}
         </button>
       </form>
-      <p class="login-prompt">Already registered? <NuxtLink to="/login">Sign in</NuxtLink></p>
-      <div class="security-note"><ShieldCheck :size="17" /><span>New accounts remain inactive until an Admin superadmin reviews and activates them.</span></div>
+      <p class="login-prompt">{{ t('alreadyRegistered') }} <NuxtLink to="/login">{{ t('signInLink') }}</NuxtLink></p>
+      <div class="security-note"><ShieldCheck :size="17" /><span>{{ t('registerNote') }}</span></div>
     </section>
   </main>
 </template>
 
 <style scoped>
+.auth-top{display:flex;align-items:center;justify-content:space-between;gap:12px}.language-switch{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 12px;border:1px solid var(--line);border-radius:99px;background:var(--panel-2);color:var(--text);font:inherit;font-size:14px;font-weight:700;cursor:pointer}.language-switch:hover{border-color:var(--accent)}
 .register-page{min-height:100vh;display:grid;place-items:center;padding:32px;background:radial-gradient(ellipse at 18% 8%,color-mix(in srgb,var(--accent) 9%,transparent),transparent 42%),var(--bg);color:var(--text)}
 .register-panel{width:min(100%,480px);padding:42px;border:1px solid var(--line);border-radius:20px;background:var(--panel);box-shadow:var(--shadow)}
 .brand-mark{width:48px;height:48px;display:grid;place-items:center;border-radius:14px;background:var(--accent-soft);color:var(--accent)}

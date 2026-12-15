@@ -1,4 +1,5 @@
 import { createWebSocketRpc, type WebSocketRpcConnection, type WebSocketRpcEvent } from '../utils/websocket-rpc'
+import { friendlyError, say } from '../utils/friendlyError'
 import type {
   AdminUser,
   ChatTurnResponse,
@@ -35,7 +36,7 @@ export function useChatApi() {
   }
 
   function realtimeRequest<T>(type: string, payload: Record<string, unknown> = {}, timeoutMs = 120_000): Promise<T> {
-    if (!realtimeConnection) throw new Error('The realtime connection is not established yet.')
+    if (!realtimeConnection) throw new Error(say('err_live'))
     return realtimeConnection.request<T>(type, payload, timeoutMs)
   }
 
@@ -57,16 +58,11 @@ export function useChatApi() {
         }
       })
     } catch (cause) {
-      const reason = cause instanceof Error ? cause.message : String(cause)
-      throw new Error(
-        `Cannot reach the AI Warehouse API at ${url}. Check that FastAPI is running and ` +
-        `NUXT_PUBLIC_API_BASE points to an address reachable from this browser, and ` +
-        `FastAPI FRONTEND_ORIGINS includes this frontend origin. (${reason})`
-      )
+      throw new Error(friendlyError(undefined, `Cannot reach ${url}: ${cause instanceof Error ? cause.message : String(cause)}`))
     }
     const data = await response.json().catch(() => ({})) as T & ApiErrorBody
     if (!response.ok) {
-      throw new Error(data.detail || data.message || `Request failed (${response.status})`)
+      throw new Error(friendlyError(response.status, String(data.detail || data.message || `HTTP ${response.status}`)))
     }
     return data
   }

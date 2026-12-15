@@ -12,7 +12,9 @@ services:
     environment:
       FRONTEND_ORIGINS: ${FRONTEND_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
     # Apply Alembic migrations once per container start, before uvicorn (and any workers) serve requests.
-    command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --proxy-headers --forwarded-allow-ips=*"]
+    # The code is mounted (live), the Python packages are the image's: an image built before the product importer lacks
+    # curl_cffi, and Amazon and Noon then refuse or ignore the server, so install it at start when it is missing.
+    command: ["sh", "-c", "python -c 'import curl_cffi' 2>/dev/null || pip install -q --disable-pip-version-check 'curl_cffi>=0.7,<1'; alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --proxy-headers --forwarded-allow-ips=*"]
 #    command: [ "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", '2',"--proxy-headers", "--forwarded-allow-ips=*" ]
     volumes:
       - ./backend/data:/app/data

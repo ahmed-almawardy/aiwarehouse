@@ -32,7 +32,7 @@ const reviewModal = read('app/components/UserRegistrationReviewModal.vue')
 assert.match(reviewModal, /import type \{ AdminUser \} from '\.\.\/types\/catalog'/)
 
 const chatApi = read('app/composables/useChatApi.ts')
-assert.match(chatApi, /Cannot reach the AI Warehouse API at/)
+assert.match(chatApi, /throw new Error\(friendlyError\(undefined, `Cannot reach \$\{url\}/, 'no connection: a plain message; the address goes to the console')
 assert.match(chatApi, /async function logout\(\): Promise<boolean>/)
 
 const adminShell = read('app/components/AdminShell.vue')
@@ -538,4 +538,54 @@ assert.match(inventoryModal, /<div class="inv-tablist" role="tablist"/)
 assert.doesNotMatch(read('app/components/MediaPicker.vue'), /<ul[^>]*role="tabpanel"/)
 assert.doesNotMatch(read('app/components/AnimatedNumber.vue'), /aria-label/)
 
-console.log('Frontend regression checks passed: type exports, API/logout behavior, internal-chat guards, read-only products, Add inventory rules (Pinia + pure logic), colour names, auto-save, accounting rules, import from link, page access, toasts and motion.')
+// Plain words: every failure a person sees says what happened and what to do, in the page's language (utils/friendlyError.ts).
+{
+  globalThis.document = { documentElement: { lang: 'ar' } }
+  const { friendlyError } = await import('../app/utils/friendlyError.ts')
+  const { messages } = await import('../app/i18n/messages.ts')
+  const quiet = console.warn; console.warn = () => {}
+  assert.equal(friendlyError(undefined, 'Cannot reach http://x: Failed to fetch'), messages.ar.err_network)
+  assert.equal(friendlyError(401, 'Sign in required'), messages.ar.err_signedOut)
+  assert.equal(friendlyError(403, 'Unsupported realtime command'), messages.ar.err_forbidden)
+  assert.equal(friendlyError(409, 'A merchant with this name already exists.'), messages.ar.srv_merchantNameTaken)
+  assert.equal(friendlyError(422, 'Invalid command payload: bad'), messages.ar.err_checkInput)
+  assert.equal(friendlyError(500, 'Traceback …'), messages.ar.err_server)
+  globalThis.document.documentElement.lang = 'en'
+  assert.equal(friendlyError(400, 'Incorrect email or password'), messages.en.srv_wrongLogin)
+  console.warn = quiet
+  delete globalThis.document
+  const jargon = /\b(HTTP|API|SQL|DDL|FIFO|FastAPI|localhost|payload|realtime|captcha|Cloudflare|GPT|batch(es)?)\b/i
+  for (const lang of ['ar', 'en']) {
+    const technical = Object.entries(messages[lang]).filter(([, text]) => jargon.test(text) && !/https:\/\//.test(text))
+    assert.deepEqual(technical, [], `${lang}: texts a person sees use no technical words`)
+  }
+  assert.doesNotMatch(Object.values(messages.ar).join(' '), /(?<![؀-ۿ])(ال|ب|و|ل)?انواع/, 'أنواع keeps its hamza')
+  assert.equal(messages.en.navProductInventory, 'Add new product')
+  for (const page of ['app/pages/login.vue', 'app/pages/register.vue']) assert.doesNotMatch(read(page), /error\.value = '[A-Z]/, `${page}: messages come from the translations`)
+}
+
+// Import from your browser ("Send to AI Warehouse"): the bookmark reads only the store's own product pages, without the
+// person's store cookies first, and talks only to AI Warehouse; AI Warehouse listens only to the three stores.
+{
+  const { bookmarkletHref, isStoreOrigin, storePageHelper } = await import('../app/utils/browserImport.ts')
+  const helper = storePageHelper.toString()
+  assert.match(helper, /url\.origin === location\.origin && PATHS\.some/, 'the bookmark fetches only same-site product pages')
+  assert.match(helper, /credentials: request\.cookies \? ["']include["'] : ["']omit["']/, 'store cookies only when the API asks for them')
+  assert.match(helper, /event\.origin !== APP/, 'the bookmark listens only to AI Warehouse')
+  assert.match(helper, /postMessage\([^)]*, APP\)/, 'the bookmark writes only to AI Warehouse')
+  assert.doesNotMatch(helper, /postMessage\([^)]*["']\*["']\)/)
+  for (const origin of ['https://www.amazon.eg', 'https://www.noon.com', 'https://www.jumia.com.eg']) assert.ok(isStoreOrigin(origin), origin)
+  for (const origin of ['http://www.amazon.eg', 'https://amazon.eg.evil.com', 'https://evil.com', 'null']) assert.ok(!isStoreOrigin(origin), origin)
+  const href = bookmarkletHref('https://test.homepickeg.com', { connecting: 'a', reading: 'b', noAnswer: 'c' })
+  assert.ok(href.startsWith('javascript:void%20') && decodeURIComponent(href).includes('"https://test.homepickeg.com"'))
+  new Function(decodeURIComponent(href.slice('javascript:'.length))) // the bookmark is valid on its own
+  for (const file of ['app/pages/admin/productInventory.vue', 'app/plugins/browser-import.client.ts']) assert.match(read(file), /isStoreOrigin\(event\.origin\)/, `${file}: only the stores`)
+  assert.match(read('app/utils/browserImport.ts'), /event\.origin !== job\.origin \|\| event\.source !== job\.source/, 'pages only from the tab of this import')
+  assert.match(read('backend/app/services/product_import/web.py'), /return self\._ask\(key, url, headers, cookies=False\)/)
+  for (const name of fs.readdirSync(path.join(projectRoot, 'deploy/nginx'), { recursive: true }).filter(name => /\.(conf|template)$/.test(name))) {
+    const file = path.join('deploy/nginx', name)
+    assert.doesNotMatch(read(file), /Cross-Origin-Opener-Policy/i, `${file}: that header cuts the link between AI Warehouse and the store tab`)
+  }
+}
+
+console.log('Frontend regression checks passed: type exports, API/logout behavior, internal-chat guards, read-only products, Add inventory rules (Pinia + pure logic), colour names, auto-save, accounting rules, import from link and from the browser, page access, toasts, motion and plain wording.')

@@ -8,6 +8,7 @@
  */
 import { computed, ref, shallowRef, triggerRef } from 'vue'
 import { createWebSocketRpc, type WebSocketRpcConnection, type WebSocketRpcEvent } from '../utils/websocket-rpc'
+import { say } from '../utils/friendlyError'
 
 export interface CallRoomSummary {
   id: string
@@ -85,7 +86,7 @@ function stopSocketIfIdle() {
 
 async function request<T>(type: string, payload: Record<string, unknown> = {}, timeoutMs = 30_000): Promise<T> {
   ensureSocket()
-  if (!rpc) throw new Error('Realtime connection is unavailable.')
+  if (!rpc) throw new Error(say('err_live'))
   return rpc.request<T>(type, payload, timeoutMs)
 }
 

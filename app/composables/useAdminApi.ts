@@ -1,6 +1,8 @@
 import { ApiError } from '../utils/apiError'
 import type { AdminUser } from '../types/catalog'
 import { useAdminNotifications } from './useAdminNotifications'
+import { friendlyError } from '../utils/friendlyError'
+import type { PagesAnswer } from '../utils/browserImport'
 
 export interface AdminCurrentUser {
   id: string
@@ -417,14 +419,11 @@ export function useAdminApi() {
         }
       })
     } catch (cause) {
-      const reason = cause instanceof Error ? cause.message : String(cause)
-      throw new Error(
-        `Cannot reach the AI Warehouse API at ${url}. Check that FastAPI is running, ` +
-        `NUXT_PUBLIC_API_BASE is reachable from this browser, and FRONTEND_ORIGINS allows this frontend. (${reason})`
-      )
+      // Plain words for the person; the address and reason go to the console (utils/friendlyError.ts).
+      throw new ApiError(friendlyError(undefined, `Cannot reach ${url}: ${cause instanceof Error ? cause.message : String(cause)}`))
     }
     const data = await response.json().catch(() => ({})) as T & ErrorBody
-    if (!response.ok) throw new ApiError(errorText(data, `Request failed (${response.status})`), { status: response.status, detail: data.detail })
+    if (!response.ok) throw new ApiError(friendlyError(response.status, errorText(data, `HTTP ${response.status}`)), { status: response.status, detail: data.detail })
     return data
   }
 
@@ -534,15 +533,30 @@ export function useAdminApi() {
     return request<ImportedListing>('/api/v1/product-import', { method: 'POST', body: JSON.stringify({ url }), signal })
   }
 
-  /** One store photo or video of an import, through the API (the store's servers do not allow the browser directly). */
+  /** "Send to AI Warehouse": the pages the person's browser fetched (utils/browserImport.ts). The answer is the product,
+   *  or the pages the browser should fetch next. */
+  function importFromPages(bundle: Blob, signal?: AbortSignal) {
+    const form = new FormData()
+    form.append('bundle', bundle, bundle.type === 'application/json' ? 'pages.json' : 'pages.json.gz')
+    return request<PagesAnswer>('/api/v1/product-import/pages', { method: 'POST', body: form, signal })
+  }
+
+  /** One store photo or video of an import: through the API, else straight from the store's image host when it allows
+   *  that (some refuse our server too). One that cannot be downloaded is skipped. */
   async function importMedia(url: string, kind: 'photo' | 'video', signal?: AbortSignal): Promise<Blob | null> {
-    try {
-      const response = await fetch(apiUrl(`/api/v1/product-import/media?${new URLSearchParams({ url, kind })}`), { credentials: 'include', signal })
-      return response.ok ? await response.blob() : null
-    } catch (cause) {
-      if (signal?.aborted) throw cause
-      return null // a photo or video that cannot be downloaded is skipped
+    for (const [address, options] of [
+      [apiUrl(`/api/v1/product-import/media?${new URLSearchParams({ url, kind })}`), { credentials: 'include' as const }],
+      [url, { mode: 'cors' as const, credentials: 'omit' as const }],
+    ] as const) {
+      try {
+        const response = await fetch(address, { ...options, signal })
+        const blob = response.ok ? await response.blob() : null
+        if (blob?.size && blob.type.startsWith(kind === 'photo' ? 'image/' : 'video/')) return blob
+      } catch (cause) {
+        if (signal?.aborted) throw cause
+      }
     }
+    return null
   }
 
   function createInventoryProduct(payload: InventoryProductPayload, productPhotos: File[], variantPhotos: File[]) {
@@ -689,5 +703,5 @@ export function useAdminApi() {
     }
   }
 
-  return { apiUrl, request, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getDashboardSummary, getProducts, createProduct, createInventoryProduct, importProduct, importMedia, sendProductToWebsite, findProductIdentity, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, copyBatches, withdrawBatch, stockInVariant, getWithdrawals, getReceipts, uploadProductImage, uploadProductBatchImage, uploadProductVideo, uploadProductBatchVideo, deleteProductImage, deleteProductMedia, getVariants, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
+  return { apiUrl, request, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getDashboardSummary, getProducts, createProduct, createInventoryProduct, importProduct, importFromPages, importMedia, sendProductToWebsite, findProductIdentity, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, copyBatches, withdrawBatch, stockInVariant, getWithdrawals, getReceipts, uploadProductImage, uploadProductBatchImage, uploadProductVideo, uploadProductBatchVideo, deleteProductImage, deleteProductMedia, getVariants, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
 }

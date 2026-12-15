@@ -928,9 +928,10 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
         await websocket.close(code=1013)
         return
 
-    async def send_command_error(command_id: str | None, message: str, detail: dict | None = None) -> None:
+    async def send_command_error(command_id: str | None, message: str, detail: dict | None = None, status: int = 400) -> None:
+        # ``status`` (as over HTTP) lets the browser pick a plain message for the person (utils/friendlyError.ts).
         await websocket.send_json({
-            "type": "command_error", "command_id": command_id, "message": message,
+            "type": "command_error", "command_id": command_id, "message": message, "status": status,
             **({"code": detail.get("code"), "detail": detail} if detail else {}),
         })
 
@@ -1259,14 +1260,14 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                 await websocket.close(code=4401)
                 raise WebSocketDisconnect(code=4401)
             if isinstance(exc.detail, dict):
-                await send_command_error(command_id, str(exc.detail.get("message") or exc.detail), exc.detail)
+                await send_command_error(command_id, str(exc.detail.get("message") or exc.detail), exc.detail, exc.status_code)
             else:
-                await send_command_error(command_id, str(exc.detail))
+                await send_command_error(command_id, str(exc.detail), status=exc.status_code)
         except (ValueError, TypeError) as exc:
-            await send_command_error(command_id, f"Invalid command payload: {exc}")
+            await send_command_error(command_id, f"Invalid command payload: {exc}", status=422)
         except Exception:
             logger.exception("Realtime WebSocket command failed: %s", command_type)
-            await send_command_error(command_id, "The realtime command could not be completed")
+            await send_command_error(command_id, "The realtime command could not be completed", status=500)
 
     try:
         await websocket.accept()

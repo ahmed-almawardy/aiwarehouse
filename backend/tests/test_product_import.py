@@ -1,6 +1,7 @@
 """Import from a store link (Amazon, Noon, Jumia): the readers on sample pages shaped like the stores' real ones, the
 host allow-list, skipped fields, the media proxy and the dealer merchant. The stores are never contacted: every
 request is answered by an httpx.MockTransport."""
+import gzip
 import io
 import json
 import os
@@ -376,3 +377,110 @@ async def test_a_real_import_uses_chrome_s_fingerprint(monkeypatch):
     async with web.client() as http:
         assert web.BrowserSession is not None and isinstance(http.browser, web.BrowserSession)
     assert http.browser is None  # closed with the import
+
+
+# ---- "Send to AI Warehouse": the person's browser fetches the pages, the same readers run on them ----------------------
+
+CAPTCHA = "<html><form action='/errors/validateCaptcha'>Type the characters you see in this image</form></html>"
+
+
+def _amazon_answer(item, blocked_without_cookies=()):
+    """What the person's browser gets for a page the import asks for (the fixtures above, by ASIN and language)."""
+    path = re.sub(r"^https://www\.amazon\.eg", "", item["url"]).split("?")[0]
+    asin = re.search(r"/dp/([A-Z0-9]{10})", path).group(1)
+    key = f"/-/{'ar' if path.startswith('/-/ar/') else 'en'}/dp/{asin}"
+    if key in blocked_without_cookies and not item["cookies"]:
+        return 200, CAPTCHA
+    return (200, AMAZON[key]) if key in AMAZON else (404, "")
+
+
+async def _through_browser(url, answer, rounds=6):
+    """Run the import as the app does: send what the browser has, fetch what is still needed, until done."""
+    pages, asked = {}, []
+    for _ in range(rounds):
+        result = await product_import.import_captured(url, pages)
+        if "need" not in result:
+            return result, asked
+        assert result["need"]
+        for item in result["need"]:
+            asked.append(item)
+            status, text = answer(item)
+            pages[item["key"]] = {"status": status, "text": text, "cookies": item["cookies"]}
+    raise AssertionError("the import kept asking for pages")
+
+
+async def test_browser_import_of_amazon_matches_the_server_import(stores):
+    url = "https://www.amazon.eg/-/en/Lingerie/dp/B0H8QVNW89/ref=sr_1_1?crid=X&th=1"
+    from_server = await product_import.import_listing(url)
+    from_browser, asked = await _through_browser(url, _amazon_answer)
+    assert [(item["url"], item["cookies"]) for item in asked] == [
+        ("https://www.amazon.eg/-/en/dp/B0H8QVNW89?th=1&psc=1", False),  # round 1: the product page
+        ("https://www.amazon.eg/-/ar/dp/B0H8QVNW89?th=1&psc=1", False),  # round 2: its Arabic page and the other colour
+        ("https://www.amazon.eg/-/en/dp/B0H8QVNW90?th=1&psc=1", False),
+    ]
+    for field in ("name", "name_ar", "brand", "description_en", "description_ar", "photos", "videos", "skipped"):
+        assert from_browser[field] == from_server[field], field
+    assert [(v["sku"], v["color_name"], v["color_hex"], v["price"], v["quantity"]) for v in from_browser["variants"]] == [
+        (v["sku"], v["color_name"], v["color_hex"], v["price"], v["quantity"]) for v in from_server["variants"]]
+
+
+async def test_a_page_refused_without_cookies_is_fetched_again_with_them(stores):
+    answer = lambda item: _amazon_answer(item, blocked_without_cookies={"/-/en/dp/B0H8QVNW89"})  # noqa: E731
+    result, asked = await _through_browser("https://www.amazon.eg/dp/B0H8QVNW89", answer)
+    first = [(item["cookies"]) for item in asked if "B0H8QVNW89" in item["url"] and "/-/en/" in item["url"]]
+    assert first == [False, True] and result["name"] == "Lingerie Storage Box with 24 Compartments"
+
+
+async def test_a_robot_check_even_in_the_persons_browser_is_reported(stores):
+    with pytest.raises(ImportProblem) as problem:
+        await _through_browser("https://www.amazon.eg/dp/B0H8QVNW89", lambda item: (200, CAPTCHA))
+    assert problem.value.reason == "browser_blocked"
+
+
+async def test_browser_import_of_noon_asks_for_the_catalogue_in_each_language(stores):
+    url = "https://www.noon.com/egypt-en/iphone-17-mist-blue/N70386260V/p/?o=fe026a2b935e413b"
+
+    def answer(item):
+        locale = item["headers"].get("x-locale")
+        if "/_svc/catalog/api/v3/u/" not in item["url"]:
+            return 404, ""
+        product = NOON_AR if locale == "ar-eg" else (NOON_BLACK if "N70386261V" in item["url"] else NOON_PRODUCT)
+        return 200, json.dumps({"product": product})
+
+    result, asked = await _through_browser(url, answer)
+    assert {item["headers"]["x-locale"] for item in asked} == {"en-eg", "ar-eg"}
+    assert not any("/egypt-en/" in item["url"] for item in asked)  # the catalogue answered: no page needed
+    assert [(v["sku"], v["price"], v["quantity"]) for v in result["variants"]] == [
+        ("N70386260V-1", "89800.00", 1), ("N70386261V-1", "80000.00", 4), ("N70386261V-2", "88500.00", 0)]
+    assert result["name_ar"].startswith("ابل ايفون")
+
+
+def _bundle(url, pages=(), gz=True):
+    raw = json.dumps({"url": url, "pages": list(pages)}).encode()
+    return ("pages.json.gz", gzip.compress(raw) if gz else raw, "application/gzip" if gz else "application/json")
+
+
+@needs_db
+async def test_pages_endpoint_runs_the_rounds_and_creates_only_the_dealer(api):
+    url = "https://www.amazon.eg/dp/B0H8QVNW89"
+    pages: list[dict] = []
+    for _ in range(5):
+        response = await api.client.post("/api/v1/product-import/pages", files={"bundle": _bundle(url, pages)})
+        assert response.status_code == 200, response.text
+        data = response.json()
+        if "need" not in data:
+            break
+        for item in data["need"]:
+            status, text = _amazon_answer(item)
+            pages.append({"key": item["key"], "status": status, "text": text, "cookies": item["cookies"]})
+    assert data["name"] == "Lingerie Storage Box with 24 Compartments" and len(data["variants"]) == 2
+    assert data["merchant"]["name"] == "Amazon" and data["merchant"]["merchant_type"] == "dealer"
+    plain = await api.client.post("/api/v1/product-import/pages", files={"bundle": _bundle(url, pages, gz=False)})
+    assert plain.status_code == 200 and plain.json()["name"] == data["name"]  # a browser that cannot compress
+    big = [{**page, "text": page["text"] + "<!--" + "x" * 3_000_000 + "-->"} for page in pages]  # real pages are megabytes
+    large = await api.client.post("/api/v1/product-import/pages", files={"bundle": _bundle(url, big, gz=False)})
+    assert large.status_code == 200 and large.json()["name"] == data["name"], large.text[:300]
+    bad = await api.client.post("/api/v1/product-import/pages", files={"bundle": ("x.gz", b"\x1f\x8bnot gzip", "application/gzip")})
+    assert bad.status_code == 422
+    elsewhere = await api.client.post("/api/v1/product-import/pages", files={"bundle": _bundle("https://example.com/item/1")})
+    assert elsewhere.status_code == 422 and elsewhere.json()["detail"]["reason"] == "unsupported_url"

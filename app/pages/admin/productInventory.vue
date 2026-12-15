@@ -7,9 +7,10 @@
  * "Send to website" (Add product only) saves the product and sends it to the website as one action with one combined toast.
  * Every save, edit and delete ends with a 5-second toast and an audit line (composables/useActionToast.ts).
  * "Import from link" reads a product from an Amazon, Noon or Jumia link and opens Add product filled in with it
- * (ProductImportDialog); the product is created only when the user saves it there.
+ * (ProductImportDialog); the product is created only when the user saves it there. A store that refuses our server is
+ * imported through the person's browser: the "Send to AI Warehouse" bookmark on the product page calls this page.
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { Link2, LoaderCircle, PackagePlus, Pencil, Trash2 } from '@lucide/vue'
 import AdminShell from '~/components/AdminShell.vue'
@@ -27,6 +28,7 @@ import { useMerchantsStore } from '~/stores/merchants'
 import { useProductDraftStore, type ImportInfo, type SaveJob } from '~/stores/productDraft'
 import type { Draft } from '~/utils/inventoryDraft'
 import { canManageInventory } from '~/utils/access'
+import { isStoreOrigin, type BrowserJob } from '~/utils/browserImport'
 
 useSeoMeta({ title: 'Product inventory — AI Warehouse', description: 'Add and manage products with their variants, merchant SKUs, photos and videos.' })
 
@@ -55,6 +57,24 @@ const open = (kind: 'edit', product: AdminProduct) => inventory.open({ kind, pro
 /** Import from a link: the dialog reads the store page, then Add product opens with what it found. */
 const importing = ref(false)
 const merchants = useMerchantsStore()
+/** "Send to AI Warehouse" (utils/browserImport.ts): the bookmark on a store's product page says hello until it is
+ *  answered; the import dialog then reads the product through it. A bookmark that opened this tab adds ?import=browser. */
+const browserJob = shallowRef<BrowserJob | null>(null)
+const startInBrowser = ref(false)
+function onStoreMessage(event: MessageEvent) {
+  const data = event.data
+  if (!canManage.value || data?.type !== 'aiwh:hello' || !isStoreOrigin(event.origin) || typeof data.url !== 'string' || !event.source) return
+  ;(event.source as WindowProxy).postMessage({ type: 'aiwh:ready', text: t('browserImportHelperReading') }, event.origin)
+  if (browserJob.value?.run === data.run) return
+  browserJob.value = { source: event.source, origin: event.origin, url: data.url, run: String(data.run) }
+  importing.value = true
+}
+watch(importing, open => {
+  if (!open) {
+    browserJob.value = null
+    startInBrowser.value = false
+  }
+})
 async function onImported(draft: Draft, info: ImportInfo) {
   importing.value = false
   await merchants.load(true) // the store's dealer may have just been added
@@ -119,7 +139,16 @@ async function removeProduct(product: AdminProduct) {
   }
 }
 
-onMounted(() => { currentUser.load().catch(() => undefined) })
+const route = useRoute()
+onMounted(() => {
+  currentUser.load().catch(() => undefined)
+  window.addEventListener('message', onStoreMessage)
+  if (route.query.import === 'browser') {
+    startInBrowser.value = importing.value = true
+    void navigateTo({ query: { ...route.query, import: undefined } }, { replace: true })
+  }
+})
+onBeforeUnmount(() => window.removeEventListener('message', onStoreMessage))
 </script>
 
 <template>
@@ -151,7 +180,7 @@ onMounted(() => { currentUser.load().catch(() => undefined) })
       </template>
     </ProductCatalogList>
 
-    <ProductImportDialog v-if="canManage && importing" @close="importing = false" @imported="onImported" />
+    <ProductImportDialog v-if="canManage && importing" :browser-job="browserJob" :start-in-browser="startInBrowser" @close="importing = false" @imported="onImported" />
     <template v-if="canManage && panel">
       <ProductInventoryModal v-if="panel.kind === 'add'" @close="closePanel" @submitted="onSubmitted" @open-existing="openExisting" />
       <ProductInventoryModal

@@ -71,7 +71,12 @@ async def load_product(http: httpx.AsyncClient, path: str, language: str, countr
         found = find_dict(data, _is_product)
         if found:
             return found
-    except (ImportProblem, ValueError):
+    except ImportProblem as problem:
+        if problem.reason == "not_captured":  # from the browser: the catalogue data first, the page only if that fails
+            if language == "en":
+                raise
+            return None
+    except ValueError:
         pass
     country_name = next((name for name, code in _COUNTRIES.items() if code == country), "egypt")
     try:

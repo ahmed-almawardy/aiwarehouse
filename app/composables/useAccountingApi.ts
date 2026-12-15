@@ -2,6 +2,7 @@
 import { ApiError } from '../utils/apiError'
 import type { CalcSettings, ColumnType, MatchRule } from '../utils/accounting'
 import { useAdminApi } from './useAdminApi'
+import { friendlyError } from '../utils/friendlyError'
 
 export interface AccountingColumn {
   id: string
@@ -104,7 +105,7 @@ export function useAccountingApi() {
       if (!response.ok) {
         const body = await response.json().catch(() => ({}))
         const detail = body?.detail
-        throw new ApiError(typeof detail === 'string' ? detail : detail?.message || `Download failed (${response.status})`, { status: response.status, detail })
+        throw new ApiError(friendlyError(response.status, typeof detail === 'string' ? detail : detail?.message || `Download failed (${response.status})`), { status: response.status, detail })
       }
       const name = decodeURIComponent(/filename\*=UTF-8''([^;]+)/.exec(response.headers.get('content-disposition') || '')?.[1] || fallbackName)
       const url = URL.createObjectURL(await response.blob())

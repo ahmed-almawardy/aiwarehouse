@@ -157,7 +157,8 @@ async function handleCreate(value: string) {
     const created = await createOption(name)
 
     if (!created?.id || !created.label) {
-      throw new Error('The created item did not return a valid ID and name.')
+      console.warn('[AI Warehouse] the created item came back without an id and name', created)
+      throw new Error(t('autocompleteCreateFailed'))
     }
 
     model.value = created.label

@@ -18,9 +18,9 @@ from PIL import Image
 from . import amazon, jumia, noon
 from .colors import hex_from_name, hex_from_photo
 from .listing import MAX_PHOTOS, ImportedVariant, Listing
-from .web import MEDIA_HOSTS, ImportProblem, client, open_stream, source_of
+from .web import MEDIA_HOSTS, CapturedPages, ImportProblem, client, open_stream, source_of
 
-__all__ = ["ImportProblem", "import_listing", "fetch_photo", "open_video", "MERCHANTS"]
+__all__ = ["ImportProblem", "import_listing", "import_captured", "fetch_photo", "open_video", "MERCHANTS"]
 
 SCRAPERS = {"amazon": amazon.scrape, "noon": noon.scrape, "jumia": jumia.scrape}
 #: The dealer each store is saved under (merchant type "dealer").
@@ -50,6 +50,39 @@ async def import_listing(url: str) -> dict:
             await asyncio.wait_for(swatches(listing, http, colours), SWATCH_SECONDS)
         except asyncio.TimeoutError:
             pass  # the colours not named in time are left for the user to pick
+    return result(listing, colours)
+
+
+#: Pages one round asks the browser for (Amazon: the product's variants, up to 50).
+MAX_NEED = 60
+
+
+async def import_captured(url: str, pages: dict[str, dict]) -> dict:
+    """Import from pages the person's browser fetched ("Send to AI Warehouse"). The same store readers run on them:
+    while a page they need is missing, the answer is ``{"need": [...]}`` (what the browser should fetch next); then the
+    result is the same as ``import_listing``'s. Photos and the colour swatches still come from the stores' image hosts."""
+    url = (url or "").strip()
+    source = source_of(url)
+    if not source:
+        raise ImportProblem("unsupported_url", "Paste a product link from Amazon, Noon or Jumia.")
+    captured = CapturedPages(pages)
+    try:
+        listing = await asyncio.wait_for(SCRAPERS[source](url, captured), TOTAL_SECONDS)
+    except ImportProblem as problem:
+        if captured.missing:
+            return {"need": list(captured.missing.values())[:MAX_NEED]}
+        if problem.reason == "store_blocked":  # even the person's own browser, with their cookies, got the robot check
+            raise ImportProblem("browser_blocked", "The store asked the browser to confirm that a person is visiting.", 422) from problem
+        raise
+    if captured.missing:
+        return {"need": list(captured.missing.values())[:MAX_NEED]}
+    complete(listing)
+    colours: dict[str, str | None] = {}
+    async with client() as http:
+        try:
+            await asyncio.wait_for(swatches(listing, http, colours), SWATCH_SECONDS)
+        except asyncio.TimeoutError:
+            pass
     return result(listing, colours)
 
 

@@ -1,4 +1,5 @@
 import { ApiError } from './apiError'
+import { friendlyError, say } from './friendlyError'
 export interface WebSocketRpcEvent {
   type: string
   [key: string]: unknown
@@ -87,7 +88,8 @@ export function createWebSocketRpc(
           clearTimeout(command.timer)
           pending.delete(commandId)
           if (event.type === 'command_error') {
-            command.reject(new ApiError(typeof event.message === 'string' ? event.message : 'WebSocket command failed', { detail: event.detail }))
+            const status = typeof event.status === 'number' ? event.status : 400
+            command.reject(new ApiError(friendlyError(status, typeof event.message === 'string' ? event.message : 'WebSocket command failed'), { status, detail: event.detail }))
           } else {
             command.resolve(event.type === 'command_result' ? event.result : event)
           }
@@ -104,7 +106,7 @@ export function createWebSocketRpc(
       resolveReady = null
       rejectReady = null
       readyPromise = null
-      rejectPending('Realtime connection was interrupted. Please retry.')
+      rejectPending(say('err_live'))
       if (!stopped && closeEvent.code !== 4401 && closeEvent.code !== 4403) {
         reconnectTimer = setTimeout(open, 1800)
       }
@@ -115,19 +117,20 @@ export function createWebSocketRpc(
     if (ready && socket?.readyState === WebSocket.OPEN) return
     open()
     await makeReadyPromise()
-    if (!ready || socket?.readyState !== WebSocket.OPEN) throw new Error('Realtime connection is not ready.')
+    if (!ready || socket?.readyState !== WebSocket.OPEN) throw new Error(say('err_live'))
   }
 
   return {
     async request<T>(type: string, payload: Record<string, unknown> = {}, timeoutMs = 120_000): Promise<T> {
       if (!type.trim()) throw new Error('A WebSocket command type is required.')
       await waitUntilReady()
-      if (!socket || socket.readyState !== WebSocket.OPEN) throw new Error('Realtime connection is unavailable.')
+      if (!socket || socket.readyState !== WebSocket.OPEN) throw new Error(say('err_live'))
       const commandId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`
       return new Promise<T>((resolve, reject) => {
         const timer = setTimeout(() => {
           pending.delete(commandId)
-          reject(new Error(`Realtime command timed out: ${type}`))
+          console.warn('[AI Warehouse] live command timed out:', type)
+          reject(new Error(say('err_slow')))
         }, timeoutMs)
         pending.set(commandId, { resolve: value => resolve(value as T), reject, timer })
         try {
@@ -135,7 +138,8 @@ export function createWebSocketRpc(
         } catch (cause) {
           clearTimeout(timer)
           pending.delete(commandId)
-          reject(cause instanceof Error ? cause : new Error(String(cause)))
+          console.warn('[AI Warehouse] live command could not be sent:', cause)
+          reject(new Error(say('err_live')))
         }
       })
     },

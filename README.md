@@ -195,13 +195,25 @@ quantity ("Only 3 left" → 3) and SKU. Nothing is created until the user presse
 - The API server fetches the store pages, so it needs outbound HTTPS to `www.amazon.eg`, `www.noon.com`, `www.jumia.com.eg`
   and their media hosts (`m.media-amazon.com`, `f.nooncdn.com`, `eg.jumia.is`). No other host can be reached through the
   importer, including on redirects.
-- Stores change their pages and sometimes refuse server requests (Amazon may show a captcha to data-centre IPs). The dialog then
-  says so; anything the importer cannot read is left empty for the user to fill in.
+- Stores change their pages and sometimes refuse server requests. Anything the importer cannot read is left empty for the user
+  to fill in.
+- Store pages are fetched with Chrome's fingerprint (`curl_cffi`, in `backend/requirements.txt`). Rebuild the API image after
+  updating (`docker compose build api`). Without it the import falls back to a plain client, which Amazon and Noon block or
+  stall, and the API log says so ("curl_cffi is not installed"). `docker-compose.dev.yml` (code mounted into an older image)
+  installs it when the API container starts.
+- **Works on your computer, not on the server?** The stores treat cloud servers (AWS, Google Cloud, …) as robots: Amazon shows
+  a robot check and Noon does not answer, while the same link works from a home or office connection. It is the server's
+  address, not the domain, origin or headers. Check the server with
+  `docker compose exec api python scripts/check_store_access.py` (add a product link to try it too).
+  When a store refuses the server, the dialog offers **Import from your browser**: drag **Send to AI Warehouse** to the
+  bookmarks bar once, open the product page, and click it there. Your browser reads the page and sends it to AI Warehouse
+  (`POST /api/v1/product-import/pages`); the same readers run on it. Nothing is bypassed: a robot check on the store page is
+  done by you.
 - The merchant is a dealer named after the store (**Amazon**, **Noon**, **Jumia**). If a merchant with that name already exists,
   it is used and made an active dealer.
 - Code: `backend/app/services/product_import/` (one reader per store), `backend/app/api/product_import.py`,
-  `app/components/ProductImportDialog.vue`, `app/utils/productImport.ts`. Tests: `backend/tests/test_product_import.py`
-  (sample pages, no network) and `tests/e2e/import-from-link.spec.ts`.
+  `app/components/ProductImportDialog.vue`, `app/utils/productImport.ts`, `app/utils/browserImport.ts`. Tests: `backend/tests/test_product_import.py`
+  (sample pages, no network), `tests/e2e/import-from-link.spec.ts` and `tests/e2e/import-from-browser.spec.ts`.
 
 ## Important notes
 

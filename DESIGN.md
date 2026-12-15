@@ -71,8 +71,18 @@ Page-specific styles go in the component's `<style scoped>`.
   - The user pastes an Amazon Egypt, Noon or Jumia Egypt product link. The store chip lights up as the link is typed; any
     other link is refused in the browser. The API (`POST /api/v1/product-import`) reads the product, every variant
     (colour, price, quantity, SKU), the Arabic and English titles and descriptions, photos and MP4 videos.
-  - Photos and videos are downloaded through `GET /api/v1/product-import/media` (the stores' media hosts only), with a
-    "{done} of {total}" progress bar. One that fails is skipped and counted in the dialog's note.
+  - Photos and videos are downloaded through `GET /api/v1/product-import/media` (the stores' media hosts only), else straight
+    from the store's image host when it allows that, with a "{done} of {total}" progress bar. One that fails is skipped and
+    counted in the dialog's note.
+  - **Import from your browser** (`utils/browserImport.ts`): when a store refuses the server (a robot check or no answer, common
+    for cloud servers), the dialog opens a two-step section: drag the **Send to AI Warehouse** bookmark to the bookmarks bar
+    once, then **Open the product page** and click the bookmark there. The person's browser fetches the store pages the API
+    asks for (`POST /api/v1/product-import/pages`, rounds until the product is read) and the same readers run on them.
+    - The bookmark fetches only the store's own product pages, first without the person's store cookies (with them only for
+      a page that was refused), and talks only to AI Warehouse; the app listens only to the three stores' https sites.
+    - A store page that AI Warehouse did not open opens AI Warehouse itself (`?import=browser`); another admin page goes to
+      Product inventory (`plugins/browser-import.client.ts`). A small status box on the store page says what is happening.
+    - Nothing is bypassed: if the store asks the person to confirm they are a person, they do it on the store page.
   - Then **Add product** opens filled in (`productDraft.loadImported`). Nothing is saved until the user presses **Add product** or
     **Send to website**. A note at the top names the store, links to the page, and lists what the page did not show. Those
     fields are already marked as errors, so the user sees what is left.
@@ -98,6 +108,15 @@ Page-specific styles go in the component's `<style scoped>`.
   Every save, edit, delete, stock-in, withdrawal and send-to-website ends with `useActionToast().done(kind, values)`
   (`composables/useActionToast.ts`): the title says what happened and a short audit line under it says who did it and when
   (the same actor the audit triggers store). Don't add inline success notices next to it.
+- **Words a person reads** (every label, hint and error, in both languages) are plain and beginner friendly:
+  - No technical words: no HTTP, API, server, database, SQL, FIFO, ID, captcha or "batch". Say "variant", "product code (SKU)",
+    "number", "connection". `scripts/check-frontend-regressions.mjs` fails on these.
+  - An error says what happened and what to do next ("Check your internet connection and try again").
+  - Every failure from the server goes through `utils/friendlyError.ts`:
+    - A server message a person can meet is translated (`SERVER_MESSAGES` → `i18n/errors.ts`).
+    - Anything else gets the plain message of its kind (signed out, not allowed, not found, too big, too many tries, our side).
+    - The technical text goes to the browser console only. The import dialog keeps it under a collapsed "Details for support".
+  - Arabic is the app's Egyptian Arabic with correct grammar: «نوع» is masculine (نوع جديد), and «أنواع» keeps its hamza.
 - **Icons:** `@lucide/vue` only, at 14–18px. Use `class="rtl-flip"` on icons that point a direction (see §5).
 - **Shared building blocks:** `EntityAutocomplete`, `HoverBarChart` (bar charts), `LazyDonutChart`, `AnimatedNumber` (KPI values),
   `v-reveal` (`utils/reveal.ts`), `ProductCatalogList` (the read-only catalogue; pages add actions through its slots).
