@@ -67,6 +67,10 @@ Page-specific styles go in the component's `<style scoped>`.
   - It saves the product exactly like **Add product** (dialog closes at once, saved in the background); the page then calls
     `POST /api/v1/products/{id}/send-to-website`, which stores a `product.sent_to_website` notification for every active Admin/Dev
     (the bell in `AdminShell`). That endpoint is where a real website publish call goes once one exists.
+- **Add product tabs** (`ProductInventoryModal.vue`): **Product**, one tab per variant (its photo or colour and its number) and **Add
+  variant** sit in rows of up to 7 (4 on a phone); more go to a new row below, and past three rows the strip scrolls. Each tab has a
+  soft shadow (stronger and tinted when active or missing something) and room around it, so its whole border shows; a variant with
+  something missing gets a small warning badge on its corner.
 - **Import from link** (Product inventory, Admin/Dev): a button beside **Add product** opens `ProductImportDialog.vue`.
   - The user pastes an Amazon Egypt, Noon or Jumia Egypt product link. The store chip lights up as the link is typed; any
     other link is refused in the browser. The API (`POST /api/v1/product-import`) reads the product, every variant

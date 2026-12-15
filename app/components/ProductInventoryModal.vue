@@ -272,7 +272,7 @@ onBeforeUnmount(() => {
         >
           <img v-if="coverOf(variant)" :src="coverOf(variant)!" alt="">
           <span v-else class="inv-chip-swatch" :style="{ backgroundColor: variant.colorHex || 'var(--panel-3)' }" />
-          <span class="inv-chip-label">{{ store.draft.active === variant.key ? `${t('invVariant')} ${index + 1}` : index + 1 }}</span>
+          <span class="inv-chip-label">{{ index + 1 }}</span>
           <TriangleAlert v-if="store.scopeInvalid(variant.key)" :size="12" class="inv-chip-alert" />
         </button>
         </div>
@@ -515,28 +515,33 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .inv-backdrop { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: 16px; background: var(--scrim); backdrop-filter: blur(3px); }
-.inv-modal { width: min(760px, 100%); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--panel); color: var(--text); box-shadow: var(--shadow); animation: inv-pop var(--dur-base) var(--ease-out); }
+.inv-modal { width: min(820px, 100%); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--panel); color: var(--text); box-shadow: var(--shadow); animation: inv-pop var(--dur-base) var(--ease-out); }
 .inv-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 20px 22px 14px; }
 .inv-header p { margin: 0 0 2px; color: var(--muted); font-size: 12.5px; }
 .inv-header h2 { margin: 0; font-size: 19px; }
 .inv-header-actions { display: flex; align-items: center; gap: 10px; flex: none; }
 .inv-header .inv-outline { height: 34px; padding-inline: 12px; font-size: 13px; } /* same height as the close button beside it */
 
-.inv-tablist { display: flex; align-items: center; gap: 8px; }
-.inv-tabs { display: flex; align-items: center; gap: 8px; padding: 0 22px 12px; overflow-x: auto; border-bottom: 1px solid var(--line); scrollbar-width: thin; }
-.inv-tab, .inv-chip { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 38px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--muted); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; transition: border-color var(--dur-fast), background var(--dur-fast), color var(--dur-fast); }
-.inv-tab { padding-inline: 13px; }
+/* Tabs in rows of up to 7 (a new row below for more); room around them so borders, corners and shadows show in full. */
+.inv-tabs { flex: none; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 9px 8px; max-height: 196px; padding: 7px 22px 14px; overflow-y: auto; border-bottom: 1px solid var(--line); scrollbar-width: thin; }
+.inv-tablist { display: contents; } /* its tabs and Add variant share the rows */
+.inv-tab, .inv-chip { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 0; height: 40px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--muted); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; box-shadow: 0 1px 2px rgb(0 0 0 / .08), 0 3px 8px rgb(0 0 0 / .07); transition: border-color var(--dur-fast), background var(--dur-fast), color var(--dur-fast), box-shadow var(--dur-fast), transform var(--dur-fast); }
+.inv-tabs .inv-tab, .inv-tabs .inv-chip { width: 100%; padding-inline: 8px; }
+.inv-tab:hover:not(:disabled), .inv-chip:hover { box-shadow: 0 2px 4px rgb(0 0 0 / .1), 0 6px 14px rgb(0 0 0 / .1); transform: translateY(-1px); }
+.inv-tab.active, .inv-chip.active { box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 28%, transparent); }
+.inv-tab.invalid, .inv-chip.invalid { box-shadow: 0 3px 10px color-mix(in srgb, var(--danger) 18%, transparent); }
+.inv-tab { padding-inline: 13px; white-space: nowrap; overflow: hidden; }
 .inv-tab:hover:not(:disabled), .inv-chip:hover { border-color: var(--accent-border); color: var(--text); }
 .inv-tab.active, .inv-chip.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
 .inv-tab.invalid, .inv-chip.invalid { border-color: var(--danger); background: var(--danger-soft); }
-.inv-tab-add { border-style: dashed; color: var(--accent-text); }
+.inv-tab-add { gap: 5px; border-style: dashed; color: var(--accent-text); font-size: 12.5px; }
 .inv-tab-add.locked { border-style: solid; background: var(--panel-3); color: var(--muted-2); cursor: not-allowed; }
 .inv-tab-add.needed { border-color: var(--danger); color: var(--danger); }
 .inv-tab:disabled { opacity: .5; cursor: not-allowed; }
-.inv-chip { position: relative; padding: 3px; padding-inline-end: 10px; }
+.inv-tabs .inv-chip { position: relative; justify-content: flex-start; padding: 4px; padding-inline-end: 8px; }
 .inv-chip img, .inv-chip-swatch { width: 30px; height: 30px; flex: none; border-radius: 7px; object-fit: cover; border: 1px solid var(--line); }
-.inv-chip-label { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.inv-chip-alert { color: var(--danger); }
+.inv-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.inv-chip-alert { position: absolute; top: -6px; inset-inline-end: -6px; box-sizing: content-box; padding: 2px; border-radius: 50%; background: var(--panel); color: var(--danger); box-shadow: 0 1px 3px rgb(0 0 0 / .15); } /* a corner badge: the label keeps its room */
 
 .inv-form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .inv-body { display: grid; align-content: start; gap: 16px; flex: 1; min-height: 0; padding: 18px 22px 20px; overflow-y: auto; }
@@ -647,7 +652,7 @@ onBeforeUnmount(() => {
   .inv-backdrop { padding: 0; align-items: end; }
   .inv-modal { max-height: 100dvh; border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
   .inv-header, .inv-body { padding-inline: 16px; }
-  .inv-tabs { padding-inline: 16px; }
+  .inv-tabs { grid-template-columns: repeat(4, minmax(0, 1fr)); padding-inline: 16px; }
   .inv-grid { grid-template-columns: 1fr; }
   .inv-sku-entry { grid-template-columns: 1fr; }
   .inv-sku-actions { justify-content: flex-end; }
