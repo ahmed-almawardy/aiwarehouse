@@ -67,6 +67,16 @@ Page-specific styles go in the component's `<style scoped>`.
   - It saves the product exactly like **Add product** (dialog closes at once, saved in the background); the page then calls
     `POST /api/v1/products/{id}/send-to-website`, which stores a `product.sent_to_website` notification for every active Admin/Dev
     (the bell in `AdminShell`). That endpoint is where a real website publish call goes once one exists.
+- **Prepare to stock-out** (تحرير الطلبية للصرف, `StockOutOrderDialog.vue`, Admin/Dev): a button before **Edit product** in a product's
+  details (disabled when nothing is in stock). The dialog lists the variants with units available; ticking one opens a quantity
+  (1 to what is available), saved with ✓ or Enter into a label with edit and remove buttons (like the merchant codes).
+  - Prices come from `POST /api/v1/products/{id}/stock-out-order/plan`: each variant's oldest stock row first (`created_at`), at
+    that row's price; when it is not enough the rest comes from the next row, and the dialog lists each part ("3 at 100, then
+    2 at 120"). Units older than the stock rows are priced at the variant's price ("earlier stock").
+  - The files show each variant's cover photo, shrunk to a small-medium thumbnail (13 mm in the PDF, 56 px in Excel), on its
+    first row only.
+  - **Export** (PDF / Excel, in the page's language, named after the product) and **Stock out** (to the merchant chosen in
+    "Stock out to", one withdrawal per stock row at its price, all or nothing) use the same plan.
 - **Add product tabs** (`ProductInventoryModal.vue`): **Product**, one tab per variant (its photo or colour and its number) and **Add
   variant** sit in rows of up to 7 (4 on a phone); more go to a new row below, and past three rows the strip scrolls. Each tab has a
   soft shadow (stronger and tinted when active or missing something) and room around it, so its whole border shows; a variant with

@@ -7,7 +7,8 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
-import { LoaderCircle, PackagePlus, Pencil, Trash2 } from '@lucide/vue'
+import { LoaderCircle, PackageMinus, PackagePlus, Pencil, Trash2 } from '@lucide/vue'
+import StockOutOrderDialog from '~/components/StockOutOrderDialog.vue'
 import AdminShell from '~/components/AdminShell.vue'
 import ProductCatalogList from '~/components/ProductCatalogList.vue'
 import ProductInventoryModal from '~/components/ProductInventoryModal.vue'
@@ -31,6 +32,14 @@ const productDraft = useProductDraftStore()
 const { panel, notice, saving } = storeToRefs(inventory)
 const list = ref<InstanceType<typeof ProductCatalogList> | null>(null)
 const canManage = computed(() => canManageInventory(currentUser.role.value))
+/** Prepare to stock-out: the product whose order is open; a product with no units available cannot open it. */
+const ordering = ref<AdminProduct | null>(null)
+const hasStock = (product: AdminProduct) => product.product_props.some(variant => (variant.unassigned_quantity ?? variant.quantity) > 0)
+function onOrdered(product: AdminProduct) {
+  ordering.value = null
+  if (product) list.value?.replaceProduct(product)
+  else void list.value?.reload()
+}
 const pageError = ref('')
 
 const savingText = computed(() => t('invSavingInBackground')
@@ -95,6 +104,15 @@ onMounted(() => { currentUser.load().catch(() => undefined) })
 
       <template #product-actions="{ product }">
         <template v-if="canManage">
+          <button
+            type="button"
+            class="product-edit-button product-order-button"
+            :disabled="!hasStock(product)"
+            :title="hasStock(product) ? undefined : t('orderNothing')"
+            @click="ordering = product"
+          >
+            <PackageMinus :size="14" />{{ t('orderButton') }}
+          </button>
           <button type="button" class="product-edit-button" @click="open('edit', product)">
             <Pencil :size="14" />{{ t('editProductAction') }}
           </button>
@@ -105,6 +123,7 @@ onMounted(() => { currentUser.load().catch(() => undefined) })
       </template>
     </ProductCatalogList>
 
+    <StockOutOrderDialog v-if="canManage && ordering" :product="ordering" @close="ordering = null" @done="onOrdered" />
     <template v-if="canManage && panel">
       <ProductInventoryModal v-if="panel.kind === 'add'" @close="closePanel" @submitted="onSubmitted" @open-existing="openExisting" />
       <ProductInventoryModal
@@ -187,6 +206,11 @@ onMounted(() => { currentUser.load().catch(() => undefined) })
 
 .product-delete-button:hover {
   background: var(--danger-soft);
+}
+
+.product-order-button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
 }
 
 </style>

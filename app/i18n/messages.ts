@@ -1,5 +1,6 @@
 import { accountingMessages } from './accounting'
 import { productImportMessages } from './productImport'
+import { stockOutOrderMessages } from './stockOutOrder'
 import { errorMessages } from './errors'
 import { authMessages } from './auth'
 
@@ -99,6 +100,7 @@ export const messages: Record<AppLocale, Record<string, string>> = {
     albumOpen: 'افتح الألبوم', albumPlay: 'شغّل الفيديو',
     ...accountingMessages.ar,
     ...productImportMessages.ar,
+    ...stockOutOrderMessages.ar,
     ...errorMessages.ar,
     ...authMessages.ar,
   },
@@ -186,6 +188,7 @@ export const messages: Record<AppLocale, Record<string, string>> = {
     albumOpen: 'Open album', albumPlay: 'Play video',
     ...accountingMessages.en,
     ...productImportMessages.en,
+    ...stockOutOrderMessages.en,
     ...errorMessages.en,
     ...authMessages.en,
   },

@@ -47,8 +47,12 @@ async def withdraw_batch(
     receipt_id=None,
     note: str | None = None,
     actor_user_id=None,
+    unit_price: Decimal | None = None,
 ) -> dict:
-    """Send ``quantity`` units (default: every available unit) of one batch to a merchant."""
+    """Send ``quantity`` units (default: every available unit) of one batch to a merchant.
+
+    ``unit_price``: what the units cost (a stock-out order prices each stock row at its own price); default the variant's.
+    """
     product = await db.scalar(select(Product).where(Product.id == _uuid(product_id, "product")).with_for_update())
     if product is None:
         raise LookupError("Product not found.")
@@ -98,7 +102,7 @@ async def withdraw_batch(
     except (TypeError, ValueError):
         actor = None
     text = (note or "").strip()[:1000] or None
-    price = Decimal(prop.price or 0)
+    price = Decimal(prop.price or 0) if unit_price is None else Decimal(unit_price)
     ledger = StockMovement(
         product_id=product.id, product_prop_id=prop.id, merchant_id=merchant.id,
         quantity_delta=-quantity, quantity_before=batch_before, quantity_after=prop.quantity,

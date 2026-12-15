@@ -10,7 +10,7 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.store.postgres.aio import AsyncPostgresStore
 
 from app.agents.product_graph import build_product_graph
-from app.api import admin, auth, chat, memory, products, product_import, dev_assistant, internal_chat, withdrawals, receipts, batch_copies, accounting
+from app.api import admin, auth, chat, memory, products, product_import, dev_assistant, internal_chat, withdrawals, receipts, batch_copies, accounting, stock_out_orders
 from app.core.config import settings
 from app.db.session import engine
 from app.models import *  # noqa: F403 - register ORM tables with SQLAlchemy metadata
@@ -121,6 +121,7 @@ app.include_router(memory.router)
 app.include_router(products.router)
 app.include_router(product_import.router)
 app.include_router(withdrawals.router)
+app.include_router(stock_out_orders.router)
 app.include_router(receipts.router)
 app.include_router(accounting.router)
 app.include_router(batch_copies.router)

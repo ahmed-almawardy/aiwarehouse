@@ -282,6 +282,17 @@ export interface MerchantReceiptsResponse {
   has_more: boolean
   totals: Array<{ currency: string; receipts: number; quantity: number; amount: string; remaining: number }>
 }
+/** A stock-out order (Prepare to stock-out): each variant's quantity, from its oldest stock first, each stock at its price. */
+export interface StockOutOrderItem { product_prop_id: string; quantity: number }
+export interface StockOutPart { receipt_id: string | null; received_at: string | null; quantity: number; unit_price: string; total: string }
+export interface StockOutPlanLine {
+  product_prop_id: string; color_name: string; color_hex: string; sku: string | null; quantity: number; available: number
+  currency: string; parts: StockOutPart[]; split: boolean; total: string
+}
+export interface StockOutPlan {
+  product_id: string; product_name: string; product_name_ar: string | null; merchant_id: string | null; merchant_name: string | null
+  lines: StockOutPlanLine[]; totals: Array<{ currency: string; quantity: number; amount: string }>
+}
 /** A product read from an Amazon, Noon or Jumia link (POST /api/v1/product-import). Empty fields were not found on the
  *  page (``skipped`` lists them); photos and videos are store addresses, downloaded through ``importMedia``. */
 export interface ImportedVariantData {
@@ -621,6 +632,30 @@ export function useAdminApi() {
     return realtimeRequest<{ withdrawal: BatchWithdrawal; product: AdminProduct }>('products.withdraw_batch', { product_id: productId, product_prop_id: propId, ...payload })
   }
 
+  /** Prepare to stock-out: the plan (nothing changes), the file (PDF / Excel, named after the product) and the stock-out. */
+  const orderPath = (productId: string) => `/api/v1/products/${encodeURIComponent(productId)}/stock-out-order`
+  function planStockOutOrder(productId: string, body: { items: StockOutOrderItem[]; merchant_id?: string | null }, signal?: AbortSignal) {
+    return request<StockOutPlan>(`${orderPath(productId)}/plan`, { method: 'POST', body: JSON.stringify(body), signal })
+  }
+  function stockOutOrder(productId: string, body: { items: StockOutOrderItem[]; merchant_id: string }) {
+    return request<{ plan: StockOutPlan; withdrawals: BatchWithdrawal[]; product: AdminProduct }>(orderPath(productId), { method: 'POST', body: JSON.stringify(body) })
+  }
+  async function exportStockOutOrder(productId: string, body: { items: StockOutOrderItem[]; merchant_id?: string | null }, format: 'pdf' | 'xlsx', lang: 'ar' | 'en') {
+    const url = apiUrl(`${orderPath(productId)}/export?${new URLSearchParams({ format, lang })}`)
+    let response: Response
+    try {
+      response = await fetch(url, { method: 'POST', credentials: 'include', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    } catch (cause) {
+      throw new ApiError(friendlyError(undefined, `Cannot reach ${url}: ${cause instanceof Error ? cause.message : String(cause)}`))
+    }
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({})) as ErrorBody
+      throw new ApiError(friendlyError(response.status, errorText(data, `HTTP ${response.status}`)), { status: response.status, detail: data.detail })
+    }
+    const named = /filename\*=UTF-8''([^;]+)/i.exec(response.headers.get('content-disposition') ?? '')?.[1]
+    return { blob: await response.blob(), filename: named ? decodeURIComponent(named) : `order.${format}` }
+  }
+
   /** Stock In: add units to one variant from one of its merchants (price defaults to the variant price). */
   function stockInVariant(productId: string, propId: string, payload: { merchant_id: string; quantity: number; unit_price?: string; note?: string }) {
     return realtimeRequest<{ receipt: MerchantReceipt; product: AdminProduct }>('products.stock_in', { product_id: productId, product_prop_id: propId, ...payload })
@@ -703,5 +738,5 @@ export function useAdminApi() {
     }
   }
 
-  return { apiUrl, request, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getDashboardSummary, getProducts, createProduct, createInventoryProduct, importProduct, importFromPages, importMedia, sendProductToWebsite, findProductIdentity, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, copyBatches, withdrawBatch, stockInVariant, getWithdrawals, getReceipts, uploadProductImage, uploadProductBatchImage, uploadProductVideo, uploadProductBatchVideo, deleteProductImage, deleteProductMedia, getVariants, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
+  return { apiUrl, request, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getDashboardSummary, getProducts, createProduct, createInventoryProduct, importProduct, importFromPages, importMedia, sendProductToWebsite, findProductIdentity, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, copyBatches, withdrawBatch, stockInVariant, planStockOutOrder, stockOutOrder, exportStockOutOrder, getWithdrawals, getReceipts, uploadProductImage, uploadProductBatchImage, uploadProductVideo, uploadProductBatchVideo, deleteProductImage, deleteProductMedia, getVariants, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
 }
