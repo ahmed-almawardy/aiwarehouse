@@ -349,7 +349,7 @@ function showVariants(product: { id: string }, page: number) {
         <div v-if="expandedId === product.id" class="product-detail-panel">
           <div class="detail-heading">
             <div>
-              <p class="detail-eyebrow">{{ t('productRecord') }}</p>
+              <p class="detail-eyebrow">{{ t('productRecord') }}<template v-if="product.category"> · {{ product.category === 'Other' ? t('invCategoryOther') : product.category }}</template></p>
               <h3 dir="auto">{{ product.name }}</h3>
             </div>
             <div class="detail-heading-actions">

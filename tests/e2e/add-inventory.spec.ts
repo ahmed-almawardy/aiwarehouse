@@ -38,11 +38,18 @@ async function addSku(page: Page, sku: string, merchant: string) {
   await expect(dialog.locator('.inv-sku-list')).toContainText(sku)
 }
 
+/** Choose a category from the list, or add a new one ("… is new. Add it as a category"). */
+async function pickCategory(page: Page, name: string, label = 'Category *') {
+  await page.getByRole('dialog').getByLabel(label).fill(name)
+  await page.getByRole('option', { name: new RegExp(name) }).first().click()
+}
+
 async function fillProduct(page: Page, name: string, description = 'Added by the e2e suite.') {
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('Title (English) *').fill(name)
   await dialog.getByLabel('Title (Arabic) *').fill(`منتج ${name}`)
   await dialog.getByLabel('Brand (optional)').fill('Samsung')
+  await pickCategory(page, 'Phones')
   await dialog.getByLabel('Description (Arabic) *').fill('اتضاف من اختبارات e2e.')
   await dialog.getByLabel('Description (English) *').fill(description)
   await dialog.locator('.inv-grid .mp-file').setInputFiles(photo(`${name}.png`))
@@ -78,13 +85,14 @@ test('admin adds a product with two variants; the draft (photos included) surviv
   const nameInput = dialog.getByLabel('Title (English) *')
   await expect(nameInput).toBeFocused()
   await expect(nameInput).toHaveAttribute('aria-invalid', 'true')
-  await expect(dialog.locator('.inv-field.invalid, .mp.invalid')).toHaveCount(5) // two titles, two descriptions, photo (the brand is optional)
+  await expect(dialog.locator('.inv-field.invalid, .mp.invalid')).toHaveCount(6) // two titles, category, two descriptions, photo (the brand is optional)
+  await expect(dialog.locator('.inv-category .inv-error')).toHaveText('Choose the product’s category.')
   await expect(dialog.locator('.inv-field.invalid .inv-error').first()).toHaveText('This field is required.')
 
   // "Add variant" is locked until the product is complete.
   await expect(dialog.getByRole('button', { name: 'Add variant' })).toHaveAttribute('aria-disabled', 'true')
   await dialog.getByRole('button', { name: 'Add variant' }).click({ force: true })
-  await expect(dialog.locator('.inv-alert')).toHaveText('Complete the product first (both titles, both descriptions and the photo), then add a variant.')
+  await expect(dialog.locator('.inv-alert')).toHaveText('Complete the product first (both titles, the category, both descriptions and the photo), then add a variant.')
   await expect(dialog.getByRole('tab', { name: 'Variant 1' })).toHaveCount(0)
   await expect(nameInput).toBeFocused()
 
@@ -92,6 +100,8 @@ test('admin adds a product with two variants; the draft (photos included) surviv
   await expect(nameInput).toHaveAttribute('aria-invalid', 'false') // fixed: no longer red
   await dialog.getByLabel('Title (Arabic) *').fill('موبايل e2e')
   await dialog.getByLabel('Brand (optional)').fill('Samsung')
+  await pickCategory(page, `Phones ${stamp}`) // a new category
+  await expect(dialog.locator('.inv-category')).not.toHaveClass(/invalid/)
   await dialog.getByLabel('Description (Arabic) *').fill('موبايل فلاجشيب')
   await dialog.getByLabel('Description (English) *').fill('Flagship phone')
   await dialog.locator('.inv-grid .mp-file').setInputFiles(photo('product.png', PNG_BLUE))
@@ -179,6 +189,7 @@ test('admin adds a product with two variants; the draft (photos included) surviv
   const existing = page.getByRole('dialog')
   await expect(existing.getByRole('heading', { name: 'Edit product' })).toBeVisible()
   await expect(existing.getByLabel('Title (English) *')).toHaveValue(productName)
+  await expect(existing.getByLabel('Category *')).toHaveValue(`Phones ${stamp}`) // kept with the product
   await expect(existing.getByRole('tab', { name: 'Variant 2' })).toBeVisible()
   await existing.getByRole('button', { name: 'Close' }).click()
 })
@@ -503,6 +514,7 @@ test('two different products can be added one after the other', async ({ page })
     await dialog.getByLabel('Title (Arabic) *').fill(`${suffix} عربي`)
     await dialog.getByLabel('Description (Arabic) *').fill(`نسخة ${suffix}`)
     await dialog.getByLabel('Description (English) *').fill(`${suffix} edition.`) // no brand: it is optional
+    await pickCategory(page, 'Phones')
     await dialog.locator('.inv-grid .mp-file').setInputFiles(photo(`${suffix}.png`))
     await dialog.getByRole('button', { name: 'Add variant' }).click()
     await fillVariant(page, {
@@ -576,7 +588,8 @@ test('both catalogue pages fit a 390px phone screen in Arabic (RTL)', async ({ p
   await page.getByRole('button', { name: 'ضيف منتج' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: 'ضيف نوع' }).click({ force: true })
-  await expect(dialog.locator('.inv-alert')).toHaveText('كمّل بيانات المنتج الأول (الاسمين والوصفين والصورة) قبل ما تضيف نوع.')
+  await expect(dialog.locator('.inv-alert')).toHaveText('كمّل بيانات المنتج الأول (الاسمين والفئة والوصفين والصورة) قبل ما تضيف نوع.')
+  await expect(dialog.getByLabel('الفئة *')).toBeVisible()
   await expect(dialog.getByLabel('اسم المنتج بالإنجليزي *')).toBeFocused()
   await expect(dialog.getByLabel('اسم المنتج بالعربي *')).toHaveAttribute('dir', 'rtl')
   await expect(dialog.getByLabel('الماركة (اختياري)')).toBeVisible()

@@ -21,7 +21,7 @@ async function createProduct(page: Page) {
   const merchants = await (await page.request.get(`${API}/api/v1/admin/merchants`)).json()
   const amazon = merchants.items.find((item: { name: string }) => item.name === 'Amazon Egypt')
   const payload = {
-    name: `E2E Acc ${stamp}`, name_ar: `منتج حسابات ${stamp}`, brand: 'Samsung', description_ar: 'منتج اختبار الحسابات', description_en: 'Accounting e2e product', photo_count: 1,
+    name: `E2E Acc ${stamp}`, name_ar: `منتج حسابات ${stamp}`, brand: 'Samsung', category: 'Phones', description_ar: 'منتج اختبار الحسابات', description_en: 'Accounting e2e product', photo_count: 1,
     variants: [{ price: '1000.00', quantity: 5, color_name: 'أسود', color_hex: '#000000', description_ar: '١٢٨ جيجا', description_en: '128 GB', merchant_skus: [{ merchant_id: amazon.id, sku }], photo_count: 1 }],
   }
   const response = await page.request.post(`${API}/api/v1/products/inventory`, {

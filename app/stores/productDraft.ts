@@ -367,6 +367,7 @@ export const useProductDraftStore = defineStore('productDraft', () => {
     job.step = 'product'
     let latest = (await api.updateProduct(productId, {
       name: draft.product.name.trim(), name_ar: draft.product.nameAr.trim(), brand: draft.product.brand.trim(),
+      category: categoryOf(draft.product),
       description_ar: draft.product.descriptionAr.trim(), description_en: draft.product.descriptionEn.trim(),
       ...(draft.product.status ? { status: draft.product.status } : {}),
     })).product

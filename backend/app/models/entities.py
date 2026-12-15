@@ -206,6 +206,11 @@ class Product(Base):
     # Set by hand in Edit product: draft | in_stock | out_of_stock (PRODUCT_STATUSES). New products start
     # as in_stock / out_of_stock from their quantity (initial_product_status).
     status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
+    # Required, never blank (a check constraint); products from before categories existed are under "Other".
+    category: Mapped[str] = mapped_column(
+        String(80), CheckConstraint("trim(category) <> ''", name="ck_products_category_not_blank"),
+        nullable=False, default="Other", server_default="Other", index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     barcodes: Mapped[list["ProductBarcode"]] = relationship(back_populates="product", cascade="all, delete-orphan")

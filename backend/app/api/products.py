@@ -72,6 +72,13 @@ async def list_products(
     return {"items": await serialize_products_priced(db, rows), "limit": limit, "offset": offset}
 
 
+@router.get("/categories")
+async def product_categories(db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin_or_dev)):
+    """The categories in use (suggestions for the Add / Edit product form)."""
+    from app.services.product_categories import list_categories
+    return {"items": await list_categories(db)}
+
+
 @router.get("/identity")
 async def find_product_identity(
     name: str = Query(..., min_length=1, max_length=255),
@@ -292,10 +299,15 @@ async def create_inventory_product(
     if len(variant_photos) != sum(variant.photo_count for variant in data.variants):
         raise HTTPException(status_code=422, detail="Every variant needs at least one photo.")
     await _reject_duplicate(db, data.name, data.brand)
+    from app.services.product_categories import resolve_category
+    try:
+        category = await resolve_category(db, data.category)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=[{"loc": ["body", "category"], "msg": str(exc), "type": "value_error"}]) from exc
 
     await set_audit_actor(db, str(user.id))
     product = Product(
-        name=data.name, name_ar=data.name_ar, brand=data.brand,
+        name=data.name, name_ar=data.name_ar, brand=data.brand, category=category,
         description_ar=data.description_ar, description_en=data.description_en,
         status=initial_product_status(sum(variant.quantity for variant in data.variants)),
     )
@@ -412,7 +424,16 @@ async def update_product(
             await db.rollback()
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    if "category" in changes:
+        from app.services.product_categories import resolve_category
+        try:
+            changes["category"] = await resolve_category(db, changes["category"])
+        except ValueError as exc:
+            await db.rollback()
+            raise HTTPException(status_code=422, detail=[{"loc": ["body", "category"], "msg": str(exc), "type": "value_error"}]) from exc
     for field, value in changes.items():
+        if field == "category":
+            product.category = value
         if field in {"name", "name_ar", "brand", "description_ar", "description_en", "status"}:
             if field in {"brand", "name_ar", "description_ar", "description_en"} and isinstance(value, str):
                 value = value.strip() or None

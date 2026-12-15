@@ -24,7 +24,7 @@ async function createProduct(page: Page) {
     merchant_skus: [{ merchant_id: amazon.id, sku }],
   })
   const payload = {
-    name, name_ar: `طلبية ${stamp}`, brand: 'E2E', description_ar: 'منتج اختبار الصرف', description_en: 'Stock-out order product', photo_count: 1,
+    name, name_ar: `طلبية ${stamp}`, brand: 'E2E', category: 'Phones', description_ar: 'منتج اختبار الصرف', description_en: 'Stock-out order product', photo_count: 1,
     variants: [variant('Black', '#000000', '100.00', 3, `ORD-BLK-${stamp}`), variant('White', '#ffffff', '80.00', 5, `ORD-WHT-${stamp}`)],
   }
   const form = new FormData()

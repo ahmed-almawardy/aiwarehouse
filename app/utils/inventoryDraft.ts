@@ -51,10 +51,14 @@ export interface Variant extends MediaOwner {
 /** Product status chosen in Edit product (a new product's status follows its quantity on the server). */
 export const PRODUCT_STATUSES = ['draft', 'in_stock', 'out_of_stock'] as const
 export type ProductStatus = typeof PRODUCT_STATUSES[number]
-/** name is the English title and nameAr the Arabic one; the brand is optional. */
+/** name is the English title and nameAr the Arabic one; the brand is optional; the category is required. */
 export interface ProductFields extends MediaOwner {
-  name: string; nameAr: string; brand: string; descriptionAr: string; descriptionEn: string; status?: ProductStatus
+  name: string; nameAr: string; brand: string; category: string; descriptionAr: string; descriptionEn: string; status?: ProductStatus
 }
+/** The default category, for products from before categories existed (shown as "أخرى" in Arabic). */
+export const OTHER_CATEGORY = 'Other'
+/** The category as saved: spaces tidied (a draft saved before categories existed has none). */
+export const categoryOf = (product: Pick<ProductFields, 'category'>) => (product.category ?? '').split(/\s+/).filter(Boolean).join(' ')
 export type DescriptionField = 'descriptionAr' | 'descriptionEn'
 export interface Draft { product: ProductFields; variants: Variant[]; active: 'product' | number; nextKey: number }
 export type FieldErrors = Record<string, string>
@@ -132,7 +136,7 @@ function variantFromProp(prop: ProductPropBatch, key: number): Variant {
 export function initialDraft(product: AdminProduct | null): Draft {
   if (!product) {
     return {
-      product: { name: '', nameAr: '', brand: '', descriptionAr: '', descriptionEn: '', ...emptyMedia() },
+      product: { name: '', nameAr: '', brand: '', category: '', descriptionAr: '', descriptionEn: '', ...emptyMedia() },
       variants: [], active: 'product', nextKey: 1,
     }
   }
@@ -142,7 +146,7 @@ export function initialDraft(product: AdminProduct | null): Draft {
   const originals = product.images.filter(image => image.image_type === 'original')
   return {
     product: {
-      name: product.name, nameAr: product.name_ar || '', brand: product.brand || '',
+      name: product.name, nameAr: product.name_ar || '', brand: product.brand || '', category: product.category || OTHER_CATEGORY,
       descriptionAr: descriptionsOf(product).ar, descriptionEn: descriptionsOf(product).en,
       photos: [], videos: [], savedPhotos: toSaved(originals), savedVideos: toSaved(product.videos),
       status: (PRODUCT_STATUSES as readonly string[]).includes(product.status) ? product.status as ProductStatus : undefined,
@@ -194,6 +198,7 @@ export function productErrors(product: ProductFields): FieldErrors {
   const errors: FieldErrors = {}
   if (!product.name.trim()) errors.name = 'invRequired'
   if (!product.nameAr.trim()) errors.nameAr = 'invRequired'
+  if (!categoryOf(product)) errors.category = 'invCategoryRequired'
   if (!product.descriptionAr.trim()) errors.descriptionAr = 'invRequired'
   if (!product.descriptionEn.trim()) errors.descriptionEn = 'invRequired'
   if (!hasPhoto(product)) errors.photo = 'invPhotoRequired'
@@ -237,6 +242,7 @@ export function createPayload(draft: Draft): InventoryProductPayload {
     name: draft.product.name.trim(),
     name_ar: draft.product.nameAr.trim(),
     brand: draft.product.brand.trim() || null,
+    category: categoryOf(draft.product),
     description_ar: draft.product.descriptionAr.trim(),
     description_en: draft.product.descriptionEn.trim(),
     variants: draft.variants.map(v => ({ ...variantPayload(v), photo_count: v.photos.length })),
@@ -300,7 +306,7 @@ export function fieldValue(draft: Draft, scope: Scope, field: string): string {
   if (scope === 'product') {
     const product = draft.product
     if (field === 'photo' || field === 'video') return mediaSignature(product, field)
-    return String(product[field as 'name' | 'nameAr' | 'brand' | DescriptionField | 'status'] ?? '')
+    return String(product[field as 'name' | 'nameAr' | 'brand' | 'category' | DescriptionField | 'status'] ?? '')
   }
   const v = draft.variants.find(item => item.key === scope)
   if (!v) return ''
@@ -330,7 +336,7 @@ export const REASON_KEYS: Record<string, string> = {
 
 /** API field names -> the draft input that shows the message. */
 const PRODUCT_INPUTS: Record<string, string> = {
-  name: 'name', name_ar: 'nameAr', brand: 'brand', description: 'descriptionEn', description_ar: 'descriptionAr', description_en: 'descriptionEn',
+  name: 'name', name_ar: 'nameAr', brand: 'brand', category: 'category', description: 'descriptionEn', description_ar: 'descriptionAr', description_en: 'descriptionEn',
   product_photo: 'photo', product_photos: 'photo', photo: 'photo', video: 'video', status: 'status',
 }
 const VARIANT_INPUTS: Record<string, string> = {

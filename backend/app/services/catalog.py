@@ -140,6 +140,7 @@ def serialize_product(product: Product, confidence: float | None = None) -> dict
         "name": product.name,
         "name_ar": product.name_ar,
         "brand": product.brand,
+        "category": product.category,
         "description_ar": product.description_ar,
         "description_en": product.description_en,
         # Summaries of the newest variant (kept for older clients and the chat assistant).

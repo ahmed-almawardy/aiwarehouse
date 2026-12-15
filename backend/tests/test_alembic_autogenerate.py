@@ -27,7 +27,7 @@ def test_revision_graph_has_one_head_and_contains_schema_revisions():
     config = Config(str(BACKEND / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["20261212_0023"]
+    assert scripts.get_heads() == ["20261215_0024"]
     revisions = {revision.revision for revision in scripts.walk_revisions()}
     assert {
         "20261122_0001", "20261122_0002", "20261122_0003", "20261122_0004",
@@ -170,6 +170,7 @@ def test_frozen_baseline_contains_all_preapproval_orm_tables_and_columns():
             expected_columns -= {"description_ar", "description_en"}  # replaced "description": revision 20261212_0023
             expected_columns.discard("merchant_id")  # the source merchant is added by revision 38e967db297e
             expected_columns.discard("name_ar")  # the Arabic title is added by revision 20261211_0021
+            expected_columns.discard("category")  # the category is added by revision 20261215_0024
         assert created[table_name] == expected_columns, table_name
 
 

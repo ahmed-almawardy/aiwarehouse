@@ -86,7 +86,7 @@ export function importedDraft(listing: ImportedListing, files: MediaFiles): Draf
   })
   return {
     product: {
-      name: listing.name ?? '', nameAr: listing.name_ar ?? '', brand: listing.brand ?? '', descriptionAr, descriptionEn,
+      name: listing.name ?? '', nameAr: listing.name_ar ?? '', brand: listing.brand ?? '', category: '', descriptionAr, descriptionEn,
       ...emptyMedia(), photos: files.product.photos, videos: files.product.videos,
     },
     variants, active: 'product', nextKey: variants.length * 100 + 1,

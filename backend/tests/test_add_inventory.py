@@ -38,7 +38,7 @@ def _variant(merchant_id, sku, **overrides):
 
 
 def _payload(*variants, **overrides):
-    return {"name": "Galaxy S26", "name_ar": "جالاكسي S26", "brand": "Samsung", "description_ar": "موبايل فلاجشيب",
+    return {"name": "Galaxy S26", "name_ar": "جالاكسي S26", "brand": "Samsung", "category": "Phones", "description_ar": "موبايل فلاجشيب",
             "description_en": "Flagship phone", "variants": list(variants), "photo_count": 1, **overrides}
 
 

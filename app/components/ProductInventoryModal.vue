@@ -32,7 +32,7 @@ import { useConfirm } from '~/composables/useConfirm'
 import { previewOf, releaseAllPreviews, releasePreview } from '~/composables/useFilePreviews'
 import { useMerchantsStore } from '~/stores/merchants'
 import { useProductDraftStore, type SaveJob } from '~/stores/productDraft'
-import { CURRENCY, MAX_VARIANTS, PRODUCT_STATUSES, type ProductStatus, type Scope, type SkuRow, type Variant } from '~/utils/inventoryDraft'
+import { CURRENCY, MAX_VARIANTS, OTHER_CATEGORY, PRODUCT_STATUSES, type ProductStatus, type Scope, type SkuRow, type Variant } from '~/utils/inventoryDraft'
 
 const STATUS_LABELS: Record<ProductStatus, string> = { draft: 'statusDraft', in_stock: 'statusInStock', out_of_stock: 'statusOutOfStock' }
 /** The Arabic and English descriptions of the product and of each variant (Arabic typed right to left). */
@@ -66,6 +66,31 @@ async function createMerchant(name: string): Promise<EntityAutocompleteItem> {
   const merchant = await merchants.create(name)
   return { id: String(merchant.id), label: merchant.name, description: t(MERCHANT_TYPE_KEYS[merchant.merchant_type] || 'otherMerchant') }
 }
+
+/* Category (required): suggestions from the categories in use; a new one is typed (or added from the list). The draft keeps
+ * the saved name; the default "Other" shows as "أخرى" in Arabic, and either word means it. */
+const categories = ref<string[]>([OTHER_CATEGORY])
+const categoryLabel = (name: string) => (name === OTHER_CATEGORY ? t('invCategoryOther') : name)
+const categoryItems = computed<EntityAutocompleteItem[]>(() => categories.value
+  .map(name => ({ id: name, label: categoryLabel(name) }))
+  .sort((a, b) => a.label.localeCompare(b.label, locale.value)))
+const categoryText = computed({
+  get: () => categoryLabel(store.draft.product.category ?? ''),
+  set: (value: string) => {
+    const typed = value.trim().toLowerCase()
+    store.draft.product.category = ['other', 'أخرى', 'اخرى', t('invCategoryOther').toLowerCase()].includes(typed) ? OTHER_CATEGORY : value
+  },
+})
+async function createCategory(name: string): Promise<EntityAutocompleteItem> {
+  const clean = name.split(/\s+/).filter(Boolean).join(' ')
+  if (!categories.value.includes(clean)) categories.value.push(clean)
+  return { id: clean, label: categoryLabel(clean) }
+}
+onMounted(() => {
+  api.getProductCategories()
+    .then(result => { categories.value = [...new Set([OTHER_CATEGORY, ...result.items.map(item => item.name)])] })
+    .catch(() => undefined) // typing a category still works
+})
 
 const firstField = ref<HTMLInputElement | null>(null)
 const body = ref<HTMLElement | null>(null)
@@ -330,6 +355,19 @@ onBeforeUnmount(() => {
             <span>{{ t('invBrandOptional') }}</span>
             <input v-model="store.draft.product.brand" maxlength="160" dir="auto" :aria-invalid="!!fieldError('product', 'brand')">
             <small v-if="fieldError('product', 'brand')" class="inv-error">{{ fieldError('product', 'brand') }}</small>
+          </label>
+          <label :class="['inv-field', 'inv-category', { invalid: fieldError('product', 'category') }]">
+            <span>{{ t('invCategory') }} *</span>
+            <EntityAutocomplete
+              v-model="categoryText"
+              :items="categoryItems"
+              allow-create
+              :create-option="createCategory"
+              :create-label="t('invCategoryCreate')"
+              :placeholder="t('invCategoryPlaceholder')"
+              :maxlength="80"
+            />
+            <small v-if="fieldError('product', 'category')" class="inv-error">{{ fieldError('product', 'category') }}</small>
           </label>
           <!-- Edit product only: Draft / In stock / Out of stock -->
           <div v-if="props.product" class="inv-field inv-wide">

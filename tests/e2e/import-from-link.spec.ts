@@ -112,6 +112,11 @@ test('a store link opens Add product filled in; the product is created only when
   await dialog.locator('input[type="color"]').fill('#7fa7c9')
   await expect(dialog.locator('.inv-color-copy input')).toHaveValue('Mist Blue') // the store's name stays
 
+  // The store has no category for us: the person chooses one before adding.
+  await dialog.getByRole('button', { name: 'Add product' }).click()
+  await expect(dialog.locator('.inv-category')).toHaveClass(/invalid/)
+  await dialog.getByLabel('Category *').fill('Home storage')
+  await page.getByRole('option', { name: /Home storage/ }).first().click()
   await dialog.getByRole('button', { name: 'Add product' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.getByRole('button', { name: productName, exact: true })).toBeVisible({ timeout: 30_000 }) // saved in the background, then listed

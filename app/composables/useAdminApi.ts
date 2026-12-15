@@ -158,6 +158,8 @@ export interface AdminProductImage {
 export interface AdminProduct {
   id: string
   brand: string | null
+  /** Required; products from before categories existed are under "Other". */
+  category?: string
   /** The English title; name_ar is the Arabic one. */
   name: string
   name_ar?: string | null
@@ -362,6 +364,7 @@ export interface InventoryProductPayload {
   name: string
   name_ar: string
   brand: string | null
+  category: string
   description_ar: string
   description_en: string
   variants: InventoryVariantPayload[]
@@ -583,7 +586,12 @@ export function useAdminApi() {
     return request<{ status: string; product_id: string; notified: number }>(`/api/v1/products/${productId}/send-to-website`, { method: 'POST' })
   }
 
-  function updateProduct(productId: string, payload: { name?: string; name_ar?: string; brand?: string | null; description_ar?: string; description_en?: string; color_name?: string; color_hex?: string; price?: string; currency?: string; product_prop_id?: string; status?: string; merchant_id?: string | null; }) {
+  /** The categories in use, with their number of products ("Other" always included). */
+  function getProductCategories() {
+    return request<{ items: Array<{ name: string; products: number }> }>('/api/v1/products/categories')
+  }
+
+  function updateProduct(productId: string, payload: { name?: string; name_ar?: string; brand?: string | null; category?: string; description_ar?: string; description_en?: string; color_name?: string; color_hex?: string; price?: string; currency?: string; product_prop_id?: string; status?: string; merchant_id?: string | null; }) {
     return realtimeRequest<{ product: AdminProduct }>('products.update', { product_id: productId, ...payload })
   }
 
@@ -738,5 +746,5 @@ export function useAdminApi() {
     }
   }
 
-  return { apiUrl, request, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getDashboardSummary, getProducts, createProduct, createInventoryProduct, importProduct, importFromPages, importMedia, sendProductToWebsite, findProductIdentity, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, copyBatches, withdrawBatch, stockInVariant, planStockOutOrder, stockOutOrder, exportStockOutOrder, getWithdrawals, getReceipts, uploadProductImage, uploadProductBatchImage, uploadProductVideo, uploadProductBatchVideo, deleteProductImage, deleteProductMedia, getVariants, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
+  return { apiUrl, request, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getDashboardSummary, getProducts, createProduct, createInventoryProduct, importProduct, importFromPages, importMedia, sendProductToWebsite, findProductIdentity, getProductCategories, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, copyBatches, withdrawBatch, stockInVariant, planStockOutOrder, stockOutOrder, exportStockOutOrder, getWithdrawals, getReceipts, uploadProductImage, uploadProductBatchImage, uploadProductVideo, uploadProductBatchVideo, deleteProductImage, deleteProductMedia, getVariants, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
 }

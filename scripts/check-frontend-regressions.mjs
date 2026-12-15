@@ -125,8 +125,13 @@ assert.match(read('app/composables/useCurrentUser.ts'), /useState<AdminCurrentUs
 const draftLogic = await import('../app/utils/inventoryDraft.ts')
 const fresh = draftLogic.initialDraft(null)
 assert.deepEqual(draftLogic.productErrors(fresh.product), {
-  name: 'invRequired', nameAr: 'invRequired', descriptionAr: 'invRequired', descriptionEn: 'invRequired', photo: 'invPhotoRequired',
-}, 'the brand is optional and the photo is required')
+  name: 'invRequired', nameAr: 'invRequired', category: 'invCategoryRequired', descriptionAr: 'invRequired', descriptionEn: 'invRequired', photo: 'invPhotoRequired',
+}, 'the brand is optional; the category and the photo are required')
+// The category: required, never blank; a draft saved before categories existed has none; an old product is under "Other".
+assert.equal(draftLogic.productErrors({ ...fresh.product, category: '   ' }).category, 'invCategoryRequired')
+assert.equal(draftLogic.productErrors({ ...fresh.product, category: undefined }).category, 'invCategoryRequired')
+assert.equal(draftLogic.categoryOf({ category: '  Home   kitchen ' }), 'Home kitchen')
+assert.equal(draftLogic.initialDraft({ id: 'p', name: 'Old', brand: null, images: [], videos: [], product_props: [], status: 'in_stock' }).product.category, 'Other')
 const variant = draftLogic.newVariant(1)
 assert.deepEqual(Object.keys(draftLogic.variantErrors(variant)).sort(), ['color', 'descriptionAr', 'descriptionEn', 'photo', 'price', 'quantity', 'skus'])
 Object.assign(variant, {
@@ -141,8 +146,8 @@ fresh.variants.push(variant)
 assert.equal(draftLogic.skuProblem(fresh, { sku: ' s26-blk ', merchantText: 'Noon', merchantId: 'm1' }, true), 'invSkuDuplicate', 'SKUs are unique in the draft, case-insensitively')
 assert.equal(draftLogic.skuProblem(fresh, { sku: 'NEW-1', merchantText: 'No', merchantId: null }, false), 'invMerchantRequired')
 assert.equal(draftLogic.skuProblem(fresh, { sku: 'NEW  1', merchantText: 'Noon', merchantId: 'm1' }, true), '')
-assert.deepEqual(draftLogic.createPayload({ ...fresh, product: { ...fresh.product, name: ' Galaxy ', nameAr: ' جالاكسي ', brand: ' ', descriptionAr: 'موبايل', descriptionEn: 'Phone' } }), {
-  name: 'Galaxy', name_ar: 'جالاكسي', brand: null, description_ar: 'موبايل', description_en: 'Phone',
+assert.deepEqual(draftLogic.createPayload({ ...fresh, product: { ...fresh.product, name: ' Galaxy ', nameAr: ' جالاكسي ', brand: ' ', category: ' Phones ', descriptionAr: 'موبايل', descriptionEn: 'Phone' } }), {
+  name: 'Galaxy', name_ar: 'جالاكسي', brand: null, category: 'Phones', description_ar: 'موبايل', description_en: 'Phone',
   variants: [{ price: '1499.50', quantity: 3, color_name: 'أسود', color_hex: '#000000', currency: 'EGP', description_ar: '١٢٨ جيجا', description_en: '128 GB', merchant_skus: [{ merchant_id: 'm1', sku: 'S26-BLK' }], photo_count: 0 }],
   photo_count: 0,
 })

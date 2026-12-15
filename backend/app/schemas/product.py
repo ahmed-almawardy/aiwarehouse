@@ -46,6 +46,7 @@ class ProductUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     name_ar: str | None = Field(default=None, min_length=1, max_length=255)
     brand: str | None = Field(default=None, max_length=160)
+    category: str | None = Field(default=None, min_length=1, max_length=80)  # when sent, never blank
     # The Arabic and English descriptions; one alone changes only that one.
     description_ar: str | None = Field(default=None, min_length=1, max_length=10000)
     description_en: str | None = Field(default=None, min_length=1, max_length=10000)
@@ -87,6 +88,7 @@ class InventoryProductIn(BaseModel):
     name: str = Field(min_length=1, max_length=255)  # the English title
     name_ar: str = Field(min_length=1, max_length=255)
     brand: str | None = Field(default=None, max_length=160)  # optional
+    category: str = Field(min_length=1, max_length=80)  # required
     description_ar: str = Field(min_length=1, max_length=10000)
     description_en: str = Field(min_length=1, max_length=10000)
     variants: list[InventoryVariantIn] = Field(min_length=1, max_length=50)
@@ -98,6 +100,9 @@ class InventoryProductIn(BaseModel):
         self.name, self.name_ar = self.name.strip(), self.name_ar.strip()
         self.description_ar, self.description_en = self.description_ar.strip(), self.description_en.strip()
         self.brand = (self.brand or "").strip() or None
+        self.category = " ".join(self.category.split())
+        if not self.category:
+            raise ValueError("Choose the product's category.")
         if not (self.name and self.name_ar and self.description_ar and self.description_en):
             raise ValueError("The Arabic and English titles and descriptions are required.")
         for variant in self.variants:

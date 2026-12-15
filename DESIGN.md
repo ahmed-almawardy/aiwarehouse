@@ -77,6 +77,10 @@ Page-specific styles go in the component's `<style scoped>`.
     first row only.
   - **Export** (PDF / Excel, in the page's language, named after the product) and **Stock out** (to the merchant chosen in
     "Stock out to", one withdrawal per stock row at its price, all or nothing) use the same plan.
+- **Category** (Add / Edit product, required): a list of the categories in use (`GET /api/v1/products/categories`) to choose
+  from, or a new one typed and added ("… is new. Add it as a category"). Stored on `products.category` (never blank: a database
+  check); a category typed in other letter case keeps the existing spelling. Products from before categories existed are
+  under **Other**, shown as **أخرى** in Arabic (typing either word means it). Shown next to "Product record" in a product's details.
 - **Add product tabs** (`ProductInventoryModal.vue`): **Product**, one tab per variant (its photo or colour and its number) and **Add
   variant** sit in rows of up to 7 (4 on a phone); more go to a new row below, and past three rows the strip scrolls. Each tab has a
   soft shadow (stronger and tinted when active or missing something) and room around it, so its whole border shows; a variant with
