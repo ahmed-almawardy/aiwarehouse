@@ -116,8 +116,12 @@ export interface ProductPropBatch {
   set_of?: number | null
   /** Optional, shown beside the colour: style (الشكل) and size (المقاس); and the variant's own FN SKU. */
   style?: string | null
+  /** Optional: what else tells the variant apart (a store's "Number of Items: 2"). */
+  label?: string | null
   size?: string | null
   fn_sku?: string | null
+  /** The store page this variant was imported from (Add store), to open the original. */
+  source_url?: string | null
   /** Made by the AI assistant for this variant (kept apart from its own photos and videos). */
   generated_photos?: AdminMedia[]
   generated_videos?: AdminMedia[]
@@ -232,6 +236,8 @@ export interface BatchWithdrawal {
   color_hex: string | null
   /** The variant's style and size (beside its colour), when it has them. */
   style?: string | null
+  /** Optional: what else tells the variant apart (a store's "Number of Items: 2"). */
+  label?: string | null
   size?: string | null
   batch_quantity_before: number
   batch_quantity_after: number
@@ -283,6 +289,8 @@ export interface MerchantReceipt {
   color_hex: string | null
   /** The variant's style and size (beside its colour), when it has them. */
   style?: string | null
+  /** Optional: what else tells the variant apart (a store's "Number of Items: 2"). */
+  label?: string | null
   size?: string | null
   description_ar: string | null
   description_en: string | null
@@ -309,14 +317,14 @@ export interface MerchantReceiptsResponse {
 export interface StockOutOrderItem { product_prop_id: string; quantity: number }
 /** A variant ticked on the Products page for Reports & tools: what the order dialog needs of it and of its product. */
 export interface OrderVariant {
-  id: string; color_name: string; color_hex: string | null; style?: string | null; size?: string | null; quantity: number
+  id: string; color_name: string; color_hex: string | null; style?: string | null; size?: string | null; label?: string | null; quantity: number
   unassigned_quantity?: number; photo_url?: string | null; photos?: AdminMedia[]; merchant_skus?: MerchantSku[]
 }
 export interface SelectedVariant { product: { id: string; name: string; name_ar?: string | null }; variant: OrderVariant }
 export interface StockOutPart { receipt_id: string | null; received_at: string | null; quantity: number; unit_price: string; total: string }
 export interface StockOutPlanLine {
   product_id: string; product_name: string; product_name_ar: string | null
-  product_prop_id: string; color_name: string; color_hex: string; style: string | null; size: string | null
+  product_prop_id: string; color_name: string; color_hex: string; style: string | null; size: string | null; label?: string | null
   /** "Black · Classic · XL": the colour, then the style and size when the variant has them. */
   variant: string; fn_sku: string | null; sku: string | null; quantity: number; available: number
   currency: string; parts: StockOutPart[]; split: boolean; total: string
@@ -331,7 +339,7 @@ export interface StockOutPlan {
  *  page (``skipped`` lists them); photos and videos are store addresses, downloaded through ``importMedia``. */
 export interface ImportedVariantData {
   sku: string; sku_generated: boolean; color_name: string | null; color_name_ar: string | null; color_hex: string | null
-  options: string | null; options_ar: string | null; price: string | null; quantity: number | null; photos: string[]; videos: string[]
+  options: string | null; options_ar: string | null; label?: string | null; size?: string | null; style?: string | null; price: string | null; quantity: number | null; photos: string[]; videos: string[]
 }
 export interface ImportedListing {
   source: 'amazon' | 'noon' | 'jumia'; merchant_name: string; url: string; merchant: AdminMerchant
@@ -395,6 +403,8 @@ export interface InventoryVariantPayload {
   set_of?: number | null
   /** Optional texts; null: none (on edit: clears it). */
   style?: string | null
+  /** Optional: what else tells the variant apart (a store's "Number of Items: 2"). */
+  label?: string | null
   size?: string | null
   fn_sku?: string | null
   /** Add Inventory only: how many of the uploaded variant photos belong to this variant. */
@@ -424,6 +434,8 @@ export interface VariantRow {
   color_hex: string
   /** The variant's style and size (beside its colour), when it has them. */
   style?: string | null
+  /** Optional: what else tells the variant apart (a store's "Number of Items: 2"). */
+  label?: string | null
   size?: string | null
   price: string
   avg_price: string | null
@@ -628,6 +640,12 @@ export function useAdminApi() {
     return request<{ product: AdminProduct; created_batch_ids: string[] }>('/api/v1/products/inventory', { method: 'POST', body: form })
   }
 
+  /** Send to website from Reports & tools: the ticked variants, by product (one notification per Admin and Dev). */
+  function sendVariantsToWebsite(variantIds: string[]) {
+    return request<{ status: string; products: number; variants: number; notified: number }>('/api/v1/products/send-to-website', {
+      method: 'POST', body: JSON.stringify({ variant_ids: variantIds }),
+    })
+  }
   /** "Send to website": records the action and notifies every Admin and Dev (backend: product.sent_to_website). */
   function sendProductToWebsite(productId: string) {
     return request<{ status: string; product_id: string; notified: number }>(`/api/v1/products/${productId}/send-to-website`, { method: 'POST' })
@@ -670,11 +688,11 @@ export function useAdminApi() {
     return realtimeRequest<{ movement: Record<string, unknown>; product: AdminProduct }>('products.receive_stock', { product_id: productId, ...payload })
   }
 
-  function createProductProp(productId: string, payload: { price: string; quantity: number; color_name?: string; color_hex?: string; currency?: string; note?: string; description_ar?: string; description_en?: string; merchant_skus?: Array<{ merchant_id: string; sku: string }>; set_of?: number | null; style?: string | null; size?: string | null; fn_sku?: string | null }) {
+  function createProductProp(productId: string, payload: { price: string; quantity: number; color_name?: string; color_hex?: string; currency?: string; note?: string; description_ar?: string; description_en?: string; merchant_skus?: Array<{ merchant_id: string; sku: string }>; set_of?: number | null; style?: string | null; size?: string | null; label?: string | null; fn_sku?: string | null }) {
     return realtimeRequest<{ product_prop: ProductPropBatch; product: AdminProduct }>('products.create_batch', { product_id: productId, ...payload })
   }
 
-  function updateProductProp(productId: string, propId: string, payload: { price?: string; color_name?: string; color_hex?: string; currency?: string; quantity?: number; set_of?: number | null; style?: string | null; size?: string | null; fn_sku?: string | null; description_ar?: string; description_en?: string; merchant_skus?: Array<{ merchant_id: string; sku: string }> }) {
+  function updateProductProp(productId: string, propId: string, payload: { price?: string; color_name?: string; color_hex?: string; currency?: string; quantity?: number; set_of?: number | null; style?: string | null; size?: string | null; label?: string | null; fn_sku?: string | null; description_ar?: string; description_en?: string; merchant_skus?: Array<{ merchant_id: string; sku: string }> }) {
     return realtimeRequest<{ product_prop: ProductPropBatch; product: AdminProduct }>('products.update_batch', { product_id: productId, product_prop_id: propId, ...payload })
   }
 
@@ -801,5 +819,5 @@ export function useAdminApi() {
     }
   }
 
-  return { apiUrl, request, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getDashboardSummary, getProducts, createProduct, createInventoryProduct, importProduct, importFromPages, importMedia, sendProductToWebsite, findProductIdentity, getProductCategories, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, copyBatches, withdrawBatch, stockInVariant, planStockOutOrder, stockOutOrder, exportStockOutOrder, downloadBarcodeLabels, getWithdrawals, getReceipts, uploadProductImage, uploadProductBatchImage, uploadProductVideo, uploadProductBatchVideo, deleteProductImage, deleteProductMedia, getVariants, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
+  return { apiUrl, request, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getDashboardSummary, getProducts, createProduct, createInventoryProduct, importProduct, importFromPages, importMedia, sendProductToWebsite, sendVariantsToWebsite, findProductIdentity, getProductCategories, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, copyBatches, withdrawBatch, stockInVariant, planStockOutOrder, stockOutOrder, exportStockOutOrder, downloadBarcodeLabels, getWithdrawals, getReceipts, uploadProductImage, uploadProductBatchImage, uploadProductVideo, uploadProductBatchVideo, deleteProductImage, deleteProductMedia, getVariants, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
 }

@@ -1,24 +1,25 @@
 <script setup lang="ts">
 /**
  * Reports & tools (التقارير والأدوات): what to do with the variants ticked on the Products page — Prepare to stock-out,
- * then Download barcodes. Shows how many are ticked (with ✕ to clear them); with none ticked the menu says to tick some.
+ * Download barcodes, and Send to website (every ticked variant, with its product). Shows how many are ticked (with ✕ to clear them); with none ticked the menu says to tick some.
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { Barcode, ChevronDown, LoaderCircle, PackageMinus, Wrench, X } from '@lucide/vue'
+import { Barcode, ChevronDown, Globe, LoaderCircle, PackageMinus, Wrench, X } from '@lucide/vue'
 import { useAppPreferences } from '~/composables/useAppPreferences'
 
-const props = defineProps<{ count: number; downloading?: boolean }>()
-const emit = defineEmits<{ prepare: []; barcodes: []; clear: [] }>()
+const props = defineProps<{ count: number; downloading?: boolean; sending?: boolean }>()
+const emit = defineEmits<{ prepare: []; barcodes: []; website: []; clear: [] }>()
 const { t, intlLocale } = useAppPreferences()
 const open = ref(false)
 const root = ref<HTMLElement | null>(null)
 const countText = () => new Intl.NumberFormat(intlLocale.value).format(props.count)
 
-function choose(action: 'prepare' | 'barcodes') {
+function choose(action: 'prepare' | 'barcodes' | 'website') {
   open.value = false
   if (!props.count) return
   if (action === 'prepare') emit('prepare')
-  else emit('barcodes')
+  else if (action === 'barcodes') emit('barcodes')
+  else emit('website')
 }
 const onPointer = (event: PointerEvent) => { if (open.value && !root.value?.contains(event.target as Node)) open.value = false }
 const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && open.value) open.value = false }
@@ -34,7 +35,7 @@ onBeforeUnmount(() => { window.removeEventListener('pointerdown', onPointer); wi
     </span>
     <div class="tools-menu">
       <button type="button" class="tools-button" aria-haspopup="menu" :aria-expanded="open" @click="open = !open">
-        <LoaderCircle v-if="downloading" :size="15" class="tools-spin" /><Wrench v-else :size="15" />
+        <LoaderCircle v-if="downloading || sending" :size="15" class="tools-spin" /><Wrench v-else :size="15" />
         {{ t('toolsMenu') }}
         <span v-if="count" class="tools-count">{{ countText() }}</span>
         <ChevronDown :size="14" :class="['tools-chevron', { open }]" />
@@ -47,6 +48,9 @@ onBeforeUnmount(() => { window.removeEventListener('pointerdown', onPointer); wi
           </button>
           <button type="button" role="menuitem" :disabled="!count || downloading" :title="t('toolsBarcodesHint')" @click="choose('barcodes')">
             <Barcode :size="16" /><span>{{ t('toolsBarcodes') }}<small>{{ t('toolsBarcodesHint') }}</small></span>
+          </button>
+          <button type="button" role="menuitem" :disabled="!count || sending" :title="t('toolsWebsiteHint')" @click="choose('website')">
+            <Globe :size="16" /><span>{{ t('toolsWebsite') }}<small>{{ t('toolsWebsiteHint') }}</small></span>
           </button>
         </div>
       </Transition>

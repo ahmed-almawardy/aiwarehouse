@@ -38,15 +38,15 @@ test('admin dashboard presents its metrics', async ({ page }) => {
   const [year, month, day] = today.split('-').map(Number) as [number, number, number]
   const monthAgo = new Date(Date.UTC(year, month - 2, Math.min(day, new Date(Date.UTC(year, month - 1, 0)).getUTCDate()))).toISOString().slice(0, 10)
   const filter = page.getByRole('region', { name: 'Dashboard filter' })
-  await expect(filter.getByLabel('From')).toHaveValue(monthAgo)
-  await expect(filter.getByLabel('To')).toHaveValue(today)
+  await expect(filter.getByLabel('From', { exact: true })).toHaveValue(monthAgo)
+  await expect(filter.getByLabel('To', { exact: true })).toHaveValue(today)
   const firstSection = await page.locator('.dashboard-filter, .dashboard-section-heading, .stock-analytics-section').first().getAttribute('class')
   expect(firstSection).toContain('dashboard-filter')
   const newProducts = page.locator('.metric-new .metric-value')
   await expect(newProducts).not.toHaveText('0')
   // A range before any product existed: every card follows it.
-  await filter.getByLabel('From').fill('2001-01-01')
-  await filter.getByLabel('To').fill('2001-01-31')
+  await filter.getByLabel('From', { exact: true }).fill('2001-01-01')
+  await filter.getByLabel('To', { exact: true }).fill('2001-01-31')
   await filter.getByRole('button', { name: 'Apply' }).click()
   await expect(newProducts).toHaveText('0')
   await expect(page.locator('.metric-total .metric-value')).toHaveText('0')
@@ -64,6 +64,29 @@ test('the top bar stays on one row at every desktop width', async ({ page }) => 
     expect((await bar.boundingBox())!.height, `top bar at ${width}px`).toBeLessThanOrEqual(73)
     const heights = await bar.locator('.admin-topbar-actions > *').evaluateAll(items => items.map(item => item.getBoundingClientRect().height))
     expect(Math.max(...heights), `controls at ${width}px`).toBeLessThanOrEqual(48)
+  }
+})
+
+test('on a phone the menu starts closed and no page is wider than the screen', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  for (const lang of ['en', 'ar'] as const) {
+    await page.context().clearCookies()
+    await signIn(page, LIVE.admin, lang)
+    for (const path of ['/admin/dashboard', '/admin/accounting/new']) {
+      await page.goto(path)
+      await expect(page.locator('.admin-content')).toBeVisible()
+      const menu = page.locator('.admin-nav')
+      await expect(menu).toBeHidden() // the page is on the first screen, not below the whole menu
+      const toggle = page.locator('.admin-sidebar-toggle')
+      await toggle.click()
+      await expect(menu).toBeVisible()
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+      await toggle.click()
+      await expect(menu).toBeHidden()
+      await page.waitForTimeout(800) // charts and their hidden tables render after the data arrives
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+      expect(wide, `${lang} ${path} wider than the screen by`).toBe(0)
+    }
   }
 })
 

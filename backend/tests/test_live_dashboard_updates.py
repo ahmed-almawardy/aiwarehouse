@@ -78,13 +78,14 @@ def test_live_admin_pages_subscribe_to_committed_database_change_events():
     products = (ROOT / "app/pages/admin/products.vue").read_text(encoding="utf-8")
     catalog = (ROOT / "app/components/ProductCatalogList.vue").read_text(encoding="utf-8")
     merchants_store = (ROOT / "app/stores/merchants.ts").read_text(encoding="utf-8")
-    merchants = (ROOT / "app/pages/admin/merchants.vue").read_text(encoding="utf-8")
+    merchants = (ROOT / "app/pages/admin/merchants/index.vue").read_text(encoding="utf-8")
     dashboard = (ROOT / "app/pages/admin/dashboard.vue").read_text(encoding="utf-8")
     users = (ROOT / "app/pages/admin/users.vue").read_text(encoding="utf-8")
-    # Both catalogue pages render the shared list, which reloads on committed product changes;
-    # the shared merchants store (every merchant picker) reloads on merchant changes.
-    assert "<ProductCatalogList " in products
+    # Product inventory renders the shared list and Products its variants list; both reload on committed product changes.
+    # The shared merchants store (every merchant picker) reloads on merchant changes.
+    assert "<ProductCatalogList " in (ROOT / "app/pages/admin/productInventory.vue").read_text(encoding="utf-8")
     assert "aiwarehouse:products-changed" in catalog
+    assert "window.addEventListener('aiwarehouse:products-changed', handleProductsChanged)" in products
     assert "aiwarehouse:merchants-changed" in merchants_store
     assert "aiwarehouse:products-changed" in merchants
     assert "aiwarehouse:merchants-changed" in merchants

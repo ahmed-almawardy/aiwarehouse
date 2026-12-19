@@ -28,7 +28,7 @@ export const emptyMedia = (): MediaOwner => ({ photos: [], videos: [], savedPhot
 export interface SkuRow { key: number; sku: string; merchantId: string; merchantName: string }
 export interface PendingSku { sku: string; merchantText: string; merchantId: string | null }
 export interface VariantValues {
-  price: string; quantity: string; setOf: string; style: string; size: string; fnSku: string; colorHex: string; colorName: string
+  price: string; quantity: string; setOf: string; style: string; size: string; label: string; fnSku: string; colorHex: string; colorName: string
   descriptionAr: string; descriptionEn: string; skus: string
 }
 export interface Variant extends MediaOwner {
@@ -42,9 +42,11 @@ export interface Variant extends MediaOwner {
   quantity: string
   /** Optional "Set of": how many pieces one unit holds (empty, or a positive whole number). */
   setOf: string
-  /** Optional, beside the colour: the style (الشكل) and size (المقاس); and the variant's own FN SKU. */
+  /** Optional, beside the colour: the style (الشكل) and size (المقاس), the label (what else tells it apart: a store's
+   *  "Number of Items: 2"); and the variant's own FN SKU. */
   style: string
   size: string
+  label: string
   fnSku: string
   colorHex: string
   colorName: string
@@ -82,7 +84,7 @@ export const setOfText = (v: Pick<Variant, 'setOf'>) => String(v.setOf ?? '').tr
 /** An optional text as saved: spaces tidied, '' for none (a draft saved before the field existed has none). */
 export const optionalText = (value: string | null | undefined) => String(value ?? '').split(/\s+/).filter(Boolean).join(' ')
 export const variantValues = (v: Variant): VariantValues => ({
-  price: v.price, quantity: v.quantity, setOf: setOfText(v), style: optionalText(v.style), size: optionalText(v.size), fnSku: optionalText(v.fnSku),
+  price: v.price, quantity: v.quantity, setOf: setOfText(v), style: optionalText(v.style), size: optionalText(v.size), label: optionalText(v.label), fnSku: optionalText(v.fnSku),
   colorHex: v.colorHex, colorName: v.colorName, descriptionAr: v.descriptionAr, descriptionEn: v.descriptionEn, skus: skuSignature(v.skus),
 })
 
@@ -92,13 +94,13 @@ const copyFile = (file: File) => new File([file], file.name, { type: file.type, 
 /**
  * A new variant. Without a previous variant it starts with the product's descriptions (and follows them while they are
  * not edited there). After a previous variant it starts as a copy of it: price, quantity, "Set of", descriptions and the photos and
- * videos still waiting to be saved. The colour, style, size, FN SKU and the merchants (SKUs) are left empty: each variant has its own.
+ * videos still waiting to be saved. The colour, style, size, label, FN SKU and the merchants (SKUs) are left empty: each variant has its own.
  * Media already saved on the server belongs to the previous variant and is not copied.
  */
 export function newVariant(key: number, product?: Pick<ProductFields, DescriptionField>, previous?: Variant | null): Variant {
   return {
     key, allocated: 0, price: previous?.price ?? '', quantity: previous?.quantity ?? '', setOf: previous ? setOfText(previous) : '',
-    style: '', size: '', fnSku: '', colorHex: '', colorName: '',
+    style: '', size: '', label: '', fnSku: '', colorHex: '', colorName: '',
     descriptionAr: previous?.descriptionAr ?? product?.descriptionAr ?? '', descriptionEn: previous?.descriptionEn ?? product?.descriptionEn ?? '',
     ...emptyMedia(), photos: previous?.photos.map(copyFile) ?? [], videos: previous?.videos.map(copyFile) ?? [],
     skus: [], pending: emptyPending(),
@@ -131,6 +133,7 @@ function variantFromProp(prop: ProductPropBatch, key: number): Variant {
     setOf: prop.set_of ? String(prop.set_of) : '',
     style: prop.style || '',
     size: prop.size || '',
+    label: prop.label || '',
     fnSku: prop.fn_sku || '',
     colorHex: (prop.color_hex || '').toUpperCase(),
     colorName: prop.color_name || '',
@@ -251,6 +254,7 @@ export function variantPayload(v: Variant): InventoryVariantPayload {
     set_of: setOfText(v) ? Number(setOfText(v)) : null,
     style: optionalText(v.style) || null,
     size: optionalText(v.size) || null,
+    label: optionalText(v.label) || null,
     fn_sku: optionalText(v.fnSku) || null,
     color_name: v.colorName.trim(),
     color_hex: v.colorHex.toUpperCase(),
@@ -286,6 +290,7 @@ export function variantChanges(v: Variant): Partial<InventoryVariantPayload> {
   if (setOfText(v) !== (before.setOf ?? '')) changes.set_of = data.set_of // null clears it
   if (optionalText(v.style) !== (before.style ?? '')) changes.style = data.style // null clears it
   if (optionalText(v.size) !== (before.size ?? '')) changes.size = data.size
+  if (optionalText(v.label) !== (before.label ?? '')) changes.label = data.label
   if (optionalText(v.fnSku) !== (before.fnSku ?? '')) changes.fn_sku = data.fn_sku
   if (v.colorHex !== before.colorHex || v.colorName !== before.colorName) {
     changes.color_name = data.color_name
@@ -341,7 +346,7 @@ export function fieldValue(draft: Draft, scope: Scope, field: string): string {
   if (field === 'photo' || field === 'video') return mediaSignature(v, field)
   if (field === 'color') return `${v.colorHex}|${v.colorName}`
   if (field === 'skus') return `${skuSignature(v.skus)}|${v.pending?.sku ?? ''}|${v.pending?.merchantId ?? ''}`
-  return String(v[field as 'price' | 'quantity' | 'style' | 'size' | 'fnSku' | DescriptionField] ?? '')
+  return String(v[field as 'price' | 'quantity' | 'style' | 'size' | 'label' | 'fnSku' | DescriptionField] ?? '')
 }
 
 /** What the API said about a failed save (ApiError fields, or just a message for a network failure). */
@@ -368,7 +373,7 @@ const PRODUCT_INPUTS: Record<string, string> = {
   product_photo: 'photo', product_photos: 'photo', photo: 'photo', video: 'video', status: 'status',
 }
 const VARIANT_INPUTS: Record<string, string> = {
-  price: 'price', currency: 'price', quantity: 'quantity', set_of: 'setOf', style: 'style', size: 'size', fn_sku: 'fnSku', color_name: 'color', color_hex: 'color',
+  price: 'price', currency: 'price', quantity: 'quantity', set_of: 'setOf', style: 'style', size: 'size', label: 'label', fn_sku: 'fnSku', color_name: 'color', color_hex: 'color',
   description: 'descriptionEn', description_ar: 'descriptionAr', description_en: 'descriptionEn',
   merchant_skus: 'skus', skus: 'skus', sku: 'skus', merchant: 'skus', merchant_id: 'skus', photo: 'photo', variant_photos: 'photo', video: 'video',
 }

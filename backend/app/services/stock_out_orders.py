@@ -32,8 +32,8 @@ def _uuid(value, label: str) -> UUID:
 
 
 def variant_label(prop) -> str:
-    """"Black · Classic · XL": the variant's colour, then its style and size when it has them."""
-    return " · ".join(part for part in (prop.color_name, prop.style, prop.size) if part)
+    """"Black · Classic · XL · 2": the variant's colour, then its style, size and label when it has them."""
+    return " · ".join(part for part in (prop.color_name, prop.style, prop.size, prop.label) if part)
 
 
 async def plan_order(db: AsyncSession, product_id, items: list[dict], merchant_id=None, *, lock: bool = False,
@@ -125,7 +125,7 @@ async def plan_order(db: AsyncSession, product_id, items: list[dict], merchant_i
         lines.append({
             "product_id": str(product.id), "product_name": product.name, "product_name_ar": product.name_ar,
             "product_prop_id": str(prop_id), "color_name": prop.color_name, "color_hex": prop.color_hex,
-            "style": prop.style, "size": prop.size, "variant": variant_label(prop),
+            "style": prop.style, "size": prop.size, "label": prop.label, "variant": variant_label(prop),
             "fn_sku": prop.fn_sku or product.fn_sku,  # the variant's own FN SKU, else the product's
             "sku": sku.sku if sku else None, "quantity": quantity, "available": available, "currency": prop.currency,
             "parts": [{**part, "unit_price": format(part["unit_price"], ".2f"),

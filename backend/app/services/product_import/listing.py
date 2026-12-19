@@ -17,13 +17,18 @@ class ImportedVariant:
     sku: str | None = None
     color_name: str | None = None
     color_name_ar: str | None = None
-    #: Other choices of the variant (size, storage …), shown after the colour name.
+    #: The variant's other choices that are neither its colour, size nor style ("2" of "Number of Items"; a storage …):
+    #: its label, kept apart from the colour name.
     options: str | None = None
     options_ar: str | None = None
+    size: str | None = None
+    style: str | None = None
     price: Decimal | None = None
     quantity: int | None = None
     photos: list[str] = field(default_factory=list)
     videos: list[str] = field(default_factory=list)
+    #: The variant's own page in the store (Amazon: its ASIN, Noon: its colour), else the product's.
+    url: str | None = None
 
 
 @dataclass

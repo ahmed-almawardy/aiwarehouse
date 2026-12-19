@@ -313,5 +313,17 @@ def test_store_pages_kernel_matches_source():
         assert module.unique_values(["a", "b", "c"], 2) == ["a", "b"]
         assert module.picture_distance(bytes([0, 10, 255]), bytes([5, 0, 250])) == 20  # how far apart two small pictures are
         assert module.picture_distance(bytes(768), bytes([255]) * 768) == 255 * 768
+        # A word in a page, the case of ASCII letters ignored (other letters exactly).
+        assert module.find_ci('<DIV ID="ProductTitle">', "producttitle", 0) == 9
+        assert module.find_ci("aXb axb", "xB", 2) == 5 and module.find_ci("abc", "zz", 0) == -1
+        assert module.find_ci("ÉÉ é", "é", 0) == 3  # not an ASCII letter: compared exactly
+        assert module.find_ci("abc", "", 1) == 1 and module.find_ci("abc", "c", -5) == 2 and module.find_ci("ab", "abc", 0) == -1
     big = "[" + ",".join(f'{{"hiRes": "https://m.media-amazon.com/images/I/{n}.jpg"}}' for n in range(3000)) + "]"
     assert store_pages.json_end(big, 0, len(big)) == pure.json_end(big, 0, len(big)) == len(big)
+    import random
+    rnd = random.Random(7)
+    for _ in range(300):  # the compiled loop and the source's regex agree everywhere
+        text_ = "".join(rnd.choice("aAbB<>é ") for _ in range(rnd.randint(0, 40)))
+        needle = "".join(rnd.choice("abAB") for _ in range(rnd.randint(1, 3)))
+        start = rnd.randint(-2, 42)
+        assert store_pages.find_ci(text_, needle, start) == pure.find_ci(text_, needle, start), (text_, needle, start)

@@ -6,23 +6,33 @@
 .so-icon-button { display: inline-grid; place-items: center; width: 38px; height: 38px; flex: none; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--muted); cursor: pointer; }
 .so-icon-button:hover:not(:disabled) { color: var(--text); border-color: var(--line-strong); }
 .so-icon-button:disabled { opacity: .45; cursor: not-allowed; }
-.so-notice, .so-error { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 14px; padding: 10px 14px; border-radius: var(--radius-sm); font-size: 13.5px; }
-.so-notice { color: var(--success); background: var(--success-soft); border: 1px solid color-mix(in srgb, var(--success) 30%, transparent); }
-.so-notice button { border: 0; background: transparent; color: inherit; cursor: pointer; display: inline-grid; }
+.so-error { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 14px; padding: 10px 14px; border-radius: var(--radius-sm); font-size: 13.5px; }
 .so-error { color: var(--danger); background: var(--danger-soft); border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent); }
 
 .so-card { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden; }
 .so-product-grid { display: grid; grid-template-columns: 52px minmax(0, 2.2fr) minmax(0, 1.2fr) 90px 100px 24px; gap: 14px; align-items: center; }
-.so-batch-grid { display: grid; grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.1fr) auto; gap: 12px; align-items: center; }
+.so-batch-grid { display: grid; grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.1fr); gap: 12px; align-items: center; }
 .so-head { padding: 11px 18px; font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted-2); border-bottom: 1px solid var(--line); background: var(--panel-2); }
 html[dir="rtl"] .so-head { text-transform: none; font-size: 12.5px; }
 .so-state { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 46px 16px; color: var(--muted); }
 .so-state.small { padding: 18px; }
 
-.so-product { border-bottom: 1px solid var(--line); }
-.so-product:last-of-type { border-bottom: 0; }
+/* Each product is its own card, with a gap between them; the open one is lifted: a soft shadow and a light accent outline.
+   The column header lines up with the rows inside the cards (12 px gap + 1 px border + 18 px padding). */
+.so-card > .so-head { padding-inline: 31px; }
+.so-product { margin: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel); overflow: hidden;
+  transition: border-color var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out); }
+.so-product:first-of-type { margin-top: 12px; }
+.so-product:last-of-type { margin-bottom: 12px; }
+.so-product:hover { border-color: var(--line-strong); }
+.so-product.open {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent), 0 12px 28px -10px color-mix(in srgb, var(--accent) 30%, rgb(0 0 0 / .35));
+}
 .so-product-row { width: 100%; padding: 12px 18px; border: 0; background: transparent; color: var(--text); font: inherit; text-align: start; cursor: pointer; }
 .so-product-row:hover, .so-product.open .so-product-row { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.so-product-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-md); }
+.so-product.open .so-product-row { border-bottom: 1px solid color-mix(in srgb, var(--accent) 25%, var(--line)); }
 .so-thumb { width: 52px; height: 52px; display: grid; place-items: center; overflow: hidden; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--panel-3); color: var(--muted-2); }
 .so-thumb.small { width: 44px; height: 44px; }
 .so-thumb.fallback img { opacity: .55; filter: grayscale(.4); }
@@ -48,7 +58,6 @@ html[dir="rtl"] .so-head { text-transform: none; font-size: 12.5px; }
 .so-color { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .so-color i { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); }
 .so-color code { color: var(--muted); font-size: 12px; }
-.so-action { display: flex; justify-content: flex-end; }
 .so-withdraw { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding-inline: 13px; border-radius: var(--radius-sm); border: 1px solid var(--accent-border); background: var(--accent-soft); color: var(--accent-text); font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; white-space: nowrap; }
 .so-withdraw:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
 .so-withdraw:disabled { opacity: .45; cursor: not-allowed; }
@@ -91,7 +100,6 @@ html[dir="rtl"] .so-facts dt { text-transform: none; font-size: 12.5px; }
   .so-batch.so-batch-grid { grid-template-columns: 44px minmax(0, 1fr); gap: 6px 12px; border-top: 1px solid var(--line); border-radius: var(--radius-md); margin-bottom: 8px; }
   .so-batch-grid .so-thumb { grid-row: span 5; align-self: start; }
   .so-cell[data-label]::before { content: attr(data-label) ' · '; color: var(--muted-2); font-size: 12px; }
-  .so-action { grid-column: 1 / -1; justify-content: stretch; }
   .so-withdraw { width: 100%; justify-content: center; }
 }
 @media (max-width: 520px) {
@@ -111,8 +119,6 @@ html[dir="rtl"] .so-facts dt { text-transform: none; font-size: 12.5px; }
 .si-qty small { color: var(--warning); font-size: 11px; font-weight: 700; white-space: nowrap; }
 .so-batches-title .so-pager-inline { margin-inline-start: auto; }
 
-/* Withdraw button inside a search result. */
-.so-withdraw.small { height: 30px; padding-inline: 10px; font-size: 12.5px; }
 
 /* The stock search results fold open and closed with <CollapseTransition>. */
 .si-collapse-inner { min-width: 0; }
@@ -128,7 +134,11 @@ html[dir="rtl"] .so-facts dt { text-transform: none; font-size: 12.5px; }
 .sh-head .so-pager-inline { margin-inline-start: auto; }
 .sh-list { display: grid; gap: 6px; margin: 0; padding: 10px 12px 12px; list-style: none; border-top: 1px solid var(--line); }
 .sh-list.busy { opacity: .55; transition: opacity var(--dur-fast); }
-.sh-row { display: grid; grid-template-columns: 44px minmax(0, 1.5fr) minmax(130px, 1fr) auto minmax(0, 1.2fr) minmax(56px, .6fr) minmax(0, .9fr) auto; gap: 12px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel); font-size: 13px; }
+.sh-row { display: grid; grid-template-columns: 44px minmax(0, 1.5fr) minmax(130px, 1fr) auto minmax(0, 1.2fr) minmax(56px, .6fr) minmax(0, .9fr); gap: 12px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel); font-size: 13px; }
+/* A found stock opens its variant's pop-up on that stock (the actions are there). */
+.sh-row { cursor: pointer; transition: border-color var(--dur-fast), background-color var(--dur-fast); }
+.sh-row:hover { border-color: var(--line-strong); background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
+.sh-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .sh-row.fresh { border-color: var(--success); background: var(--success-soft); animation: premium-pop var(--dur-base) var(--ease-out); }
 .sh-product { display: grid; gap: 2px; min-width: 0; }
 .sh-product strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }

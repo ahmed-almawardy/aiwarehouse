@@ -1,8 +1,5 @@
 import { createWebSocketRpc, type WebSocketRpcConnection, type WebSocketRpcEvent } from '../utils/websocket-rpc'
-import type { AdminDashboardMetrics } from './useAdminApi'
-import type { AdminUser } from '../types/catalog'
 import { LEGACY_PREFIX } from '../utils/legacyName'
-
 
 export interface AdminNotification {
   id: string

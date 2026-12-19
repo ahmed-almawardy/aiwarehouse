@@ -122,7 +122,7 @@ async def withdraw_batch(
     )
     db.add(record)
     await db.flush()
-    return withdrawal_dict(record, merchant_name=merchant.name, photo_url=_photo_url(prop.photo_path), style=prop.style, size=prop.size)
+    return withdrawal_dict(record, merchant_name=merchant.name, photo_url=_photo_url(prop.photo_path), style=prop.style, size=prop.size, label=prop.label)
 
 
 def _photo_url(path: str | None) -> str | None:
@@ -131,8 +131,9 @@ def _photo_url(path: str | None) -> str | None:
 
 
 def withdrawal_dict(row: MerchantStockMovement, *, merchant_name: str | None, photo_url: str | None = None,
-                    actor_email: str | None = None, style: str | None = None, size: str | None = None) -> dict:
-    """``style`` / ``size``: the variant's now (the movement keeps its colour as it was), beside the colour."""
+                    actor_email: str | None = None, style: str | None = None, size: str | None = None,
+                    label: str | None = None) -> dict:
+    """``style`` / ``size`` / ``label``: the variant's now (the movement keeps its colour as it was), beside the colour."""
     price = Decimal(row.unit_price or 0)
     return {
         "id": str(row.id),
@@ -144,7 +145,7 @@ def withdrawal_dict(row: MerchantStockMovement, *, merchant_name: str | None, ph
         "merchant_id": str(row.merchant_id), "merchant_name": merchant_name,
         "movement_type": row.movement_type, "quantity": int(row.quantity),
         "unit_price": format(price, ".2f"), "total": format(price * int(row.quantity), ".2f"), "currency": row.currency,
-        "color_name": row.color_name, "color_hex": row.color_hex, "style": style, "size": size,
+        "color_name": row.color_name, "color_hex": row.color_hex, "style": style, "size": size, "label": label,
         "batch_quantity_before": row.batch_quantity_before, "batch_quantity_after": row.batch_quantity_after,
         "product_quantity_before": row.product_quantity_before, "product_quantity_after": row.product_quantity_after,
         "note": row.note, "photo_url": photo_url, "actor_email": actor_email,
@@ -164,7 +165,7 @@ async def list_withdrawals(
     if merchant_id:
         conditions.append(MerchantStockMovement.merchant_id == _uuid(merchant_id, "merchant"))
 
-    base = (select(MerchantStockMovement, Merchant.name, ProductProp.photo_path, User.email, ProductProp.style, ProductProp.size)
+    base = (select(MerchantStockMovement, Merchant.name, ProductProp.photo_path, User.email, ProductProp.style, ProductProp.size, ProductProp.label)
             .join(Merchant, Merchant.id == MerchantStockMovement.merchant_id)
             .outerjoin(ProductProp, ProductProp.id == MerchantStockMovement.product_prop_id)
             .outerjoin(User, User.id == MerchantStockMovement.actor_user_id)
@@ -181,8 +182,8 @@ async def list_withdrawals(
         .group_by(MerchantStockMovement.currency).order_by(MerchantStockMovement.currency)
     )).all()
     return {
-        "items": [withdrawal_dict(row, merchant_name=name, photo_url=_photo_url(photo), actor_email=email, style=style, size=size)
-                  for row, name, photo, email, style, size in rows],
+        "items": [withdrawal_dict(row, merchant_name=name, photo_url=_photo_url(photo), actor_email=email, style=style, size=size, label=label)
+                  for row, name, photo, email, style, size, label in rows],
         "total": total, "limit": limit, "offset": offset, "has_more": offset + len(rows) < total,
         "totals": [{"currency": cur, "quantity": int(qty or 0), "amount": format(Decimal(amount or 0), ".2f")} for cur, qty, amount in sums],
     }

@@ -7,9 +7,12 @@
  * When a store refuses our server, "Import from your browser" does the same through the person's own browser: the
  * "Send to AI Warehouse" bookmark on the product page sends the pages here (utils/browserImport.ts; the page passes the
  * connection in as ``browserJob``).
+ * Two choices on top: "Add product" (all of the above) and "Add store" (StoreImportForm: every product of store pages,
+ * checked on the import's preview page before it is saved).
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { BookmarkPlus, ExternalLink, Link2, LoaderCircle, TriangleAlert, X } from '@lucide/vue'
+import { BookmarkPlus, ExternalLink, Link2, LoaderCircle, Store, TriangleAlert, X } from '@lucide/vue'
+import StoreImportForm from './StoreImportForm.vue'
 import { useAdminApi, type ImportedListing } from '~/composables/useAdminApi'
 import { useAppPreferences } from '~/composables/useAppPreferences'
 import { savedDraft } from '~/composables/useAutosave'
@@ -21,13 +24,20 @@ import { MAX_PHOTO_BYTES, MAX_VIDEO_BYTES, PHOTO_TYPES, VIDEO_TYPES, type Draft 
 import { IMPORT_STORES, importStore, importedDraft, mediaJobs, mediaName, mediaPlan, type MediaFiles } from '~/utils/productImport'
 import { askBrowser, bookmarkletHref, packPages, tellBrowser, type BrowserJob, type CapturedPage } from '~/utils/browserImport'
 
-const props = defineProps<{ browserJob?: BrowserJob | null; startInBrowser?: boolean }>()
+const props = defineProps<{ browserJob?: BrowserJob | null; startInBrowser?: boolean; initialMode?: 'product' | 'store'; initialDealer?: string }>()
 const emit = defineEmits<{ close: []; imported: [draft: Draft, info: ImportInfo] }>()
 const api = useAdminApi()
 const { t } = useAppPreferences()
 const { confirm } = useConfirm()
 const currentUser = useCurrentUser()
 
+/** Add product (one product's link) or Add store (every product of store pages). */
+const mode = ref<'product' | 'store'>(props.initialMode ?? 'product')
+const router = useRouter()
+function storeStarted(path: string) {
+  emit('close')
+  void router.push(path)
+}
 const link = ref('')
 const phase = ref<'idle' | 'reading' | 'browser' | 'media'>('idle')
 const done = ref(0)
@@ -206,6 +216,13 @@ function cancel() {
   emit('close')
 }
 const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') cancel() }
+/** Arrow keys move between the two choices, as in any tab list. */
+function onModeKey(event: KeyboardEvent) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  mode.value = mode.value === 'product' ? 'store' : 'product'
+  void nextTick(() => document.getElementById(`pi-mode-${mode.value}`)?.focus())
+}
 
 onMounted(async () => {
   window.addEventListener('keydown', onKey)
@@ -220,14 +237,26 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="pi-backdrop" role="presentation" @click.self="busy || emit('close')">
-    <section class="pi-box" role="dialog" aria-modal="true" aria-labelledby="pi-title" aria-describedby="pi-intro">
+    <section class="pi-box" role="dialog" aria-modal="true" aria-labelledby="pi-title" :aria-describedby="mode === 'product' ? 'pi-intro' : undefined">
       <header class="pi-header">
-        <span class="pi-icon" aria-hidden="true"><Link2 :size="18" /></span>
-        <h2 id="pi-title">{{ t('importTitle') }}</h2>
+        <span class="pi-icon" aria-hidden="true"><Store v-if="mode === 'store'" :size="18" /><Link2 v-else :size="18" /></span>
+        <h2 id="pi-title">{{ mode === 'store' ? t('storeImportTitle') : t('importTitle') }}</h2>
         <button type="button" class="pi-close" :aria-label="t('close')" :title="t('close')" @click="emit('close')"><X :size="18" /></button>
       </header>
 
-      <form class="pi-body" novalidate @submit.prevent="run">
+      <div class="pi-modes" role="tablist" :aria-label="t('importModes')">
+        <button
+          v-for="choice in (['product', 'store'] as const)" :id="`pi-mode-${choice}`" :key="choice" type="button" role="tab"
+          :aria-selected="mode === choice" :tabindex="mode === choice ? 0 : -1" :disabled="busy && mode !== choice"
+          :class="['pi-mode', { active: mode === choice }]" @click="mode = choice" @keydown="onModeKey"
+        >
+          <Store v-if="choice === 'store'" :size="16" /><Link2 v-else :size="16" />
+          <span><strong>{{ choice === 'store' ? t('importModeStore') : t('importModeProduct') }}</strong><small>{{ choice === 'store' ? t('importModeStoreHint') : t('importModeProductHint') }}</small></span>
+        </button>
+      </div>
+
+      <StoreImportForm v-if="mode === 'store'" :dealer="initialDealer" @cancel="emit('close')" @started="storeStarted" />
+      <form v-else class="pi-body" novalidate @submit.prevent="run">
         <p id="pi-intro" class="pi-intro">{{ t('importIntro') }}</p>
         <ul class="pi-stores" :aria-label="t('importStores')">
           <li v-for="item in IMPORT_STORES" :key="item.id" :class="{ active: store === item.id }">{{ item.label }}</li>
@@ -307,6 +336,16 @@ onBeforeUnmount(() => {
 .pi-close { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 99px; background: var(--panel-2); color: var(--muted); cursor: pointer; }
 .pi-close:hover { color: var(--text); border-color: var(--accent-border); }
 .pi-body { display: grid; gap: 12px; padding: 14px 22px 20px; }
+.pi-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 14px 22px 0; padding: 4px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel-2); }
+.pi-mode { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 12px; border: 1px solid transparent; border-radius: calc(var(--radius-md) - 3px); background: transparent; color: var(--muted); font: inherit; text-align: start; cursor: pointer; transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast), box-shadow var(--dur-fast); }
+.pi-mode svg { flex: none; }
+.pi-mode span { display: grid; gap: 1px; min-width: 0; }
+.pi-mode strong { font-size: 13.5px; }
+.pi-mode small { font-size: 11.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-mode:hover:not(:disabled) { color: var(--text); }
+.pi-mode.active { border-color: var(--accent-border); background: var(--panel); color: var(--accent-text); box-shadow: 0 2px 8px rgb(0 0 0 / .12); }
+.pi-mode:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pi-mode:disabled { opacity: .5; cursor: not-allowed; }
 .pi-intro, .pi-hint { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.7; }
 .pi-hint { font-size: 12.5px; }
 .pi-browser { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--accent-border); border-radius: var(--radius-md); background: color-mix(in srgb, var(--accent-soft) 55%, transparent); }

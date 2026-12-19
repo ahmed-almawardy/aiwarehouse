@@ -32,8 +32,10 @@ export interface HelperTexts { connecting: string; reading: string; noAnswer: st
 export function storePageHelper(APP: string, TEXT: HelperTexts) {
   const page = window as Window & { __aiwhImport?: () => void }
   if (page.__aiwhImport) { page.__aiwhImport(); return }
-  // Product pages only: Amazon /dp/<ASIN>, Noon's catalogue and /p/ pages, Jumia's .html pages.
-  const PATHS = [/\/dp\/[A-Z0-9]{10}/i, /\/gp\/product\/[A-Z0-9]{10}/i, /^\/_svc\/catalog\/api\/v3\/u\//, /\/p\/?$/, /\.html$/]
+  // Product pages: Amazon /dp/<ASIN>, Noon's catalogue and /p/ pages, Jumia's .html pages; and store pages (Add store):
+  // Amazon's results (/s), Noon's store and category pages.
+  const PATHS = [/\/dp\/[A-Z0-9]{10}/i, /\/gp\/product\/[A-Z0-9]{10}/i, /^\/_svc\/catalog\/api\/v3\/u\//, /\/p\/?$/, /\.html$/,
+    /^(\/-\/[a-z]{2})?\/s\/?$/, /^\/[a-z]+-(en|ar)\/[\w%.\-/]*$/]
   const box = document.createElement('div')
   box.setAttribute('role', 'status')
   box.style.cssText = 'position:fixed;z-index:2147483647;top:16px;left:50%;transform:translateX(-50%);max-width:min(440px,92vw);'
@@ -136,8 +138,13 @@ export function askBrowser(job: BrowserJob, need: NeedItem[], onPage: (count: nu
 }
 
 /** The pages as one upload: JSON, gzipped when the browser can (Amazon pages are large; they compress well). */
-export async function packPages(url: string, pages: CapturedPage[]): Promise<Blob> {
-  const json = new Blob([JSON.stringify({ url, pages })], { type: 'application/json' })
+export function packPages(url: string, pages: CapturedPage[]): Promise<Blob> {
+  return packBundle({ url, pages })
+}
+
+/** Any bundle of pages (Add store sends {target, pages}). */
+export async function packBundle(body: object): Promise<Blob> {
+  const json = new Blob([JSON.stringify(body)], { type: 'application/json' })
   if (typeof CompressionStream === 'undefined') return json
   return await new Response(json.stream().pipeThrough(new CompressionStream('gzip'))).blob()
 }

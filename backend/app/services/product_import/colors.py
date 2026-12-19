@@ -31,6 +31,50 @@ _WORDS = {
 }
 _BY_LENGTH = sorted(_WORDS, key=len, reverse=True)
 
+#: The colour picker's names (app/utils/arabicColors.ts: the same list, kept equal by a check): a picked colour is
+#: named after the nearest of these (CIE Lab distance), so a variant saved as "أسود" is found by "بيع الأسود".
+PICKER_PALETTE = (
+    ("أسود", "#000000"), ("أبيض", "#FFFFFF"), ("أوف وايت", "#FAF9F6"), ("عاجي", "#FFFFF0"), ("كريمي", "#FFFDD0"),
+    ("رمادي", "#808080"), ("فضي", "#C0C0C0"), ("فحمي", "#36454F"), ("جرافيت", "#383838"), ("تيتانيوم", "#878681"),
+    ("أحمر", "#D32F2F"), ("نبيتي", "#800020"), ("عنابي", "#800000"), ("وردي", "#EC407A"), ("روز جولد", "#B76E79"),
+    ("فوشيا", "#FF00FF"), ("برتقالي", "#F57C00"), ("أصفر", "#FBC02D"), ("ذهبي", "#D4AF37"), ("شامبين", "#F7E7CE"),
+    ("بيج", "#D7CCC8"), ("بني", "#795548"), ("برونزي", "#CD7F32"), ("نحاسي", "#B87333"), ("أخضر", "#388E3C"),
+    ("أخضر غامق", "#006400"), ("زيتي", "#808000"), ("نعناعي", "#98FF98"), ("تركواز", "#008080"), ("سماوي", "#00BCD4"),
+    ("لبني", "#ADD8E6"), ("أزرق", "#1976D2"), ("أزرق غامق", "#00008B"), ("كحلي", "#1A237E"), ("بنفسجي", "#7B1FA2"),
+    ("لافندر", "#E6E6FA"),
+    ("أحمر", "#FF0000"), ("أخضر", "#00FF00"), ("أزرق", "#0000FF"), ("برتقالي", "#FFA500"), ("ذهبي", "#FFD700"),
+    ("بني", "#8B4513"), ("بيج", "#F5F5DC"), ("بنفسجي", "#8000FF"),
+)
+
+
+def _lab(hex_: str) -> tuple[float, float, float] | None:
+    """CIE Lab (D65) of "#RRGGBB" (the same formulas as the picker's)."""
+    found = re.fullmatch(r"#?([0-9a-fA-F]{6})", (hex_ or "").strip())
+    if not found:
+        return None
+    value = int(found.group(1), 16)
+
+    def linear(channel: int) -> float:
+        c = channel / 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (linear((value >> shift) & 255) for shift in (16, 8, 0))
+    xyz = ((r * 0.4124 + g * 0.3576 + b * 0.1805) / 0.95047, r * 0.2126 + g * 0.7152 + b * 0.0722,
+           (r * 0.0193 + g * 0.1192 + b * 0.9505) / 1.08883)
+    fx, fy, fz = (t ** (1 / 3) if t > 216 / 24389 else (841 / 108) * t + 4 / 29 for t in xyz)
+    return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
+
+
+_PICKER_LAB = [(name, _lab(hex_)) for name, hex_ in PICKER_PALETTE]
+
+
+def picker_name(hex_: str | None) -> str:
+    """The colour picker's (Arabic) name of "#RRGGBB", or "" when it is not a colour."""
+    lab = _lab(hex_ or "")
+    if lab is None:
+        return ""
+    return min(_PICKER_LAB, key=lambda entry: sum((a - b) ** 2 for a, b in zip(lab, entry[1])))[0]
+
 
 def hex_from_name(name: str | None) -> str | None:
     """The swatch of a colour name: the whole name, else the longest colour word in it ("Mist Blue" -> blue)."""
@@ -43,6 +87,15 @@ def hex_from_name(name: str | None) -> str | None:
         if re.search(rf"(?<!\w){re.escape(word)}(?!\w)", value):
             return _WORDS[word]
     return None
+
+
+def is_colour_name(value: str | None) -> bool:
+    """A colour's name ("White", "Mist Blue", "أبيض"), not a choice's label: "1", "2", "#3", "Pack of 2" and "Style 4"
+    are not (no letters, or a number with no colour word in it)."""
+    text = " ".join((value or "").split())
+    if not text or not re.search(r"[^\W\d_]", text):  # no letter at all: a number or symbols
+        return False
+    return not re.search(r"\d", text) or hex_from_name(text) is not None
 
 
 def hex_from_photo(data: bytes) -> str | None:

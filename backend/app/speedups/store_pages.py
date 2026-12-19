@@ -2,9 +2,58 @@
 
 Amazon, Noon and Jumia pages are megabytes of HTML with large JSON blobs (Amazon's variant table and galleries, Jumia's
 ``window.__STORE__``, Noon's ``__NEXT_DATA__``). Finding where such a blob ends is a character-by-character scan, and
-collecting photo addresses must drop repeats; both run here, typed in ``store_pages.pxd``.
+collecting photo addresses must drop repeats; both run here, typed in ``store_pages.pxd``. So does finding a word in a
+page with the case of its letters ignored (``find_ci``: where an id or a class name appears), which Python's regex
+does about ten times slower.
 """
 from __future__ import annotations
+
+import re
+
+try:
+    import cython
+    COMPILED = cython.compiled  # True in the compiled module, False when this source runs as Python
+except ImportError:  # Cython is not installed: this source runs as Python
+    COMPILED = False
+
+
+def find_ci(text, needle, start):
+    """Index of the first ``needle`` in ``text`` at or after ``start``, ASCII letters compared with their case ignored
+    (other characters exactly); -1 when it is not there. As Python (not compiled), a regex does the same, faster
+    than this loop would."""
+    start = max(start, 0)
+    if not COMPILED:
+        found = re.compile(re.escape(needle), re.IGNORECASE | re.ASCII).search(text, start)
+        return found.start() if found else -1
+    length = len(text)
+    size = len(needle)
+    if size == 0:
+        return start if start <= length else -1
+    first = ord(needle[0])
+    if 65 <= first <= 90:
+        first += 32
+    last = length - size
+    index = start
+    while index <= last:
+        code = ord(text[index])
+        if 65 <= code <= 90:
+            code += 32
+        if code == first:
+            offset = 1
+            while offset < size:
+                code = ord(text[index + offset])
+                if 65 <= code <= 90:
+                    code += 32
+                wanted = ord(needle[offset])
+                if 65 <= wanted <= 90:
+                    wanted += 32
+                if code != wanted:
+                    break
+                offset += 1
+            if offset == size:
+                return index
+        index += 1
+    return -1
 
 
 def json_end(text, start, limit):

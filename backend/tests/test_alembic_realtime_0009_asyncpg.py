@@ -37,6 +37,23 @@ def test_dev_launcher_migrates_before_starting_api():
     assert stop_step < api_build_step < migration_step < api_start_step
 
 
+
+def test_dev_launchers_start_the_worker_once_the_api_is_up():
+    """Without the worker, background jobs (store imports, photo indexing) wait in Redis forever."""
+    root = Path(__file__).parents[2]
+    source = read_or_skip(root / "scripts" / "dev.sh")
+    assert source.index("stop worker >/dev/null") < source.index('stop api >/dev/null')  # never an old worker on a new schema
+    assert source.index("up -d qdrant redis") < source.index("up -d api")
+    health = source.index("FastAPI did not become healthy")
+    worker_start = source.index("up -d worker --no-deps --force-recreate")  # a fresh worker: the current code, every job
+    assert health < worker_start < source.index("inspect ping") < source.index("exec bun run dev")
+    assert "BACKEND=(postgres qdrant redis api worker)" in source and "stop worker api redis qdrant postgres" in source
+    # dev-nofront.sh is the same backend, without Nuxt (one script to keep right).
+    nofront = read_or_skip(root / "scripts" / "dev-nofront.sh")
+    assert 'DEV_NO_FRONTEND=1 exec "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/dev.sh" "$@"' in nofront
+    assert source.index('if [[ "$NO_FRONTEND" == "1" ]]; then\n  cat <<\'INFO\'') < source.index("exec bun run dev")
+
+
 def test_production_deploy_stops_old_api_before_migration():
     script = Path(__file__).parents[2] / "deploy.sh"
     source = read_or_skip(script)

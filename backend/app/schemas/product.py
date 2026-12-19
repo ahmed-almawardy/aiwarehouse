@@ -80,6 +80,7 @@ class InventoryVariantIn(BaseModel):
     merchant_skus: list[MerchantSkuIn] = Field(min_length=1, max_length=50)
     set_of: int | None = Field(default=None, gt=0, le=1_000_000)  # optional "Set of" (pieces per unit)
     style: str | None = Field(default=None, max_length=80)  # optional, beside the colour
+    label: str | None = Field(default=None, max_length=80)  # optional: what else tells the variant apart
     size: str | None = Field(default=None, max_length=40)
     fn_sku: str | None = Field(default=None, max_length=40)  # Amazon's fulfilment code
     # How many of the uploaded ``variant_photos`` (taken in order, variant after variant) belong to this variant.

@@ -19,6 +19,8 @@ import { variantLabel } from '../../utils/variantLabel'
 useSeoMeta({ title: 'Stock In · AI Warehouse', description: 'Add new stock to a product variant, received from one of its merchants.' })
 
 type VariantRef = { product: AdminProduct; batch: ProductPropBatch }
+/** The pop-up's variant, and the stock to show first (a search result opens on its own stock). */
+type StocksRef = VariantRef & { selectId?: string | null }
 
 const api = useAdminApi()
 const currentUser = useCurrentUser()
@@ -47,14 +49,16 @@ const stock = useStockRows()
 const hits = useStockSearch()
 const newRowId = ref<string | null>(null)
 /** The variant whose stocks pop-up is open (a tab per stock that still holds units, newest first). */
-const stocksOf = ref<VariantRef | null>(null)
+const stocksOf = ref<StocksRef | null>(null)
 const stocksModal = ref<InstanceType<typeof VariantStocksModal> | null>(null)
 /** The pop-up follows the freshly loaded variant (its quantity and price change with every stock-in). */
-const stocksView = computed<VariantRef | null>(() => {
+const stocksView = computed<StocksRef | null>(() => {
   if (!stocksOf.value) return null
-  const product = products.value.find(item => item.id === stocksOf.value!.product.id)
+  const id = stocksOf.value.product.id
+  // The product listed on this page, else the one loaded with the search results.
+  const product = products.value.find(item => item.id === id) ?? hits.productById(id)
   const batch = product?.product_props.find(item => item.id === stocksOf.value!.batch.id)
-  return product && batch ? { product, batch } : stocksOf.value
+  return product && batch ? { ...stocksOf.value, product, batch } : stocksOf.value
 })
 
 const canStockIn = computed(() => ['admin', 'dev'].includes(user.value?.role || ''))
@@ -98,12 +102,11 @@ function variantMerchants(batch: ProductPropBatch): MerchantSku[] {
 }
 /** The variant's price: the unit price of its newest stock row, 0 while it has no stock row. */
 const unitPrice = (batch: ProductPropBatch) => batch.stock_price ?? '0.00'
-/** A standalone result can get more stock once its product has loaded. */
-const canStockInHit = (row: MerchantReceipt) => Boolean(hits.productOf(row) && hits.batchOf(row))
-function stockInHit(row: MerchantReceipt) {
+/** A search result opens its variant's pop-up on that stock (stock is added there). */
+function openHit(row: MerchantReceipt) {
   const product = hits.productOf(row)
   const batch = hits.batchOf(row)
-  if (product && batch) openStockIn(product, batch)
+  if (product && batch) stocksOf.value = { product, batch, selectId: row.id }
 }
 function shortText(text?: string | null, size = 14) {
   const letters = [...(text || '').trim()]
@@ -263,7 +266,7 @@ onBeforeUnmount(() => {
     <StockSearchResults
       v-if="canStockIn && search.trim() && hits.rows.value.length"
       mode="in" :rows="hits.rows.value" :total="hits.total.value" :page="hits.page.value" :pages="hits.pages.value" :loading="hits.loading.value"
-      :can-act="canStockInHit" :highlight-id="newRowId" @update:page="hits.load(search, $event)" @act="stockInHit"
+      :highlight-id="newRowId" @update:page="hits.load(search, $event)" @open="openHit"
     />
 
     <section v-if="canStockIn" class="so-card">
@@ -294,7 +297,7 @@ onBeforeUnmount(() => {
           <CollapseTransition>
           <div v-if="expandedId === product.id" :id="`variants-${product.id}`" class="so-batches">
             <header class="so-batches-title">
-              <strong>{{ t('variants') }} ({{ formatNumber(product.product_props.length) }})</strong>
+              <strong>{{ t('variants') }} ({{ formatNumber(product.product_props.length) }})</strong><small>{{ t('stockInRowsHint') }}</small>
               <MiniPager class="so-pager-inline" :page="stock.variantPage[product.id] ?? 0" :pages="stock.variantPages(product)" :label="t('variants')" @update:page="stock.showVariantPage(product, $event)" />
             </header>
             <p v-if="!product.product_props.length" class="so-state small">{{ t('noProductBatches') }}</p>
@@ -306,7 +309,6 @@ onBeforeUnmount(() => {
                 <span>{{ t('color') }}</span>
                 <span>{{ t('description') }}</span>
                 <span>{{ t('variantMerchants') }}</span>
-                <span />
               </div>
               <Transition :name="`page-${stock.variantDirection[product.id] ?? 'next'}`" mode="out-in">
               <div :key="stock.variantPage[product.id] ?? 0">
@@ -333,11 +335,6 @@ onBeforeUnmount(() => {
                   <span v-for="entry in batch.merchant_skus || []" :key="entry.sku" class="si-chip" :title="entry.sku"><bdi>{{ entry.merchant_name || '—' }}</bdi><code>{{ entry.sku }}</code></span>
                   <span v-if="!batch.merchant_skus?.length" class="so-muted">—</span>
                 </span>
-                <span class="so-action">
-                  <button type="button" class="so-withdraw" :title="t('addStockTitle')" @click.stop="openStockIn(product, batch)">
-                    <PackageOpen :size="15" />{{ t('addStock') }}
-                  </button>
-                </span>
               </div>
               </template>
               </div>
@@ -360,7 +357,7 @@ onBeforeUnmount(() => {
     <Teleport to="body">
       <!-- The variant's stocks: a tab per stock; "Add stock" opens the form below on top of it -->
       <VariantStocksModal
-        v-if="stocksView" ref="stocksModal" mode="in" :product="stocksView.product" :batch="stocksView.batch"
+        v-if="stocksView" ref="stocksModal" mode="in" :product="stocksView.product" :batch="stocksView.batch" :select-id="stocksView.selectId"
         @close="stocksOf = null" @act="openStockIn(stocksView!.product, stocksView!.batch)"
       />
 
@@ -415,7 +412,7 @@ onBeforeUnmount(() => {
 <style scoped src="../../assets/css/stock-browser.css"></style>
 <style scoped>
 .si-product-grid { display: grid; grid-template-columns: 52px minmax(0, 2.6fr) 100px 110px 24px; gap: 14px; align-items: center; }
-.si-variant-grid { display: grid; grid-template-columns: 44px 70px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr) auto; gap: 12px; align-items: center; }
+.si-variant-grid { display: grid; grid-template-columns: 44px 70px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr); gap: 12px; align-items: center; }
 .si-variant { cursor: pointer; }
 /* Quantities flash green: stock went up (premium.css motion-tick). */
 .so-strong b { --tick: var(--success); font-weight: inherit; }

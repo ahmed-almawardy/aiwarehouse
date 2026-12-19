@@ -41,6 +41,7 @@ export const PAGE_ACCESS = [
   { key: 'withdrawals', path: '/admin/withdrawals', allowed: canViewDashboard },
   { key: 'accounting', path: ACCOUNTING_PATH, allowed: canUseAccounting },
   { key: 'merchants', path: '/admin/merchants', allowed: canManageMerchants },
+  { key: 'dealers', path: '/admin/merchants/dealers', allowed: canManageMerchants },
   { key: 'users', path: '/admin/users', allowed: canManageMerchants },
 ] as const
 export type PageKey = typeof PAGE_ACCESS[number]['key']

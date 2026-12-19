@@ -269,6 +269,10 @@ class ProductProp(Base):
     style: Mapped[str | None] = mapped_column(String(80), nullable=True)
     size: Mapped[str | None] = mapped_column(String(40), nullable=True)
     fn_sku: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    #: Optional: what tells the variant apart besides its colour, style and size ("2" of "Number of Items", "Pack of 3").
+    label: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    #: The variant's page in the store it was imported from (Add store), to open the original.
+    source_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     # The cover photo (the variant's first photo); every photo and video is a ProductMedia row.
     photo_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Who added the variant (the Products page lists variants with this user).
@@ -480,6 +484,91 @@ class BackgroundJob(Base):
     queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class StoreImport(Base):
+    """One "Add store" import: every product (and its variants) of one or more store pages, read in the background
+    (``state`` holds what is left to read), checked on the preview page, then saved for one dealer on Confirm."""
+    __tablename__ = "store_imports"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('running', 'needs_browser', 'ready', 'saving', 'saved', 'cancelled', 'failed')",
+            name="ck_store_imports_status_allowed",
+        ),
+        Index("ix_store_imports_merchant_created", "merchant_id", "created_at"),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    merchant_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("merchants.id", ondelete="CASCADE"), nullable=False)
+    created_by_user_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    urls: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="running")
+    #: Save what is complete without waiting for Confirm (quantity and price changes included).
+    auto_confirm: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: What is left to read: {"listings": [store page urls], "products": [product urls], "known": [variant SKUs], ...}
+    state: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    saved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    merchant: Mapped["Merchant"] = relationship()
+    items: Mapped[list["StoreImportItem"]] = relationship(
+        back_populates="store_import", cascade="all, delete-orphan", order_by="StoreImportItem.position",
+    )
+
+
+class StoreImportItem(Base):
+    """One store product of an import: the editable draft (``data``: product fields and variants), or why it was
+    skipped. ``product_id``: the product it updates (found by its dealer SKUs, else name and brand), then the one saved."""
+    __tablename__ = "store_import_items"
+    __table_args__ = (
+        CheckConstraint("status IN ('ready', 'skipped', 'saved', 'removed')", name="ck_store_import_items_status_allowed"),
+        Index("ix_store_import_items_import_position", "store_import_id", "position"),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    store_import_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("store_imports.id", ondelete="CASCADE"), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    source_url: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="ready")
+    #: new | updated | unchanged (worked out when the item is read and after each edit); None while skipped.
+    outcome: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    data: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    error_reason: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    product_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("products.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    store_import: Mapped[StoreImport] = relationship(back_populates="items")
+
+
+class ImportMark(Base):
+    """A product (or one of its variants) that an import created ("new") or changed ("updated"). Each person sees the
+    badge until they open the product after the mark (ProductSeen)."""
+    __tablename__ = "import_marks"
+    __table_args__ = (
+        CheckConstraint("kind IN ('new', 'updated')", name="ck_import_marks_kind_allowed"),
+        Index("ix_import_marks_product", "product_id", "created_at"),
+    )
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    product_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    product_prop_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("product_props.id", ondelete="CASCADE"), nullable=True)
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    store_import_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("store_imports.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
+
+
+class ProductSeen(Base):
+    """When a person last opened a product (clears the product's import badges for that person)."""
+    __tablename__ = "product_seen"
+    __table_args__ = (UniqueConstraint("user_id", "product_id", name="uq_product_seen_user_product"),)
+
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    product_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
 
 
 class ProductBarcode(Base):

@@ -5,19 +5,26 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.dev.yml)
+# The backend: the API, the background-job worker (Celery: store imports, photo indexing, media clean-up, the nightly
+# schedule) and what they use. Without the worker, jobs wait in Redis and never run.
+BACKEND=(postgres qdrant redis api worker)
+# ./scripts/dev-nofront.sh: the same backend, without Nuxt (run the frontend yourself).
+NO_FRONTEND="${DEV_NO_FRONTEND:-0}"
+SELF="./scripts/dev.sh"
+[[ "$NO_FRONTEND" == "1" ]] && SELF="./scripts/dev-nofront.sh"
 
 usage() {
-  cat <<'USAGE'
-AI Warehouse local Nuxt development launcher
+  cat <<USAGE
+AI Warehouse local development launcher
 
 Usage:
-  ./scripts/dev.sh                 Start PostgreSQL, Qdrant, API and Nuxt HMR
-  ./scripts/dev.sh --rebuild-api   Rebuild the API image before starting
-  ./scripts/dev.sh --logs          Show backend logs (does not start Nuxt)
-  ./scripts/dev.sh --stop          Stop the dev backend containers
-  ./scripts/dev.sh --help          Show this help
+  $SELF                 Start PostgreSQL, Qdrant, Redis, the API and the worker$([[ "$NO_FRONTEND" == "1" ]] || echo ", then Nuxt HMR")
+  $SELF --rebuild-api   Rebuild the backend image (API and worker) before starting
+  $SELF --logs          Follow the backend logs (API, worker, Redis, PostgreSQL, Qdrant)
+  $SELF --stop          Stop the dev backend containers
+  $SELF --help          Show this help
 
-Frontend: http://localhost:3000
+Frontend: http://localhost:3000$([[ "$NO_FRONTEND" == "1" ]] && echo " (not started by this script)")
 API:      http://localhost:8000
 Qdrant:   http://localhost:6333
 USAGE
@@ -48,22 +55,23 @@ command -v python3 >/dev/null 2>&1 || { echo "ERROR: Python 3 is required for fi
 python3 backend/scripts/configure_env.py
 
 if [[ "$MODE" == "stop" ]]; then
-  "${COMPOSE[@]}" stop api qdrant postgres
+  "${COMPOSE[@]}" stop worker api redis qdrant postgres
   echo "AI Warehouse development services stopped. Persistent volumes were kept."
   exit 0
 fi
 
 if [[ "$MODE" == "logs" ]]; then
-  "${COMPOSE[@]}" logs -f --tail=150 postgres qdrant api
+  "${COMPOSE[@]}" logs -f --tail=150 "${BACKEND[@]}"
   exit 0
 fi
 
-command -v bun >/dev/null 2>&1 || { echo "ERROR: Bun is required (https://bun.sh)." >&2; exit 1; }
-command -v node >/dev/null 2>&1 || { echo "ERROR: Node.js is required for the Nuxt dev server (Node 20+ recommended)." >&2; exit 1; }
-
-if [[ ! -x "node_modules/.bin/nuxt" ]]; then
-  echo "Installing frontend dependencies with Bun..."
-  bun install
+if [[ "$NO_FRONTEND" != "1" ]]; then
+  command -v bun >/dev/null 2>&1 || { echo "ERROR: Bun is required (https://bun.sh)." >&2; exit 1; }
+  command -v node >/dev/null 2>&1 || { echo "ERROR: Node.js is required for the Nuxt dev server (Node 20+ recommended)." >&2; exit 1; }
+  if [[ ! -x "node_modules/.bin/nuxt" ]]; then
+    echo "Installing frontend dependencies with Bun..."
+    bun install
+  fi
 fi
 
 echo "Starting PostgreSQL first..."
@@ -73,7 +81,9 @@ echo "Starting PostgreSQL first..."
 # Synchronize the aiw role with the current root .env password before the API/migrations start.
 python3 scripts/sync_postgres_password.py
 
-# Stop the old API so it never serves requests against a half-migrated schema.
+# Stop the old API so it never serves requests against a half-migrated schema (and the old worker: it would run jobs
+# against it, and an old worker drops jobs it does not know).
+"${COMPOSE[@]}" stop worker >/dev/null 2>&1 || true
 "${COMPOSE[@]}" stop api >/dev/null 2>&1 || true
 
 API_BUILD_ARGS=(--pull=false)  # never empty: bash 3.2 (macOS) rejects "${empty[@]}" under set -u
@@ -82,12 +92,14 @@ if [[ "$MODE" == "rebuild" ]]; then
   API_BUILD_ARGS=(--pull)
 fi
 "${COMPOSE[@]}" build "${API_BUILD_ARGS[@]}" api
+# The worker is the same Dockerfile and code: its build comes from the API's layers (no second download).
+"${COMPOSE[@]}" build --pull=false worker
 
 echo "Applying database migrations..."
 "${COMPOSE[@]}" run --rm api alembic upgrade head
 
-echo "Starting Qdrant and FastAPI..."
-"${COMPOSE[@]}" up -d qdrant --remove-orphans
+echo "Starting Qdrant, Redis and FastAPI..."
+"${COMPOSE[@]}" up -d qdrant redis --remove-orphans
 "${COMPOSE[@]}" up -d api --remove-orphans --force-recreate
 
 echo "Waiting for FastAPI health endpoint at http://127.0.0.1:8000/health ..."
@@ -111,8 +123,43 @@ raise SystemExit(1)
 PY
 then
   echo "ERROR: FastAPI did not become healthy. Recent container logs:" >&2
-  "${COMPOSE[@]}" logs --tail=120 api postgres qdrant >&2 || true
+  "${COMPOSE[@]}" logs --tail=120 api postgres qdrant redis >&2 || true
   exit 1
+fi
+
+# Always a fresh worker: it runs the current code and knows every job (it also restarts itself when backend code changes).
+echo "Starting the background-job worker..."
+"${COMPOSE[@]}" up -d worker --no-deps --force-recreate
+echo "Waiting for the worker to answer..."
+worker_ready=0
+for _ in $(seq 1 60); do
+  if "${COMPOSE[@]}" exec -T worker celery -A app.jobs.celery_app:celery_app inspect ping --timeout 5 >/dev/null 2>&1; then
+    worker_ready=1
+    break
+  fi
+  sleep 3
+done
+if [[ "$worker_ready" != "1" ]]; then
+  echo "ERROR: The worker did not start. Background jobs (store imports, photo indexing) would wait forever. Recent logs:" >&2
+  "${COMPOSE[@]}" logs --tail=120 worker redis >&2 || true
+  exit 1
+fi
+echo "Worker is ready."
+
+if [[ "$NO_FRONTEND" == "1" ]]; then
+  cat <<'INFO'
+
+AI Warehouse development backend is ready.
+  Backend API:         http://localhost:8000
+  Backend docs:        http://localhost:8000/docs
+  API health:          http://localhost:8000/health
+  Qdrant:              http://localhost:6333
+  Worker:              running (./scripts/dev-nofront.sh --logs)
+
+Start the frontend yourself (for example: bun run dev).
+Use ./scripts/dev-nofront.sh --stop to stop the backend containers.
+INFO
+  exit 0
 fi
 
 export NUXT_PUBLIC_API_BASE="${NUXT_PUBLIC_API_BASE:-http://localhost:8000}"
@@ -129,10 +176,11 @@ AI Warehouse development stack is ready.
   Backend docs:        http://localhost:8000/docs
   API health:          http://localhost:8000/health
   Qdrant:              http://localhost:6333
+  Worker:              running (./scripts/dev.sh --logs)
 
 Edit Vue files and Nuxt will hot-reload automatically.
 Press Ctrl+C to stop Nuxt. Backend containers remain running.
-Use ./scripts/dev.sh --stop to stop PostgreSQL, Qdrant and API.
+Use ./scripts/dev.sh --stop to stop PostgreSQL, Qdrant, Redis, the API and the worker.
 INFO
 
 exec bun run dev

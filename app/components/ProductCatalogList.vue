@@ -8,10 +8,12 @@
  * Used by /admin/productInventory (Admin/Dev management; /admin/products lists variants instead).
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import ImportBadge from './ImportBadge.vue'
+import { useImportBadges } from '~/composables/useImportBadges'
 import { Sparkles,
-  Barcode, Boxes, CalendarClock, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleCheck,
-  Download, FileImage, Image as ImageIcon, LoaderCircle, Package, PackageOpen, PackageX, RefreshCw,
-  Search, ShieldCheck, Tag, Video, X
+  Barcode, CalendarClock, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleCheck,
+  Download, ExternalLink, FileImage, Image as ImageIcon, LoaderCircle, Package, PackageOpen, PackageX, RefreshCw,
+  Search, ShieldCheck, Tag, X
 } from '@lucide/vue'
 import {
   useAdminApi, type AdminProduct, type AdminProductsResponse, type ProductPropBatch
@@ -86,6 +88,12 @@ function formatInventoryValue(product: AdminProduct) {
 const formatBatchTotal = (batch: ProductPropBatch) =>
   formatMoney(batch.batch_total_value ?? '0.00', batch.currency)
 
+/** The store page a variant was imported from (Add store): an https address only, and its site's name. */
+const storeLink = (batch: ProductPropBatch) => (batch.source_url && /^https:\/\//i.test(batch.source_url) ? batch.source_url : '')
+function storeHost(batch: ProductPropBatch) {
+  try { return new URL(storeLink(batch)).hostname.replace(/^www\./, '') } catch { return storeLink(batch) }
+}
+
 function formatDate(value: string | null) {
   const date = value ? new Date(value) : null
   if (!date || Number.isNaN(date.getTime())) return '?'
@@ -123,6 +131,7 @@ async function loadProducts(isRefresh = false) {
       search: search.value, stockStatus: stockFilter.value, limit: pageSize, offset: page.value * pageSize
     })
     products.value = result.items
+    void importBadges.load(result.items.map(item => item.id))
     total.value = result.total ?? null
     hasMore.value = result.has_more
     if (expandedId.value && !result.items.some(item => item.id === expandedId.value)) expandedId.value = null
@@ -134,8 +143,11 @@ async function loadProducts(isRefresh = false) {
   }
 }
 
+/** New / Updated badges (a store import saved the product), until this person opens it. */
+const importBadges = useImportBadges()
 function toggleDetails(id: string) {
   expandedId.value = expandedId.value === id ? null : id
+  if (expandedId.value === id) void importBadges.seen(id)
 }
 
 function changePage(next: number) {
@@ -193,6 +205,7 @@ const onProductsChanged = () => void reload()
 onMounted(async () => {
   window.addEventListener('aiwarehouse:products-changed', onProductsChanged)
   await filtersDraft.ready // the first request already uses the saved search/filter
+  if (typeof route.query.search === 'string') search.value = route.query.search // a link to one product (a dealer's page)
   filtersRestored = true
   await loadProducts()
   const requested = typeof route.query.product === 'string' ? route.query.product : null
@@ -303,6 +316,7 @@ function toggleVariants(id: string) {
               <button type="button" class="product-name-button" dir="auto" @click="toggleDetails(product.id)">
                 {{ product.name }}
               </button>
+              <ImportBadge :kind="importBadges.productBadge(product.id)" />
               <small v-if="product.brand" class="product-brand" dir="auto">{{ product.brand }}</small>
               <small class="product-id">{{ product.sku || product.id.slice(0, 8) }}</small>
             </div>
@@ -425,6 +439,7 @@ function toggleVariants(id: string) {
                     @click="group.first && group.more ? toggleVariants(product.id) : undefined"
                   >
                     <span class="color-dot" :style="{ backgroundColor: batch.color_hex || 'var(--muted-2)' }" />
+                    <ImportBadge :kind="importBadges.variantBadge(product.id, batch.id)" />
                     <strong>{{ formatMoney(batch.quantity > 0 ? (batch.stock_price ?? '0.00') : '0.00', batch.currency) }}</strong>
                     <span class="batch-quantity">{{ formatNumber(batch.quantity) }} {{ t('units') }}<UBadge v-if="batch.quantity <= 0" :label="t('soldOut')" color="error" variant="subtle" size="sm" class="sold-out-badge" /></span>
                     <span v-if="group.first && group.more" class="product-variants-more">
@@ -438,10 +453,15 @@ function toggleVariants(id: string) {
                     <span>{{ formatDate(batch.created_at) }}</span>
                   </div>
                   <!-- Optional: style and size (beside the colour) and the FN SKU. -->
-                  <dl v-if="batch.style || batch.size || batch.fn_sku" class="product-batch-facts">
+                  <dl v-if="batch.style || batch.size || batch.fn_sku || storeLink(batch)" class="product-batch-facts">
                     <div v-if="batch.style"><dt>{{ t('invStyle') }}</dt><dd><bdi>{{ batch.style }}</bdi></dd></div>
                     <div v-if="batch.size"><dt>{{ t('invSize') }}</dt><dd><bdi>{{ batch.size }}</bdi></dd></div>
                     <div v-if="batch.fn_sku"><dt>{{ t('invFnSku') }}</dt><dd><code dir="ltr">{{ batch.fn_sku }}</code></dd></div>
+                    <!-- Imported with Add store: the variant's page in that store. -->
+                    <div v-if="storeLink(batch)">
+                      <dt>{{ t('variantStorePage') }}</dt>
+                      <dd><a class="product-batch-link" :href="storeLink(batch)" target="_blank" rel="noopener noreferrer" :title="storeLink(batch)" @click.stop><ExternalLink :size="12" /><bdi dir="ltr">{{ storeHost(batch) }}</bdi></a></dd>
+                    </div>
                   </dl>
 
                   <ul v-if="batch.merchant_skus?.length" class="product-batch-skus" :aria-label="t('invMerchantSkus')">
@@ -1478,6 +1498,9 @@ function toggleVariants(id: string) {
 .product-batch-facts { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
 .product-batch-facts > div { display: inline-flex; align-items: baseline; gap: 5px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 99px; background: var(--panel-2); font-size: 12.5px; }
 .product-batch-facts dt { color: var(--muted); font-weight: 650; }
+.product-batch-link { display: inline-flex; align-items: center; gap: 4px; color: var(--accent-text); font-weight: 700; text-decoration: none; }
+.product-batch-link:hover { text-decoration: underline; }
+.product-batch-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .product-batch-facts dd { margin: 0; color: var(--text); font-weight: 750; }
 .detail-fn-sku { margin: 4px 0 0; color: var(--muted); font-size: 12.5px; font-weight: 650; }
 .detail-fn-sku code { color: var(--text); font-weight: 800; }

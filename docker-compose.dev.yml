@@ -23,12 +23,14 @@ services:
       - ./backend/scripts:/app/scripts
       - model_cache:/models
 
-  # Restarts the worker whenever backend code changes (watchfiles comes with uvicorn[standard]).
+  # Restarts the worker whenever backend code changes (watchfiles comes with uvicorn[standard]). Like the API, it installs
+  # curl_cffi when an older image lacks it (store imports read Amazon and Noon with it). Two jobs at once: a store import
+  # holds one for up to 10 minutes, and photo indexing must not wait behind it.
   worker:
     build:
       context: backend
       dockerfile: Dockerfile_dev
-    command: ["watchfiles", "--filter", "python", "celery -A app.jobs.celery_app:celery_app worker -B --loglevel=INFO --concurrency=1 --schedule=/tmp/celerybeat-schedule", "/app/app"]
+    command: ["sh", "-c", "python -c 'import curl_cffi' 2>/dev/null || pip install -q --disable-pip-version-check 'curl_cffi>=0.7,<1'; exec watchfiles --filter python 'celery -A app.jobs.celery_app:celery_app worker -B --loglevel=INFO --concurrency=${CELERY_CONCURRENCY:-2} --schedule=/tmp/celerybeat-schedule' /app/app"]
     volumes:
       - ./backend/data:/app/data
       - ./backend/app:/app/app

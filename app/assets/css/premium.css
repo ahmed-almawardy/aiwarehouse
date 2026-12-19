@@ -177,7 +177,7 @@ html[data-theme] :is(.wd-row, .so-product):nth-child(6) { animation-delay: 120ms
 html[data-theme] :is(.wd-row, .so-product):nth-child(n+7) { animation-delay: 150ms; }
 
 /* Notices and the side menu */
-html[data-theme] :is(.so-notice, .page-notice, .wd-error, .so-error) { animation: motion-drop var(--dur-base) var(--ease-out) both; }
+html[data-theme] :is(.page-notice, .wd-error, .so-error) { animation: motion-drop var(--dur-base) var(--ease-out) both; }
 html[data-theme] .admin-nav-link > span { transition: opacity var(--dur-base) var(--ease-out); }
 html[data-theme] .nav-collapsed .admin-nav-link svg { animation: motion-scale var(--dur-fast) var(--ease-out) both; }
 

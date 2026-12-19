@@ -723,3 +723,138 @@ def test_a_variant_without_photos_takes_its_own_colours_only():
     single.variants = [ImportedVariant(sku="J1", color_name="Silver")]
     complete(single)
     assert single.variants[0].photos == ["https://eg.jumia.is/p/1.jpg"]  # one variant: the product's photos are its own
+
+
+def test_finding_an_element_by_id_or_class_quickly_finds_the_same_element():
+    """by_id / by_class try only the tags around the id or class name (a megabyte page has thousands of tags): the
+    element found is the one the plain search over every tag finds, in every case below."""
+    import random
+
+    from app.services.product_import.web import by_class, by_id, element
+
+    def plain_id(page, id_):
+        return element(page, rf"""\bid\s*=\s*["']{re.escape(id_)}["']""")
+
+    def plain_class(page, name, start=0):
+        return element(page, rf"""\bclass\s*=\s*["'](?:[^"']*\s)?{re.escape(name)}(?:\s[^"']*)?["']""", start)
+
+    pages = [
+        '<div id="productTitle">Box</div>',
+        '<DIV ID="PRODUCTTITLE"><span>Upper</span></DIV>',  # case ignored, like the plain search
+        '<span data-x="id=\'productTitle\'">no</span><h1 id="productTitle">yes</h1>',  # the name inside another value
+        '<p>productTitle in text</p><b>productTitle</b><span id="productTitle">third</span>',
+        '<div title="a<b" id="productTitle">a "<" inside an attribute</div>',
+        '<div title="a>b" id="productTitle">a ">" inside an attribute</div>',
+        '<img id="productTitle" src="x.jpg"><div id="productTitle">void first</div>',
+        '<div class="a po-color b"><span>Colour</span><span>Red</span></div><div class="po-color">second</div>',
+        '<div class="po-colorful">not this</div><div class="x po-color">this</div>',
+        '<div id="other">nothing here</div>',
+        '<div id="productTitleX">longer id</div><div id="productTitle">exact</div>',
+        '<İ id="x"><div id="productTitle">a letter that lowers into two</div>',
+        "",
+    ]
+    for page in pages:
+        assert by_id(page, "productTitle") == plain_id(page, "productTitle"), page
+        for start in (0, 5, 30):
+            assert by_class(page, "po-color", start) == plain_class(page, "po-color", start), (page, start)
+    rnd = random.Random(11)
+    parts = ['<div id="productTitle">', '<div class="a po-color">', "</div>", "<span>", "</span>", 'id="productTitle"',
+             "<", ">", '"', "productTitle", "po-color", "<img id='productTitle'>", " ", "x", "İ", "<DIV ID='PRODUCTTITLE'>"]
+    for _ in range(1500):  # and over random markup
+        page = "".join(rnd.choice(parts) for _ in range(rnd.randint(1, 18)))
+        assert by_id(page, "productTitle") == plain_id(page, "productTitle"), page
+        start = rnd.randint(0, 20)
+        assert by_class(page, "po-color", start) == plain_class(page, "po-color", start), (page, start)
+
+
+def test_galleries_are_found_where_the_plain_search_finds_them():
+    from app.services.product_import import amazon
+
+    pages = ["", "colorImages", "'colorImages': {'initial': [1]}", 'x "colorImages" : { "initial" : [2]} y "colorImages":{"initial":[3]}',
+             "\"colorImages': {'initial': []}", "colorImages'colorImages': {'initial': [4]}", "'colorImages\" : {\"initial\": []}"]
+    for page in pages:
+        assert [m.span() for m in amazon._galleries(page)] == [m.span() for m in amazon._GALLERY.finditer(page)], page
+
+
+# ---- a variant's colour is a colour; its other choices are its label, size or style ----------------------------------
+
+def _items_page(asin: str, *, dimension: str, values: dict, colour_row: str, lang: str = "en") -> str:
+    """An Amazon page whose variants differ by ``dimension`` ("number_of_items" …), its colour only in its details."""
+    page = _amazon_page(asin, title="Bottle Cleaning Brush", price="120.00", availability="In Stock", gallery=[f"brush-{asin}"], lang=lang)
+    page = re.sub(r'"dimensionValuesDisplayData" : \{.*?\}, "dimensions" : \["color_name"\]',
+                  f'"dimensionValuesDisplayData" : {json.dumps(values)}, "dimensions" : {json.dumps([dimension] if isinstance(dimension, str) else dimension)}', page)
+    return page.replace('<table><tr class="a-spacing-small po-brand">', colour_row + '<table><tr class="a-spacing-small po-brand">')
+
+
+def _serve(monkeypatch, pages: dict[str, str]):
+    fallback = _handler([])
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path in pages:
+            return httpx.Response(200, text=pages[request.url.path], headers={"content-type": "text/html"})
+        return fallback(request)
+
+    monkeypatch.setattr(web, "TRANSPORT", httpx.MockTransport(handle))
+
+
+PO_WHITE = ('<table id="productOverview_feature_div"><tr class="a-spacing-small po-color"><td class="a-span3"><span class="a-size-base '
+            'a-text-bold">Color</span></td><td class="a-span9"><span class="a-size-base po-break-word">White</span></td></tr></table>')
+
+
+def test_the_details_table_gives_a_value_from_its_cells():
+    from app.services.product_import import amazon
+
+    assert amazon.overview(PO_WHITE, "po-color") == "White"  # a row of two cells (it read nothing before)
+    bullets = '<div id="detailBullets_feature_div"><ul><li><span class="a-list-item"><span class="a-text-bold">Colour \u200f : \u200e</span><span>Sky Blue</span></span></li></ul></div>'
+    assert amazon.detail(bullets, "Colour", "Color") == "Sky Blue"
+    tech = '<table id="productDetails_techSpec_section_1"><tr><th> Colour </th><td> ‎Mist Blue </td></tr></table>'
+    assert amazon.colour_of(tech) == "Mist Blue"
+    assert amazon.colour_of('<table id="prodDetails"><tr><th>Colour</th><td>2</td></tr></table>') is None  # not a colour
+
+
+def test_a_colour_name_is_a_colours_name():
+    from app.services.product_import.colors import is_colour_name
+
+    for colour in ("White", "Mist Blue", "أبيض", "Off-White", "Rose Gold", "Black 2"):
+        assert is_colour_name(colour), colour
+    for label in ("1", "2", "#3", " 12 ", "Pack of 2", "Style 4", "", None, "—", "2 x"):
+        assert not is_colour_name(label), label
+
+
+def test_a_choice_that_is_not_a_colour_is_the_variants_label_and_its_colour_comes_from_its_details(monkeypatch):
+    """Amazon's "Number of Items: 1 / 2": the variants are labelled 1 and 2, their colour is what their details say."""
+    values = {"B0HBXDYPG1": ["1"], "B0HBXDYPGJ": ["2"]}
+    pages = {f"/-/en/dp/{asin}": _items_page(asin, dimension="number_of_items", values=values, colour_row=PO_WHITE) for asin in values}
+    _serve(monkeypatch, pages)
+    found = asyncio.run(product_import.import_listing("https://www.amazon.eg/dp/B0HBXDYPGJ"))
+    variants = {variant["sku"]: variant for variant in found["variants"]}
+    for asin, label in (("B0HBXDYPG1", "1"), ("B0HBXDYPGJ", "2")):
+        assert variants[asin]["color_name"] == "White" and variants[asin]["label"] == label, variants[asin]
+        assert variants[asin]["color_hex"] == "#FFFFFF"  # named from "White", not from a number
+    # The same where a store puts the number in its colour choice: the number is the label.
+    pages = {f"/-/en/dp/{asin}": _items_page(asin, dimension="color_name", values=values, colour_row=PO_WHITE) for asin in values}
+    _serve(monkeypatch, pages)
+    found = asyncio.run(product_import.import_listing("https://www.amazon.eg/dp/B0HBXDYPGJ"))
+    assert {(variant["color_name"], variant["label"]) for variant in found["variants"]} == {("White", "1"), ("White", "2")}
+
+
+def test_size_and_style_choices_fill_size_and_style(monkeypatch):
+    values = {"B0SIZE0001": ["Blue", "XL", "Classic"], "B0SIZE0002": ["Blue", "L", "Classic"]}
+    pages = {f"/-/en/dp/{asin}": _items_page(asin, dimension=["color_name", "size_name", "style_name"], values=values, colour_row="")
+             for asin in values}
+    _serve(monkeypatch, pages)
+    found = asyncio.run(product_import.import_listing("https://www.amazon.eg/dp/B0SIZE0001"))
+    assert sorted((v["color_name"], v["size"], v["style"], v["label"]) for v in found["variants"]) == [
+        ("Blue", "L", "Classic", None), ("Blue", "XL", "Classic", None)]
+
+
+def test_the_store_import_draft_keeps_the_colour_alone():
+    from app.services.store_import import drafts
+
+    data = drafts.draft_from({"source": "amazon", "variants": [
+        {"sku": "A1", "color_name": "White", "label": "2", "size": "XL", "style": "Classic", "options": "2", "photos": []},
+        {"sku": "A2", "color_name": None, "label": "1", "options": "1", "photos": []},
+    ]}, auto_confirm=False)
+    first, second = data["variants"]
+    assert (first["color_name"], first["label"], first["size"], first["style"]) == ("White", "2", "XL", "Classic")
+    assert (second["color_name"], second["label"]) == ("", "1")  # no colour: the person picks one (the picker names it)

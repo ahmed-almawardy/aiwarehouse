@@ -60,8 +60,9 @@ export function useStockSearch(options: { order?: 'asc' | 'desc' } = {}) {
   /** Load again what is shown now (after a stock-in, a withdrawal or a catalogue change). */
   const reload = () => (term ? load(term, page.value) : Promise.resolve())
 
-  const productOf = (row: MerchantReceipt): AdminProduct | undefined => (row.product_id ? products[row.product_id] : undefined)
+  const productById = (id: string): AdminProduct | undefined => products[id]
+  const productOf = (row: MerchantReceipt): AdminProduct | undefined => (row.product_id ? productById(row.product_id) : undefined)
   const batchOf = (row: MerchantReceipt): ProductPropBatch | undefined => productOf(row)?.product_props.find(item => item.id === row.product_prop_id)
 
-  return { rows, total, page, pages, loading, load, reload, clear, productOf, batchOf }
+  return { rows, total, page, pages, loading, load, reload, clear, productById, productOf, batchOf }
 }

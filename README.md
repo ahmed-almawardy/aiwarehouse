@@ -48,11 +48,20 @@ After `bun install` succeeds and the project has been checked, remove `package-l
 bun --bun run dev
 ```
 
-The supplied `scripts/dev.sh` also starts PostgreSQL, Qdrant, and FastAPI, then starts Nuxt using Bun:
+The supplied `scripts/dev.sh` starts PostgreSQL, Qdrant, Redis, FastAPI and the background-job **worker** (Celery:
+store imports, photo indexing, media clean-up), then starts Nuxt using Bun. `scripts/dev-nofront.sh` starts the same
+backend without Nuxt. Both take the same options:
 
 ```bash
-./scripts/dev.sh
+./scripts/dev.sh                 # backend + worker + Nuxt HMR
+./scripts/dev-nofront.sh         # backend + worker only (run the frontend yourself)
+./scripts/dev.sh --rebuild-api   # rebuild the backend image (API and worker) first
+./scripts/dev.sh --logs          # follow the API, worker, Redis, PostgreSQL and Qdrant logs
+./scripts/dev.sh --stop          # stop them all (the data volumes are kept)
 ```
+
+Each run starts a fresh worker on the current code and waits until it answers. In dev it also restarts itself whenever
+backend code changes. Without a worker, background jobs would wait in Redis.
 
 ## 4. Build and run production locally
 
@@ -160,6 +169,11 @@ Locally, without Docker:
 redis-server &
 cd backend && celery -A app.jobs.celery_app:celery_app worker -B --loglevel=INFO
 ```
+
+**After updating the code, restart the worker too** (`docker compose restart worker`, or stop and start the command above).
+A worker still running the old code does not know new jobs (such as `store_imports.run`) and drops them. A store
+import the worker does not start within 20 seconds is then read by the API instead, but restarting the worker is the
+normal way.
 
 ## 9. Accounting (profit or loss per product)
 

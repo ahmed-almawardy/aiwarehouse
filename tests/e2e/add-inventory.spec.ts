@@ -264,16 +264,21 @@ test('stock in adds stock to a variant and Received from merchants logs every st
   await expect(openingBlack).toContainText(`Added by: ${ADMIN}`)
   await expect(rows.filter({ hasText: `CD-${stamp}-WHT` })).toContainText('Cairo Dealer')
 
-  // Stock In: variants are read-only; Add stock keeps the colour, defaults price and quantity to the variant's.
+  // Stock In: variants are read-only and have no Add stock button; a click on one opens its stocks pop-up, where stock is
+  // added. Add stock keeps the colour, defaults price and quantity to the variant's.
   await page.goto('/admin/stock-in')
   await page.getByLabel('Search by name, brand, product code, barcode or number').fill(productName)
-  await page.getByRole('button', { name: new RegExp(productName) }).click()
+  const productRow = page.locator('.so-product-row').filter({ hasText: productName })
+  await productRow.click()
+  await expect(page.locator('.so-product.open')).toHaveCount(1) // the open product is lifted (shadow and outline)
   const black = page.locator('.si-variant').filter({ hasText: 'أسود' })
   await expect(black).toContainText(`AMZ-${stamp}-BLK`)
-  await expect(black.locator('input, select, textarea')).toHaveCount(0)
-  await black.getByRole('button', { name: 'Add stock' }).click()
-  const dialog = page.getByRole('dialog')
-  await expect(dialog.getByRole('heading', { name: 'Add stock to variant' })).toBeVisible()
+  await expect(black.locator('input, select, textarea, button')).toHaveCount(0)
+  await black.locator('.so-color').click()
+  const stocks = page.locator('.vs-modal')
+  await stocks.getByRole('button', { name: 'Add stock' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add stock to variant' })
+  await expect(dialog).toBeVisible()
   await expect(dialog).toContainText("Same colour as the variant; it can't be changed")
   await expect(dialog.getByLabel(/^Quantity received/)).toHaveValue('5')
   await expect(dialog.getByLabel(/^Unit price/)).toHaveValue('1499.50')
@@ -283,15 +288,12 @@ test('stock in adds stock to a variant and Received from merchants logs every st
   await dialog.getByLabel(/^Quantity received/).fill('7')
   await dialog.getByLabel(/^Unit price/).fill('1450')
   await dialog.getByRole('button', { name: 'Add stock' }).click()
-  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(dialog).toHaveCount(0)
   await expect(page.getByRole('status').filter({ hasText: /Added 7 units to .+ from Amazon Egypt\./ })).toBeVisible()
   await expect(black.locator('.so-strong')).toHaveText('12')
   await expect(black).toContainText('1,450.00') // a variant's price is the unit price of its newest stock row (DESIGN.md)
 
-  // Every Add stock is its own stock. A click on the variant row (not its photo or button) opens its stocks pop-up:
-  // a tab per stock, newest first, the first one chosen.
-  await black.locator('.so-color').click()
-  const stocks = page.locator('.vs-modal')
+  // Every Add stock is its own stock: a tab per stock in the pop-up, newest first, the new one chosen.
   const tabs = stocks.getByRole('tab')
   const panel = stocks.getByRole('tabpanel')
   await expect(stocks.getByRole('heading', { level: 2 })).toHaveText('أسود')
@@ -318,7 +320,7 @@ test('stock in adds stock to a variant and Received from merchants logs every st
 
   // Add stock from the pop-up: the form opens on top of it; then the new stock is the first tab, chosen.
   await stocks.getByRole('button', { name: 'Add stock' }).click()
-  const form = page.getByRole('dialog', { name: 'Add stock to variant' })
+  const form = dialog
   await form.getByLabel(/^Received from merchant/).selectOption({ label: `Jumia · E2E-${stamp}-BLK` })
   await form.getByLabel(/^Quantity received/).fill('3')
   await form.getByRole('button', { name: 'Add stock' }).click()
@@ -399,7 +401,7 @@ test('product and variant photos open in the lightbox', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.goto('/admin/stock-in')
   await page.getByLabel('Search by name, brand, product code, barcode or number').fill(productName)
-  const row = page.getByRole('button', { name: new RegExp(productName) })
+  const row = page.locator('.so-product-row').filter({ hasText: productName })
   await row.locator('img').click()
   const viewer = page.getByRole('dialog', { name: 'Photo viewer' })
   await expect(viewer).toBeVisible()
@@ -515,15 +517,24 @@ test('stock out withdraws from a stock row; a row withdrawn to 0 leaves Stock Ou
   await signIn(page, ADMIN)
   await page.goto('/admin/stock-out')
   await page.getByLabel('Search by name, brand, product code, barcode or number').fill(productName)
-  await page.getByRole('button', { name: new RegExp(productName) }).click()
+  await page.locator('.so-product-row').filter({ hasText: productName }).click()
   // Black: the opening +5 (the -3 correction took 3 of it), +7 (Amazon) and +3 (Jumia).
   const black = page.locator('.so-batch').filter({ hasText: 'أسود' })
   // The search also lists the matching stock rows as standalone results, without opening the product and variant.
   const found = page.getByRole('region', { name: 'Stock records matching the search' })
   await expect(found.locator('.sh-row').first()).toBeVisible()
   await expect(found.locator('.sh-row').filter({ hasText: 'Opening stock' }).first()).toBeVisible()
-  // The variant itself has no Withdraw button: withdrawals come out of one of its stocks.
-  await expect(black.getByRole('button', { name: 'Withdraw' })).toHaveCount(0)
+  await expect(found.getByRole('button', { name: 'Withdraw' })).toHaveCount(0)
+  // A found stock opens its variant's pop-up on that very stock.
+  const foundStock = found.locator('.sh-row').filter({ hasText: 'Amazon Egypt' }).filter({ hasText: 'أسود' }).first()
+  await foundStock.click()
+  await expect(page.locator('.vs-modal').getByRole('tabpanel')).toContainText('Amazon Egypt')
+  await expect(page.locator('.vs-modal').getByRole('tab').nth(1)).toHaveAttribute('aria-selected', 'true') // oldest first: the opening stock, then this one
+  await expect(page.locator('.vs-modal')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.vs-modal')).toHaveCount(0)
+  // The variant itself has no Withdraw button: withdrawals come out of one of its stocks, in its pop-up.
+  await expect(black.getByRole('button')).toHaveCount(0)
   await expect(page.locator('.si-stocks')).toHaveCount(0) // stocks are no longer listed under the variant
 
   // A click on the variant opens its stocks: a tab per stock, oldest first (the order they are used up).
@@ -570,7 +581,7 @@ test('stock out withdraws from a stock row; a row withdrawn to 0 leaves Stock Ou
   // Stock In no longer lists the emptied stock either (newest first: Jumia, then Amazon).
   await page.goto('/admin/stock-in')
   await page.getByLabel('Search by name, brand, product code, barcode or number').fill(productName)
-  await page.getByRole('button', { name: new RegExp(productName) }).click()
+  await page.locator('.so-product-row').filter({ hasText: productName }).click()
   await page.locator('.si-variant').filter({ hasText: 'أسود' }).locator('.so-color').click()
   await expect(tabs).toHaveCount(2)
   await expect(panel).toContainText('Jumia')
@@ -595,18 +606,19 @@ test('every stock of a variant gets its own tab, however many there are', async 
   await signIn(page, ADMIN)
   await page.goto('/admin/stock-in')
   await page.getByLabel('Search by name, brand, product code, barcode or number').fill(productName)
-  await page.getByRole('button', { name: new RegExp(productName) }).click()
+  await page.locator('.so-product-row').filter({ hasText: productName }).click()
   const white = page.locator('.si-variant').filter({ hasText: 'أبيض' })
-  for (let added = 1; added <= 5; added++) {
-    await white.getByRole('button', { name: 'Add stock' }).click()
-    const dialog = page.getByRole('dialog')
-    await dialog.getByLabel(/^Quantity received/).fill(String(added))
-    await dialog.getByRole('button', { name: 'Add stock' }).click()
-    await expect(page.getByRole('dialog')).toHaveCount(0)
-  }
   await white.locator('.so-color').click()
   const stocks = page.locator('.vs-modal')
   const tabs = stocks.getByRole('tab')
+  const dialog = page.getByRole('dialog', { name: 'Add stock to variant' })
+  for (let added = 1; added <= 5; added++) {
+    await stocks.getByRole('button', { name: 'Add stock' }).click()
+    await dialog.getByLabel(/^Quantity received/).fill(String(added))
+    await dialog.getByRole('button', { name: 'Add stock' }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(tabs).toHaveCount(added + 1)
+  }
   await expect(stocks.getByRole('heading', { name: /^Stock records/ })).toContainText('(6)')
   await expect(tabs).toHaveCount(6)
   await expect(stocks.getByRole('tabpanel')).toContainText('Stock in')
@@ -619,7 +631,7 @@ test('every stock of a variant gets its own tab, however many there are', async 
   // Arabic (RTL): ArrowLeft moves to the next tab.
   await page.context().addCookies([{ name: 'aiwarehouse_locale', value: 'ar', url: page.url() }])
   await page.reload()
-  await page.getByRole('button', { name: new RegExp(productName) }).click()
+  await page.locator('.so-product-row').filter({ hasText: productName }).click()
   await page.locator('.si-variant').filter({ hasText: 'أبيض' }).locator('.so-color').click()
   await expect(stocks.getByRole('heading', { name: /^سجلات المخزون/ })).toBeVisible()
   await expect(stocks.getByRole('tabpanel')).toContainText('إدخال مخزون')

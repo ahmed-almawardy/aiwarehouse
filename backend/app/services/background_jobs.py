@@ -46,9 +46,11 @@ def _uuid(value) -> UUID | None:
 
 async def enqueue_job(
     db: AsyncSession, name: str, kwargs: dict, *, resource: tuple[str, object] | None = None, actor_user_id=None,
+    inline: bool = False,
 ) -> str:
+    """``inline``: run it in the API process even with a worker (one the worker never picked up)."""
     job_id = uuid4()
-    runner = "celery" if (settings.background_jobs_mode or "celery").lower() == "celery" else "inline"
+    runner = "celery" if not inline and (settings.background_jobs_mode or "celery").lower() == "celery" else "inline"
     resource_type, resource_id = resource if resource else (None, None)
     db.add(BackgroundJob(
         id=job_id, name=name, status="queued", runner=runner, payload=kwargs, attempts=0,

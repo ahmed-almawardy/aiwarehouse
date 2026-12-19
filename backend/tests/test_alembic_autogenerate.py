@@ -27,7 +27,7 @@ def test_revision_graph_has_one_head_and_contains_schema_revisions():
     config = Config(str(BACKEND / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["20261219_0028"]
+    assert scripts.get_heads() == ["20261222_0031"]
     revisions = {revision.revision for revision in scripts.walk_revisions()}
     assert {
         "20261122_0001", "20261122_0002", "20261122_0003", "20261122_0004",
@@ -145,6 +145,7 @@ def test_frozen_baseline_contains_all_preapproval_orm_tables_and_columns():
         "merchant_stock_movements", "call_rooms", "call_participants", "call_signals", "prop_merchant_sku", "stock_receipts", "background_jobs",
         "accounting_templates", "accounting_template_columns", "accounting_uploads", "accounting_rows",
         "product_media",  # revision 20261211_0022
+        "store_imports", "store_import_items", "import_marks", "product_seen",  # revision 20261220_0029
     }
     assert set(created) == expected_tables
     for table_name in expected_tables:
@@ -164,6 +165,8 @@ def test_frozen_baseline_contains_all_preapproval_orm_tables_and_columns():
             expected_columns.discard("created_by_user_id")  # who added the variant: revision 20261211_0022
             expected_columns.discard("set_of")  # "Set of": revision 20261215_0025
             expected_columns -= {"style", "size", "fn_sku"}  # revision 20261219_0028
+            expected_columns.discard("source_url")  # the store page it was imported from: revision 20261221_0030
+            expected_columns.discard("label")  # the variant label: revision 20261222_0031
         if table_name == "product_barcodes":
             expected_columns.discard("product_prop_id")  # a variant's own barcode: revision 20261211_0022
         if table_name == "products":

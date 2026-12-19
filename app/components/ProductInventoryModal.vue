@@ -135,7 +135,7 @@ function pricingSummary(variant: Variant) {
   ]
   return parts.filter(Boolean).join(' · ') || t('invDescriptionsEmpty')
 }
-const lookSummary = (variant: Variant) => variantLabel({ color_name: variant.colorName, style: variant.style, size: variant.size }) || t('invDescriptionsEmpty')
+const lookSummary = (variant: Variant) => variantLabel({ color_name: variant.colorName, style: variant.style, size: variant.size, label: variant.label }) || t('invDescriptionsEmpty')
 /** Amazon's FN SKU is asked for only when one of the variant's merchants is Amazon (by its name or address name), or
  *  when it already has one (so it can be changed or cleared). */
 const AMAZON = /amazon|أمازون|امازون/i
@@ -178,7 +178,7 @@ const skuRejected = (variant: Variant, row: SkuRow) =>
 /** The names of a variant's fields that are missing or wrong ("Colour, Merchant SKUs"). */
 const VARIANT_FIELD_LABELS: Record<string, string> = {
   skus: 'invMerchantSkus', price: 'invPrice', quantity: 'invQuantity', setOf: 'invFieldSetOf', color: 'invColor',
-  style: 'invStyle', size: 'invSize', fnSku: 'invFnSku',
+  style: 'invStyle', size: 'invSize', label: 'invLabel', fnSku: 'invFnSku',
   descriptionAr: 'invDescriptionAr', descriptionEn: 'invDescriptionEn', photo: 'invPhotos',
 }
 /** Why "Add variant" is locked, naming the variant (by its tab number) and what it still needs, and how many more. */
@@ -593,10 +593,10 @@ onBeforeUnmount(() => {
               </div>
             </FoldSection>
 
-            <!-- The colour, with the optional style and size beside it. -->
+            <!-- The colour, with the optional style, size and label beside it. -->
             <FoldSection
               :id="`inv-look-${variant.key}`" class="inv-wide" :title="t('invGroupLook')" :summary="lookSummary(variant)"
-              :invalid="anyError(variant.key, ['color', 'style', 'size'])" :open="foldOpen(`${variant.key}:look`)" @update:open="setFold(`${variant.key}:look`, $event)"
+              :invalid="anyError(variant.key, ['color', 'style', 'size', 'label'])" :open="foldOpen(`${variant.key}:look`)" @update:open="setFold(`${variant.key}:look`, $event)"
             >
               <div class="inv-look">
                 <div :class="['inv-field', { invalid: fieldError(variant.key, 'color') }]">
@@ -627,6 +627,11 @@ onBeforeUnmount(() => {
                   <span>{{ t('invSizeOptional') }}</span>
                   <input v-model="variant.size" maxlength="40" dir="auto" autocomplete="off" :placeholder="t('invSizePlaceholder')" :aria-invalid="!!fieldError(variant.key, 'size')">
                   <small v-if="fieldError(variant.key, 'size')" class="inv-error">{{ fieldError(variant.key, 'size') }}</small>
+                </label>
+                <label :class="['inv-field', { invalid: fieldError(variant.key, 'label') }]">
+                  <span>{{ t('invLabelOptional') }}</span>
+                  <input v-model="variant.label" maxlength="80" dir="auto" autocomplete="off" :placeholder="t('invLabelPlaceholder')" :aria-invalid="!!fieldError(variant.key, 'label')">
+                  <small v-if="fieldError(variant.key, 'label')" class="inv-error">{{ fieldError(variant.key, 'label') }}</small>
                 </label>
               </div>
             </FoldSection>
@@ -730,7 +735,8 @@ onBeforeUnmount(() => {
 .inv-body { display: grid; align-content: start; gap: 16px; flex: 1; min-height: 0; padding: 18px 22px 20px; overflow-y: auto; }
 .inv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 /* Folded groups (FoldSection): the colour (wider) with the optional style and size beside it; price, quantity, set of. */
-.inv-look { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+/* Colour and style, then size and label (two by two). */
+.inv-look { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
 .inv-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
 .inv-fn-sku { max-width: 420px; }
 .inv-wide { grid-column: 1 / -1; }

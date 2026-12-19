@@ -273,7 +273,7 @@ _UNSET = object()
 
 
 def optional_text(value) -> str | None:
-    """An optional short text (style, size, FN SKU): spaces tidied, empty means none."""
+    """An optional short text (style, size, label, FN SKU): spaces tidied, empty means none."""
     if value is None:
         return None
     return " ".join(str(value).split()) or None
@@ -309,6 +309,7 @@ async def create_product_prop_batch(
     style: str | None = None,
     size: str | None = None,
     fn_sku: str | None = None,
+    label: str | None = None,
 ) -> ProductProp:
     """Create a batch (variant) without a merchant by default.
 
@@ -341,6 +342,7 @@ async def create_product_prop_batch(
         set_of=_set_of(set_of),
         style=optional_text(style),
         size=optional_text(size),
+        label=optional_text(label),
         fn_sku=optional_text(fn_sku),
         created_by_user_id=_user_uuid(actor_user_id),
     )
@@ -841,6 +843,7 @@ async def update_product_prop_fields(
     style=_UNSET,
     size=_UNSET,
     fn_sku=_UNSET,
+    label=_UNSET,
 ) -> ProductProp:
     """Edit one variant.  ``set_of``: a positive whole number, or None to clear it (left out: unchanged). ``merchant_skus`` (when given) replaces the variant's merchant SKU codes.
 
@@ -881,7 +884,7 @@ async def update_product_prop_fields(
         prop.currency = validate_currency(currency)
     if set_of is not _UNSET:
         prop.set_of = _set_of(set_of)
-    for field, value in (("style", style), ("size", size), ("fn_sku", fn_sku)):
+    for field, value in (("style", style), ("size", size), ("label", label), ("fn_sku", fn_sku)):
         if value is not _UNSET:
             setattr(prop, field, optional_text(value))
     prop.updated_at = datetime.now(timezone.utc)

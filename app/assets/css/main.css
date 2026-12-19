@@ -945,9 +945,11 @@ html[dir="rtl"] .theme-picker-menu { inset-inline-end:0; }
   .theme-picker-copy small { font-size:11px; }
   .theme-picker-signature { font-size:11px; }
 }
-/* nuxt-charts' screen-reader tables cannot shrink to their 1px box (tables keep their content width);
-   pinning them to the viewport keeps them readable by screen readers without widening RTL pages. */
-html .vc-sr-only { position:fixed !important; inset-block-start:0 !important; inset-inline-start:0 !important; }
+/* nuxt-charts' screen-reader tables: an auto-layout table keeps its content width (377px on the dashboard) and,
+   with the 1px negative margin, pushed phone pages 2px wide. A fixed layout lets it keep its 1px box; screen readers
+   still read it. */
+html .vc-sr-only { position:fixed !important; inset-block-start:0 !important; inset-inline-start:0 !important; margin:0 !important; }
+html table.vc-sr-only { table-layout:fixed !important; max-width:1px !important; }
 @media(prefers-reduced-motion:reduce) {
   html[data-theme] *, html[data-theme] *::before, html[data-theme] *::after { scroll-behavior:auto !important; animation-duration:.01ms !important; transition-duration:.01ms !important; }
 }

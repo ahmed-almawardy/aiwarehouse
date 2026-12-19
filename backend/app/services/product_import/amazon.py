@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from .colors import is_colour_name
 from .listing import MAX_VARIANTS, MAX_VIDEOS, ImportedVariant, Listing, describe, unique, unique_photos
 from .web import (
     category_from, json_ld_breadcrumbs, json_value, page_or_empty,
@@ -31,10 +32,57 @@ def title(page: str) -> str | None:
 
 
 def overview(page: str, key: str) -> str | None:
-    """A value of the "Product overview" table (po-brand, po-color …)."""
+    """A value of the "Product overview" table (po-brand, po-color …): the row's last cell ("Colour" | "White"), or its
+    last line when the row is not made of cells."""
     row = by_class(page, key)
+    cells = [text(cell) for cell in re.findall(r"(?is)<t[dh]\b[^>]*>(.*?)</t[dh]>", row or "")]
+    if len(cells) >= 2:
+        return _clean(cells[-1])
     lines = text(row).splitlines()
     return lines[-1].strip() if len(lines) >= 2 else None
+
+
+_MARKS = re.compile(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069]")  # the direction marks Amazon puts around values
+
+
+def _clean(value: str | None) -> str | None:
+    return " ".join(_MARKS.sub("", value or "").split()) or None
+
+
+_DETAIL_BLOCKS = ("productOverview_feature_div", "productDetails_techSpec_section_1", "productDetails_detailBullets_sections1",
+                  "detailBullets_feature_div", "prodDetails", "tech")
+
+
+def detail(page: str, *names: str) -> str | None:
+    """A value of the page's product details by its name ("Colour", "Color", "اللون"): the overview table, the
+    technical details tables, else the detail bullets ("Colour : White")."""
+    wanted = {name.casefold() for name in names}
+
+    def named(label: str) -> bool:
+        return (_clean(label.replace(":", " ")) or "").casefold() in wanted
+
+    for block_id in _DETAIL_BLOCKS:
+        block = by_id(page, block_id)
+        if not block:
+            continue
+        for row in re.findall(r"(?is)<tr\b[^>]*>(.*?)</tr>", block):
+            cells = [text(cell) for cell in re.findall(r"(?is)<t[dh]\b[^>]*>(.*?)</t[dh]>", row)]
+            if len(cells) >= 2 and named(cells[0]):
+                return _clean(cells[-1])
+        for line in items(block):
+            label, colon, value = (_clean(line) or "").partition(":")
+            if colon and named(label) and value.strip():
+                return _clean(value)
+    return None
+
+
+_COLOUR_NAMES = ("Colour", "Color", "Colour Name", "Color Name", "اللون", "لون")
+
+
+def colour_of(page: str) -> str | None:
+    """The colour a variant's page states in its details (when it is a colour's name)."""
+    found = overview(page, "po-color") or detail(page, *_COLOUR_NAMES)
+    return found if is_colour_name(found) else None
 
 
 def brand(page: str) -> str | None:
@@ -62,10 +110,21 @@ def description(page: str) -> str | None:
 _GALLERY = re.compile(r"""(['"])colorImages\1\s*:\s*\{\s*(['"])initial\2\s*:\s*""")
 
 
+def _galleries(page: str):
+    """The matches of ``_GALLERY`` in order, as ``finditer`` gives them: the pattern is tried only where "colorImages"
+    appears (it starts with a quote, so the regex itself would try every character of a megabyte page)."""
+    at = page.find("colorImages", 1)
+    while at > 0:
+        found = _GALLERY.match(page, at - 1)
+        if found:
+            yield found
+        at = page.find("colorImages", at + 1)
+
+
 def photos(page: str) -> list[str]:
     """Every photo of the page's own variant: its gallery (``colorImages: {initial: [...]}``, single or double quotes),
     else every large photo of the page's image block, else the one main photo."""
-    for found in _GALLERY.finditer(page or ""):
+    for found in _galleries(page or ""):
         gallery = json_value(page, found.end())
         if isinstance(gallery, list):
             urls = unique_photos(item.get("hiRes") or item.get("large") for item in gallery if isinstance(item, dict))
@@ -209,6 +268,8 @@ async def _read(asin: str, host: str, page_url, http: httpx.AsyncClient, arabic_
 
     values, dimensions, galleries = twister(english)
     color_at = next((index for index, name in enumerate(dimensions) if "color" in name or "colour" in name), None)
+    size_at = next((index for index, name in enumerate(dimensions) if name.startswith("size")), None)
+    style_at = next((index for index, name in enumerate(dimensions) if name.startswith("style")), None)
     codes = shown_order(english, list(values), values, color_at)[:MAX_VARIANTS] or [asin]
     if len(values) > MAX_VARIANTS:
         listing.notes.add("variants_limit")
@@ -229,21 +290,33 @@ async def _read(asin: str, host: str, page_url, http: httpx.AsyncClient, arabic_
         listing.name_ar = name_ar if has_arabic(name_ar) else None
         listing.description_ar = description_ar if has_arabic(description_ar) else None
     values_ar = twister(arabic)[0] if arabic else {}
+    pick = lambda chosen, at: chosen[at] if at is not None and at < len(chosen) else None
     for code in codes:
         page = pages.get(code, "")
         chosen, chosen_ar = values.get(code, []), values_ar.get(code, [])
-        color = chosen[color_at] if color_at is not None and color_at < len(chosen) else (overview(page, "po-color") if page else None)
-        color_ar = chosen_ar[color_at] if color_at is not None and color_at < len(chosen_ar) else None
-        others = [value for index, value in enumerate(chosen) if index != color_at]
-        others_ar = [value for index, value in enumerate(chosen_ar) if index != color_at]
+        # The colour: the variant's colour choice when it is a colour's name, else what its page's details say
+        # ("Colour: White"). A choice that is not a colour ("1", "2" of "Number of Items") is the variant's label.
+        color, color_ar = pick(chosen, color_at), pick(chosen_ar, color_at)
+        labels = [value for index, value in enumerate(chosen) if index not in (color_at, size_at, style_at)]
+        labels_ar = [value for index, value in enumerate(chosen_ar) if index not in (color_at, size_at, style_at)]
+        if color is not None and not is_colour_name(color):
+            labels.insert(0, color)
+            if color_ar:
+                labels_ar.insert(0, color_ar)
+            color, color_ar = None, None
+        color = color or (colour_of(page) if page else None)
+        if not color_ar and code == asin and arabic:  # the Arabic page is the linked variant's
+            color_ar = colour_of(arabic)
         gallery = photos(page) if page else []
         if not gallery and color and isinstance(galleries.get(color), list):
             gallery = unique_photos(item.get("hiRes") or item.get("large") for item in galleries[color] if isinstance(item, dict))
         listing.variants.append(ImportedVariant(
             sku=code, color_name=color, color_name_ar=color_ar if arabic_word(color_ar) else None,
-            options=" / ".join(others) or None, options_ar=" / ".join(others_ar) if arabic_word(" ".join(others_ar)) else None,
+            options=" / ".join(labels) or None, options_ar=" / ".join(labels_ar) if arabic_word(" ".join(labels_ar)) else None,
+            size=pick(chosen, size_at), style=pick(chosen, style_at),
             price=price(page) if page else None, quantity=quantity(page) if page else None,
             photos=gallery, videos=videos(page) if page and code != asin else listing.videos,
+            url=f"https://{host}/dp/{code}",
         ))
     return listing
 

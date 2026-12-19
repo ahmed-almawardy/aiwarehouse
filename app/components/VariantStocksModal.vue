@@ -14,7 +14,8 @@ import { useAppPreferences } from '~/composables/useAppPreferences'
 import { descriptionBoth } from '~/utils/descriptions'
 import { variantLabel } from '~/utils/variantLabel'
 
-const props = defineProps<{ product: AdminProduct; batch: ProductPropBatch; mode: 'in' | 'out' }>()
+/** ``selectId``: the stock whose tab is chosen first (a search result opens its own stock); else the first tab. */
+const props = defineProps<{ product: AdminProduct; batch: ProductPropBatch; mode: 'in' | 'out'; selectId?: string | null }>()
 /** ``act``: Stock In: add stock to the variant; Stock out: withdraw from the stock (``null``: a variant with no stock rows). */
 const emit = defineEmits<{ close: []; act: [row: MerchantReceipt | null] }>()
 const api = useAdminApi()
@@ -75,6 +76,8 @@ async function reload(selectId?: string | null) {
     total.value = count
     const wanted = selectId ?? activeId.value
     activeId.value = found.some(row => row.id === wanted) ? wanted : found[0]?.id ?? null
+    // The chosen tab is in view, even far down a long list of stocks.
+    void nextTick(() => tabsEl.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }))
   } catch {
     if (id === loadId) failed.value = true
   } finally {
@@ -97,7 +100,7 @@ function onTabKey(event: KeyboardEvent, index: number) {
 }
 
 watch(() => props.batch.id, () => { activeId.value = null; void reload() })
-onMounted(() => { dialogEl.value?.focus(); void reload() })
+onMounted(() => { dialogEl.value?.focus(); void reload(props.selectId) })
 onBeforeUnmount(() => { if (opener?.isConnected) opener.focus() })
 </script>
 

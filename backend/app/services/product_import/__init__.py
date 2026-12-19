@@ -17,7 +17,7 @@ import httpx
 from PIL import Image
 
 from . import amazon, jumia, noon
-from .colors import hex_from_name, hex_from_photo
+from .colors import hex_from_name, hex_from_photo, is_colour_name
 from app.speedups.store_pages import picture_distance  # compiled with Cython when built
 
 from .listing import MAX_PHOTOS, ImportedVariant, Listing, photo_key, unique_photos
@@ -168,10 +168,11 @@ async def import_captured(url: str, pages: dict[str, dict]) -> dict:
 
 
 def complete(listing: Listing) -> None:
-    """Every product has at least one variant; a variant without its own colour uses the product's. A variant without
-    photos (its page failed) takes those of a variant of its colour (another size), or the product's when they are of
-    its colour (a single variant, no colours, or the linked page's colour); never another colour's: it stays empty and
-    is flagged for the user."""
+    """Colour names are colours' only (``colours_only``). Every product has at least one variant; a variant without its
+    own colour uses the product's. A variant without photos (its page failed) takes those of a variant of its colour
+    (another size), or the product's when they are of its colour (a single variant, no colours, or the linked page's
+    colour); never another colour's: it stays empty and is flagged for the user."""
+    colours_only(listing)
     if not listing.variants:
         listing.variants.append(ImportedVariant(photos=list(listing.photos)))
     if not listing.photos:
@@ -220,6 +221,18 @@ def _cut(value: str | None, limit: int) -> str | None:
     return value[:limit].rstrip() or None
 
 
+def colours_only(listing: Listing) -> None:
+    """A colour name is a colour's ("White", "أبيض"): a choice a store shows where the colour goes ("1", "2") is the
+    variant's label instead, never its colour."""
+    for owner in [listing, *listing.variants]:
+        for field, label in (("color_name", "options"), ("color_name_ar", "options_ar")):
+            value = getattr(owner, field)
+            if value and not is_colour_name(value):
+                setattr(owner, field, None)
+                if hasattr(owner, label):
+                    setattr(owner, label, " / ".join(part for part in (value, getattr(owner, label)) if part))
+
+
 def result(listing: Listing, swatch: dict[str, str | None]) -> dict:
     used: set[str] = set()
     variants = []
@@ -232,9 +245,11 @@ def result(listing: Listing, swatch: dict[str, str | None]) -> dict:
             "sku": sku, "sku_generated": generated,
             "color_name": _cut(variant.color_name, 60), "color_name_ar": _cut(variant.color_name_ar, 60),
             "color_hex": swatch.get(variant.color_name or variant.color_name_ar or ""),
-            "options": _cut(variant.options, 40), "options_ar": _cut(variant.options_ar, 40),
+            "options": _cut(variant.options, 80), "options_ar": _cut(variant.options_ar, 80),
+            "label": _cut(variant.options or variant.options_ar, 80), "size": _cut(variant.size, 40), "style": _cut(variant.style, 80),
             "price": f"{variant.price:.2f}" if variant.price is not None else None,
             "quantity": variant.quantity, "photos": unique_photos(variant.photos), "videos": variant.videos,
+            "url": variant.url or listing.url,
         })
     data = {
         "source": listing.source, "merchant_name": MERCHANTS[listing.source], "url": listing.url,

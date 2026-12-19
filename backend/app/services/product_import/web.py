@@ -14,13 +14,15 @@ import html as html_lib
 import json
 import logging
 import re
+from collections import OrderedDict
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Iterable
 from urllib.parse import urljoin, urlparse
 
 import httpx
 
-from app.speedups.store_pages import json_end  # compiled with Cython when built
+# Compiled with Cython when built.
+from app.speedups.store_pages import find_ci, json_end
 
 try:  # Chrome's fingerprint for store pages (see above); without it, plain httpx.
     from curl_cffi.requests import AsyncSession as BrowserSession
@@ -239,11 +241,57 @@ def is_captcha(text: str) -> bool:
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 
 
-def element(html: str, attribute: str, start: int = 0) -> str | None:
-    """Inner HTML of the first element whose start tag matches the regex ``attribute`` (balanced on its own tag name)."""
+#: Lower-cased copies of the pages being read (a page is read by a dozen lookups; it is lowered once).
+_LOWERED: OrderedDict[int, tuple[str, str | None]] = OrderedDict()
+_LOWERED_KEEP = 8
+
+
+def _lowered(html: str) -> str | None:
+    """``html`` with its letters lower-cased, kept for the next lookups on the same page; None when lowering changes
+    its length (a rare letter such as "İ" becomes two), so a position in the copy is not the same in the page."""
+    kept = _LOWERED.get(id(html))
+    if kept is not None and kept[0] is html:
+        return kept[1]
+    lowered = html.lower()
+    copy = lowered if len(lowered) == len(html) else None
+    _LOWERED[id(html)] = (html, copy)
+    while len(_LOWERED) > _LOWERED_KEEP:
+        try:
+            _LOWERED.popitem(last=False)
+        except KeyError:  # another thread (a job in the API) emptied it meanwhile
+            break
+    return copy
+
+
+def _start_tag(html: str, pattern: re.Pattern, hint: str, start: int) -> re.Match | None:
+    """The same as ``pattern.search(html, start)`` for a start-tag pattern that always contains ``hint`` (an id or a
+    class name, letters' case ignored): instead of trying the pattern at every tag of a megabyte page, only the tags
+    around each place the hint appears are tried. The places are found in a lower-cased copy of the page (once per
+    page), else by the compiled ``find_ci``."""
+    hint = hint.lower()
+    lowered = _lowered(html)
+    find = (lambda at: lowered.find(hint, at)) if lowered is not None else (lambda at: find_ci(html, hint, at))
+    at = find(start)
+    while at >= 0:
+        # A start tag runs to the first ">", so one holding the hint starts after the last ">" before it; "<" may also
+        # appear inside a tag, so every "<" from there is a possible start, the earliest first (as the plain search).
+        opening = html.find("<", max(html.rfind(">", start, at) + 1, start), at)
+        while opening >= 0:
+            found = pattern.match(html, opening)
+            if found:
+                return found
+            opening = html.find("<", opening + 1, at)
+        at = find(at + 1)
+    return None
+
+
+def element(html: str, attribute: str, start: int = 0, hint: str | None = None) -> str | None:
+    """Inner HTML of the first element whose start tag matches the regex ``attribute`` (balanced on its own tag name).
+    ``hint``: a word every match contains (the id or class name): only the tags around it are tried (much faster)."""
     if not html:
         return None
-    opening = re.compile(r"<([a-zA-Z][\w:-]*)\s[^>]*?" + attribute + r"[^>]*>", re.I | re.S).search(html, start)
+    pattern = re.compile(r"<([a-zA-Z][\w:-]*)\s[^>]*?" + attribute + r"[^>]*>", re.I | re.S)
+    opening = pattern.search(html, start) if hint is None else _start_tag(html, pattern, hint, start)
     if not opening:
         return None
     tag = opening.group(1).lower()
@@ -261,11 +309,11 @@ def element(html: str, attribute: str, start: int = 0) -> str | None:
 
 
 def by_id(html: str | None, id_: str) -> str | None:
-    return element(html or "", rf"""\bid\s*=\s*["']{re.escape(id_)}["']""")
+    return element(html or "", rf"""\bid\s*=\s*["']{re.escape(id_)}["']""", hint=id_)
 
 
 def by_class(html: str | None, name: str, start: int = 0) -> str | None:
-    return element(html or "", rf"""\bclass\s*=\s*["'](?:[^"']*\s)?{re.escape(name)}(?:\s[^"']*)?["']""", start)
+    return element(html or "", rf"""\bclass\s*=\s*["'](?:[^"']*\s)?{re.escape(name)}(?:\s[^"']*)?["']""", start, hint=name)
 
 
 def text(fragment: str | None) -> str:

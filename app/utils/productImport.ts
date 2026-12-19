@@ -75,10 +75,10 @@ export function mediaName(store: string, owner: string, index: number, type: str
 
 const HEX = /^#[0-9A-F]{6}$/i
 /** "أزرق ضبابي / 512 GB": the colour (Arabic when the store has it) and the variant's other choices. */
+/** The store's colour name (Arabic when it has it): a colour only. The store's other choices ("2" of "Number of Items",
+ *  a size, a style) go to the variant's label, size and style, never into its colour name. */
 export function importedColorName(variant: ImportedListing['variants'][number]) {
-  const colour = variant.color_name_ar || variant.color_name || ''
-  const options = variant.options_ar || variant.options || ''
-  return [colour, options].filter(Boolean).join(' / ').slice(0, 80)
+  return (variant.color_name_ar || variant.color_name || '').slice(0, 80)
 }
 
 /**
@@ -95,7 +95,8 @@ export function importedDraft(listing: ImportedListing, files: MediaFiles): Draf
     return {
       key, allocated: 0, price: item.price ?? '', quantity: item.quantity === null ? '' : String(item.quantity),
       setOf: '', // stores do not say how many pieces a unit holds
-      style: '', size: '', fnSku: '', // the store's other choices (a size…) stay in the colour name, as before
+      // The store's other choices: its size and style, and anything else as the variant's label.
+      style: (item.style ?? '').slice(0, 80), size: (item.size ?? '').slice(0, 40), label: (item.label ?? item.options ?? '').slice(0, 80), fnSku: '',
       colorHex: item.color_hex && HEX.test(item.color_hex) ? item.color_hex.toUpperCase() : '', colorName,
       // The store's colour name is kept when the user picks another swatch (it is still editable).
       colorNameEdited: Boolean(colorName),

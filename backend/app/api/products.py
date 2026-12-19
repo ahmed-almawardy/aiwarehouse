@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -334,7 +334,7 @@ async def create_inventory_product(
                 color_name=variant.color_name, color_hex=variant.color_hex, currency=variant.currency,
                 description_ar=variant.description_ar, description_en=variant.description_en,
                 merchant_skus=[(entry.merchant_id, entry.sku) for entry in variant.merchant_skus],
-                set_of=variant.set_of, style=variant.style, size=variant.size, fn_sku=variant.fn_sku,
+                set_of=variant.set_of, style=variant.style, size=variant.size, label=variant.label, fn_sku=variant.fn_sku,
                 actor_user_id=str(user.id), movement_type="initial_batch",
                 note=f"Variant {index} created from the Add Inventory form.",
             )
@@ -569,7 +569,7 @@ async def add_product_prop(
             movement_type="batch_created",
             description_ar=payload.description_ar, description_en=payload.description_en,
             merchant_skus=[(entry.merchant_id, entry.sku) for entry in payload.merchant_skus],
-            set_of=payload.set_of, style=payload.style, size=payload.size, fn_sku=payload.fn_sku,
+            set_of=payload.set_of, style=payload.style, size=payload.size, label=payload.label, fn_sku=payload.fn_sku,
         )
         await db.commit()
         await db.refresh(prop)
@@ -612,40 +612,79 @@ async def edit_product_prop(
     return {"product_prop": prop_data, "product": serialized}
 
 
+class SendToWebsiteIn(BaseModel):
+    """Reports & tools: the ticked variants (the Products page lists variants)."""
+    variant_ids: list[str] = Field(min_length=1, max_length=2000)
+
+
+async def _notify_sent_to_website(db: AsyncSession, user: User, sent: list[tuple[Product, int]]) -> int:
+    """Record "Send to website" for these products (each with how many of its variants were sent): one notification
+    per active Admin and Dev (and the sender), stored per recipient so it reaches the bell live and stays in each
+    admin's history. One product: ``product.sent_to_website``; several: one ``products.sent_to_website`` for them all
+    (not one per product). This is the single place to call the website's own publish API from, once there is one."""
+    recipients = set((await db.scalars(
+        select(User.id).where(func.lower(User.role).in_(("admin", "dev")), User.is_active.is_(True))
+    )).all())
+    recipients.add(user.id)  # the sender always sees their own action in the log
+    actor_name = user.email.split("@", 1)[0]
+    variants = sum(count for _, count in sent)
+    for recipient_id in recipients:
+        if len(sent) == 1:
+            product = sent[0][0]
+            db.add(AdminNotification(
+                recipient_user_id=recipient_id, event_type="product.sent_to_website", title="Product sent to the website",
+                message=f"{actor_name} sent {product.name} to the website.", resource_type="product", resource_id=product.id,
+                payload={"product_name": product.name, "actor_name": actor_name, "actor_user_id": str(user.id), "variants": variants},
+            ))
+        else:
+            db.add(AdminNotification(
+                recipient_user_id=recipient_id, event_type="products.sent_to_website", title="Products sent to the website",
+                message=f"{actor_name} sent {len(sent)} products ({variants} variants) to the website.",
+                payload={"actor_name": actor_name, "actor_user_id": str(user.id), "products": len(sent), "variants": variants,
+                         "product_ids": [str(product.id) for product, _ in sent][:500],
+                         "product_names": [product.name for product, _ in sent][:20]},
+            ))
+    return len(recipients)
+
+
+@router.post("/send-to-website")
+async def send_variants_to_website(
+    payload: SendToWebsiteIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin_or_dev),
+):
+    """Send to website from Reports & tools (Products page): the ticked variants, by product."""
+    try:
+        ids = list(dict.fromkeys(UUID(value) for value in payload.variant_ids))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="A variant id is not valid.") from exc
+    rows = (await db.execute(
+        select(ProductProp.product_id, func.count(ProductProp.id)).where(ProductProp.id.in_(ids)).group_by(ProductProp.product_id)
+    )).all()
+    if not rows:
+        raise HTTPException(status_code=404, detail="None of these variants exists any more.")
+    products = {product.id: product for product in (await db.scalars(select(Product).where(Product.id.in_([row[0] for row in rows])))).all()}
+    sent = sorted(((products[product_id], count) for product_id, count in rows if product_id in products), key=lambda entry: entry[0].name)
+    notified = await _notify_sent_to_website(db, user, sent)
+    await db.commit()
+    return {"status": "sent", "products": len(sent), "variants": sum(count for _, count in sent), "notified": notified}
+
+
 @router.post("/{product_id}/send-to-website")
 async def send_product_to_website(
     product_id: str,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_admin_or_dev),
 ):
-    """Send to website (Add product dialog): record the action and tell every active Admin and Dev about it.
-
-    The notification is stored per recipient (``product.sent_to_website``), so it reaches the admin bell live and stays
-    in each admin's notification history. The product needs at least one variant. This is the single place to call the
-    website's own publish API from, once there is one.
-    """
+    """Send to website (Add product dialog): the product with all its variants (it needs at least one)."""
     product = await _load_product(db, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
     if not product.product_props:
         raise HTTPException(status_code=422, detail="Add at least one variant before sending the product to the website.")
-    recipients = set((await db.scalars(
-        select(User.id).where(func.lower(User.role).in_(("admin", "dev")), User.is_active.is_(True))
-    )).all())
-    recipients.add(user.id)  # the sender always sees their own action in the log
-    actor_name = user.email.split("@", 1)[0]
-    for recipient_id in recipients:
-        db.add(AdminNotification(
-            recipient_user_id=recipient_id,
-            event_type="product.sent_to_website",
-            title="Product sent to the website",
-            message=f"{actor_name} sent {product.name} to the website.",
-            resource_type="product", resource_id=product.id,
-            payload={"product_name": product.name, "actor_name": actor_name, "actor_user_id": str(user.id),
-                     "variants": len(product.product_props)},
-        ))
+    notified = await _notify_sent_to_website(db, user, [(product, len(product.product_props))])
     await db.commit()
-    return {"status": "sent", "product_id": str(product.id), "notified": len(recipients)}
+    return {"status": "sent", "product_id": str(product.id), "notified": notified}
 
 
 @router.delete("/{product_id}", status_code=204)

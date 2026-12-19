@@ -94,8 +94,10 @@ def _serialize_prop(prop: ProductProp, product: Product) -> tuple[dict, int, int
         "description_en": prop.description_en,
         "set_of": prop.set_of,
         "style": prop.style,
+        "label": prop.label,
         "size": prop.size,
         "fn_sku": prop.fn_sku,
+        "source_url": prop.source_url,  # the store page it was imported from (Add store)
         "photo_url": media_url(prop.photo_path) if prop.photo_path and Path(prop.photo_path).is_file() else None,
         # Every photo and video of the variant (the cover photo is the first photo), and the variant's own barcode.
         "photos": media_list(media, "photo"),

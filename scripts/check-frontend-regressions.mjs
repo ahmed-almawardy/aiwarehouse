@@ -145,7 +145,7 @@ assert.equal(draftLogic.skuProblem(fresh, { sku: 'NEW-1', merchantText: 'No', me
 assert.equal(draftLogic.skuProblem(fresh, { sku: 'NEW  1', merchantText: 'Noon', merchantId: 'm1' }, true), '')
 assert.deepEqual(draftLogic.createPayload({ ...fresh, product: { ...fresh.product, name: ' Galaxy ', nameAr: ' جالاكسي ', brand: ' ', category: ' Phones ', descriptionAr: 'موبايل', descriptionEn: 'Phone' } }), {
   name: 'Galaxy', name_ar: 'جالاكسي', brand: null, category: 'Phones', fn_sku: null, description_ar: 'موبايل', description_en: 'Phone',
-  variants: [{ price: '1499.50', quantity: 3, color_name: 'أسود', color_hex: '#000000', currency: 'EGP', description_ar: '١٢٨ جيجا', description_en: '128 GB', merchant_skus: [{ merchant_id: 'm1', sku: 'S26-BLK' }], set_of: null, style: null, size: null, fn_sku: null, photo_count: 0 }],
+  variants: [{ price: '1499.50', quantity: 3, color_name: 'أسود', color_hex: '#000000', currency: 'EGP', description_ar: '١٢٨ جيجا', description_en: '128 GB', merchant_skus: [{ merchant_id: 'm1', sku: 'S26-BLK' }], set_of: null, style: null, size: null, label: null, fn_sku: null, photo_count: 0 }],
   photo_count: 0,
 })
 // Style, size and FN SKU: optional texts, spaces tidied, null when empty; on edit only what changed (null clears it).
@@ -155,6 +155,10 @@ const saved = { ...variant, id: 'v1', style: 'Slim', size: 'M', fnSku: '' }
 saved.original = draftLogic.variantValues(saved)
 assert.deepEqual(draftLogic.variantChanges({ ...saved, style: '', fnSku: 'X1' }), { style: null, fn_sku: 'X1' })
 assert.deepEqual(draftLogic.variantChanges({ ...saved, size: 'M' }), {}, 'nothing changed: nothing sent')
+// The variant label (a store's "Number of Items: 2"): the same; a draft saved before it existed has none.
+assert.equal(draftLogic.variantPayload({ ...variant, label: '  Pack  of 3 ' }).label, 'Pack of 3')
+assert.equal(draftLogic.variantPayload({ ...variant, label: undefined }).label, null)
+assert.deepEqual(draftLogic.variantChanges({ ...saved, label: '2' }), { label: '2' })
 assert.equal(draftLogic.createPayload({ ...fresh, product: { ...fresh.product, fnSku: ' X00P ' } }).fn_sku, 'X00P')
 // "Set of": optional; empty or a positive whole number; sent as a number, cleared on edit with null.
 assert.equal(draftLogic.variantErrors({ ...variant, setOf: '' }).setOf, undefined)
@@ -236,7 +240,7 @@ assert.match(dashboardPage, /api\.getDashboardSummary\(/)
 assert.match(dashboardPage, /analyticsStartDate\.value = monthBefore\(initialAnalyticsEnd\)/)
 assert.doesNotMatch(dashboardPage, /new_last_30_days|getDashboardSnapshot\(\)/, 'no unfiltered statistic left')
 // Stock Out lists products, variants and stock rows by created_at, oldest first.
-assert.match(read('app/pages/admin/stock-out.vue'), /useStockRows\(\{ order: 'asc', counts: true \}\)/)
+assert.match(read('app/components/VariantStocksModal.vue'), /order: props\.mode === 'out' \? 'asc' : 'desc'/)
 assert.match(read('app/pages/admin/stock-out.vue'), /api\.getProducts\(\{[^}]*order: 'asc'/)
 // Stock In / Stock Out: matching stock rows are standalone results; a variant's stocks open in its pop-up (a tab per stock),
 // never listed under the variant row.
@@ -248,6 +252,20 @@ for (const [page, mode] of [['stock-in', 'in'], ['stock-out', 'out']]) {
   assert.match(source, new RegExp(`<VariantStocksModal[^>]*mode="${mode}"`), `${page}: the stocks pop-up`)
   assert.ok(!/si-stocks|stock\.collapsed|so-detail/.test(source), `${page}: no inline stock list or old details window`)
   assert.match(source, /else stocksOf\.value = null/, `${page}: Escape closes the form first, then the pop-up`)
+  // Adding stock and withdrawing happen only inside the pop-up: no button on a variant row or a search result.
+  assert.ok(!/class="so-action"|class="so-withdraw/.test(source), `${page}: no Add stock / Withdraw button on a row`)
+  assert.match(source, /@open="openHit"/, `${page}: a search result opens its variant's pop-up`)
+  assert.match(source, /stocksOf\.value = \{ product, batch, selectId: row\.id \}/, `${page}: ...on that stock`)
+  assert.match(source, new RegExp(`<VariantStocksModal[^>]*:select-id="stocksView\\.selectId"`), `${page}: the pop-up starts on the chosen stock`)
+}
+{
+  const results = read('app/components/StockSearchResults.vue')
+  assert.ok(!/so-withdraw|emit\('act'/.test(results), 'search results have no action button')
+  assert.match(results, /role="button"[^>]*\n?[^>]*@click="emit\('open', row\)"/, 'a search result is a button that opens its stock')
+  // Products are separate cards with a gap; the open one is lifted with a shadow and a light accent outline.
+  const css = read('app/assets/css/stock-browser.css')
+  assert.match(css, /\.so-product \{ margin: 10px 12px; border: 1px solid var\(--line\); border-radius: var\(--radius-md\)/)
+  assert.match(css, /\.so-product\.open \{[^}]*box-shadow: 0 0 0 3px color-mix\(in srgb, var\(--accent\) 14%/)
 }
 {
   const modal = read('app/components/VariantStocksModal.vue')
@@ -563,7 +581,8 @@ assert.equal(descriptions.descriptionBoth({}), '')
   assert.equal(draft.product.name, 'Box'); assert.equal(draft.product.nameAr, ''); assert.equal(draft.product.brand, 'Homely')
   assert.deepEqual(draft.product.photos, [], 'the product keeps no photos: they are on its first variant')
   const [beige, blue] = draft.variants
-  assert.equal(beige.colorName, 'بيج / Large', 'the Arabic colour name when the store has one, then the other choices')
+  assert.equal(beige.colorName, 'بيج', 'the Arabic colour name when the store has one: the colour alone')
+  assert.equal(beige.label, 'Large', "the store's other choices are the variant's label, never part of its colour name")
   assert.equal(beige.colorHex, '#D9C3A0'); assert.equal(beige.price, '299.00'); assert.equal(beige.quantity, '3')
   assert.deepEqual(beige.skus.map(row => [row.sku, row.merchantId, row.merchantName]), [['B1', 'm-1', 'Amazon']], "the variant's SKU belongs to the store's dealer")
   assert.equal(beige.descriptionEn, 'Fabric box', 'variants follow the product description')
@@ -583,7 +602,7 @@ assert.equal(descriptions.descriptionBoth({}), '')
 // Page access: one rule per page (utils/access.ts) for the menu and AdminShell; pages that load data check it first.
 {
   const access = await import('../app/utils/access.ts')
-  const keys = ['dashboard', 'products', 'product-inventory', 'stock-in', 'received', 'stock-out', 'withdrawals', 'accounting', 'merchants', 'users']
+  const keys = ['dashboard', 'products', 'product-inventory', 'stock-in', 'received', 'stock-out', 'withdrawals', 'accounting', 'merchants', 'dealers', 'users']
   assert.deepEqual(access.PAGE_ACCESS.map(page => page.key), keys)
   const allowed = role => keys.filter(key => access.canOpenPage(key, role))
   assert.deepEqual(allowed('admin'), keys)
@@ -668,3 +687,121 @@ assert.doesNotMatch(read('app/components/AnimatedNumber.vue'), /aria-label/)
 }
 
 console.log('Frontend regression checks passed: type exports, API/logout behavior, internal-chat guards, read-only products, Add inventory rules (Pinia + pure logic), colour names, auto-save, accounting rules, import from link and from the browser, page access, toasts, motion and plain wording.')
+
+// Add store: the import dialog's two choices; the store pages the bookmark may read; the preview answers the bookmark
+// itself; Confirm only when nothing to save is red or yellow (the API decides: can_confirm); badges go when opened.
+{
+  const dialog = read('app/components/ProductImportDialog.vue')
+  assert.match(dialog, /const mode = ref<'product' \| 'store'>\(props\.initialMode \?\? 'product'\)/, 'Add product stays the default choice')
+  assert.match(dialog, /<StoreImportForm v-if="mode === 'store'"[\s\S]*<form v-else class="pi-body"/, 'Add product is unchanged under the second choice')
+  const { storeLinkKind, fieldState } = await import('../app/utils/storeImport.ts')
+  assert.equal(storeLinkKind('https://www.amazon.eg/s?me=A2WWYETF725FVC&language=en'), 'amazon')
+  assert.equal(storeLinkKind('https://www.amazon.eg/-/en/s?k=box'), 'amazon')
+  assert.equal(storeLinkKind('https://www.amazon.eg/dp/B0H8QVNW89'), null, 'a product is not a store')
+  assert.equal(storeLinkKind('https://www.noon.com/egypt-en/p-86264/'), 'noon')
+  assert.equal(storeLinkKind('https://www.noon.com/egypt-en/iphone/N70386260V/p/'), null)
+  assert.equal(storeLinkKind('https://example.com/s'), null)
+  const check = { check: { errors: { 'variants.v1.price': 'price_invalid' }, missing: ['product.name_ar'] } }
+  assert.deepEqual(fieldState(check, 'variants.v1.price'), { state: 'error', reason: 'price_invalid' })
+  assert.deepEqual(fieldState(check, 'product.name_ar'), { state: 'missing', reason: 'required' })
+  assert.deepEqual(fieldState(check, 'product.name'), { state: null, reason: null })
+  const helper = read('app/utils/browserImport.ts')
+  assert.match(helper, /\/\^\(\\\/-\\\/\[a-z\]\{2\}\)\?\\\/s\\\/\?\$\//, "the bookmark reads Amazon's results pages")
+  assert.match(read('app/plugins/browser-import.client.ts'), /path\.startsWith\('\/admin\/merchants\/dealers\/import-products-preview\/'\)\) return/, 'the preview page answers the bookmark itself')
+  const preview = read('app/pages/admin/merchants/dealers/import-products-preview/[id].vue')
+  assert.match(preview, /:disabled="!record\.can_confirm \|\| confirming"/, 'Confirm waits for the API to allow it')
+  assert.match(preview, /<StoreImportBrowser v-if="record\.status === 'needs_browser'"/)
+  assert.match(preview, /:src="src\(row\.photo\)"/, "an import's photos are on the API's server (apiUrl)")
+  // merchants.vue is the parent of every Merchants page: it must only show the open one (an old Merchants page here hid Dealers).
+  assert.match(read('app/pages/admin/merchants.vue'), /<template>\s*<NuxtPage \/>\s*<\/template>/)
+  assert.match(read('app/pages/admin/merchants/index.vue'), /<AdminShell active="merchants"/)
+  assert.match(read('app/components/StoreImportEditor.vue'), /:src="src\(photo\.src\)"/)
+  assert.match(read('app/components/StoreImportEditor.vue'), /emit\('patch', itemId, patch\)/, 'an edit names the product it belongs to')
+  assert.match(read('app/components/StoreImportEditor.vue'), /onBeforeUnmount\(\(\) => flushNow\(\)\)/, 'a waiting edit is sent when the editor closes')
+  assert.match(read('app/components/StoreImportBrowser.vue'), /const job = shallowRef<BrowserJob \| null>\(null\)/, "the store tab's window is never made reactive")
+  assert.match(read('app/components/StoreImportField.vue'), /sf-\$\{status\.state\}/, 'a field is red or yellow by its state')
+  assert.match(read('app/components/ProductCatalogList.vue'), /if \(expandedId\.value === id\) void importBadges\.seen\(id\)/, 'opening a product clears its badges')
+  assert.match(read('app/pages/admin/products.vue'), /watch\(detail, item => \{ if \(item\) void importBadges\.seen\(item\.product_id\) \}\)/)
+  const shell = read('app/components/AdminShell.vue')
+  assert.match(shell, /group\('merchants-group', t\('merchants'\), Store, \[\s*\n\s*\.\.\.link\('merchants'[\s\S]*\.\.\.link\('dealers', '\/admin\/merchants\/dealers'/)
+  const { storeImportMessages } = await import('../app/i18n/storeImport.ts')
+  assert.deepEqual(Object.keys(storeImportMessages.ar).sort(), Object.keys(storeImportMessages.en).sort(), 'Add store texts in both languages')
+}
+console.log('Store import checks passed: two import choices, store links, red/yellow fields, the bookmark, Confirm and badges.')
+
+{
+  // Phones: the menu starts closed (CSS, so from the first paint) and the menu button opens it; no hidden chart table widens a page.
+  const shell = read('app/components/AdminShell.vue')
+  assert.match(shell, /'mobile-open': phoneMenuOpen/)
+  assert.match(shell, /@media\(max-width:680px\)\{[^\n]*\.admin-shell:not\(\.mobile-open\) \.admin-nav\{display:none\}/)
+  assert.match(shell, /:aria-expanded="menuShown"/)
+  assert.match(read('app/assets/css/main.css'), /html table\.vc-sr-only \{ table-layout:fixed !important; max-width:1px !important; \}/)
+  assert.match(read('app/pages/admin/accounting/new.vue'), /\.ac-col-row \.ac-seg button \{ min-width: 0; padding-block: 4px; white-space: normal;/, 'the two-way choices wrap instead of overflowing')
+  assert.match(read('app/assets/css/accounting.css'), /\.ac-seg button \{ flex: 1 1 0; min-width: 0; padding-block: 4px; white-space: normal;/, 'every two-way choice fits a phone')
+  // Labels that may wrap sit in boxes that grow (min-height), never in a fixed height they spill out of.
+  assert.match(shell, /\.admin-nav-link\{min-height:46px;line-height:1\.25;/)
+  assert.match(shell, /html\[data-theme\] \.admin-nav-child\{min-height:40px;/)
+  assert.doesNotMatch(shell, /\.admin-nav-link\{height:/)
+  assert.match(read('app/pages/admin/dashboard.vue'), /\.analytics-presets\{display:flex;flex-wrap:wrap;[^}]*\}\.analytics-presets button\{min-height:33px;/)
+  // Dealer rows: the phone rule hides the variants count (the old :last-of-type never matched, so the row wrapped).
+  const dealer = read('app/pages/admin/merchants/dealers/[id].vue')
+  assert.match(dealer, /\.dd-product > \.dd-num:nth-child\(3\) \{ display: none; \}/)
+  assert.doesNotMatch(dealer, /dd-num:last-of-type/)
+}
+console.log('Phone layout checks passed: menu closed by default, no page wider than the screen.')
+
+{
+  // Store import: while no reader has started, the preview says so (not "Reading page 1"), in both languages.
+  const preview = read('app/pages/admin/merchants/dealers/import-products-preview/[id].vue')
+  assert.match(preview, /value\.progress\.starting\) return t\('siStarting'\)/)
+  assert.equal((read('app/i18n/storeImport.ts').match(/siStarting:/g) || []).length, 2, 'siStarting in Arabic and English')
+}
+console.log('Store import start checks passed.')
+
+{
+  // Store import through the browser: several products at once, one lane each; "wait" while the others have the rest.
+  const lanes = read('app/components/StoreImportBrowser.vue')
+  assert.match(lanes, /const LANES = 3/)
+  assert.match(lanes, /packBundle\(\{ target, pages: \[\.\.\.held\.values\(\)\], lane: name \}\)/)
+  assert.match(lanes, /if \(answer\.wait\) \{/)
+  assert.match(lanes, /if \(!read && failure === null && signal\.aborted\) return \/\/ the page was left/)
+  assert.match(lanes, /read = true \/\/ the store is read: the lanes still waiting for work stop now/)
+}
+console.log('Store import browser lanes checks passed.')
+
+{
+  // Store import preview: the colour picker names the colour (as on Add / Edit product), the variant's store page is a
+  // link, something to fix is red (plain while the person changes it), and the variant's fields fold in two groups.
+  const editor = read('app/components/StoreImportEditor.vue')
+  assert.match(editor, /variant\.color_name = change\.color_name = arabicColorName\(hex\)/)
+  assert.match(editor, /@change="setColour\(variant, \(\$event\.target as HTMLInputElement\)\.value, true\)"/)
+  assert.match(editor, /@update:model-value="setColourName\(variant, \$event\)"/)
+  assert.match(editor, /<a v-if="storeLink\(variant\)" class="sv-link" :href="storeLink\(variant\)" target="_blank" rel="noopener noreferrer"/)
+  assert.equal((editor.match(/<FoldSection/g) || []).length, 2, 'two fold groups per variant')
+  assert.match(editor, /if \(groupIssues\(variant, group\)\) folds\.value\[foldId\(variant, group\)\] = true/)
+  const field = read('app/components/StoreImportField.vue')
+  assert.match(field, /@input="editing = true"/)
+  assert.match(field, /watch\(\(\) => props\.item\.check, \(\) => \{ editing\.value = false \}\)/)
+  assert.match(field, /html\[data-theme\] \.sf \.sf-note \{ font-size: 12px; font-weight: 700; color: var\(--danger\) !important; \}/)
+  assert.match(field, /html\[data-theme\] \.sf-missing input, html\[data-theme\] \.sf-missing textarea \{ border-color: var\(--danger\) !important; \}/)
+  assert.doesNotMatch(field, /\) :is\(input, textarea\)/, 'a trailing :is() hides the scoped mark')
+  // Saved variants show the store page they came from; Reports & tools sends the ticked variants to the website.
+  assert.match(read('app/components/ProductCatalogList.vue'), /<div v-if="storeLink\(batch\)">/)
+  assert.match(read('app/components/ReportsToolsMenu.vue'), /@click="choose\('website'\)"/)
+  assert.match(read('app/pages/admin/products.vue'), /@website="sendToWebsite"/)
+}
+console.log('Store import preview and Send to website checks passed.')
+
+{
+  // A colour name is only a colour: a store's other choices ("2" of "Number of Items") are the variant's label (and its
+  // size / style), on Add product (import), the store import preview, and every list that names a variant.
+  const imported = read('app/utils/productImport.ts')
+  assert.match(imported, /return \(variant\.color_name_ar \|\| variant\.color_name \|\| ''\)\.slice\(0, 80\)/)
+  assert.doesNotMatch(imported, /\[colour, options\]/)
+  assert.match(imported, /label: \(item\.label \?\? item\.options \?\? ''\)\.slice\(0, 80\)/)
+  assert.match(read('app/utils/variantLabel.ts'), /\[item\.color_name, item\.style, item\.size, item\.label\]/)
+  assert.match(read('app/components/ProductInventoryModal.vue'), /<input v-model="variant\.label" maxlength="80"/)
+  assert.match(read('app/utils/inventoryDraft.ts'), /label: optionalText\(v\.label\) \|\| null,/)
+  assert.match(read('app/components/StoreImportEditor.vue'), /:path="`variants\.\$\{variant\.key\}\.label`"/)
+}
+console.log('Variant label checks passed.')

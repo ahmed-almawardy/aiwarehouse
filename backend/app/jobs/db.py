@@ -46,3 +46,9 @@ def engine() -> Engine:
 def session() -> Iterator[Session]:
     with Session(engine(), expire_on_commit=False) as db:
         yield db
+
+
+def async_url() -> str:
+    """This thread's job database as an asyncpg URL (the async services of a job: store imports)."""
+    url = getattr(_local, "url", None) or sync_url(settings.database_url)
+    return "postgresql+asyncpg://" + url.split("://", 1)[1]

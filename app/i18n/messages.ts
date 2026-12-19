@@ -2,6 +2,7 @@ import { accountingMessages } from './accounting'
 import { productImportMessages } from './productImport'
 import { stockOutOrderMessages } from './stockOutOrder'
 import { catalogToolsMessages } from './catalogTools'
+import { storeImportMessages } from './storeImport'
 import { errorMessages } from './errors'
 import { authMessages } from './auth'
 
@@ -102,6 +103,7 @@ export const messages: Record<AppLocale, Record<string, string>> = {
     ...productImportMessages.ar,
     ...stockOutOrderMessages.ar,
     ...catalogToolsMessages.ar,
+    ...storeImportMessages.ar,
     ...errorMessages.ar,
     ...authMessages.ar,
   },
@@ -190,6 +192,7 @@ export const messages: Record<AppLocale, Record<string, string>> = {
     ...productImportMessages.en,
     ...stockOutOrderMessages.en,
     ...catalogToolsMessages.en,
+    ...storeImportMessages.en,
     ...errorMessages.en,
     ...authMessages.en,
   },

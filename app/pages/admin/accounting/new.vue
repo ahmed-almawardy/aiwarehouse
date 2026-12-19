@@ -292,5 +292,13 @@ html[dir='rtl'] .flip-rtl { transform: scaleX(-1); }
   .ac-col-row { grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr); }
   .ac-col-row > :nth-child(n+4) { grid-column: 2 / -1; }
   .ac-mobile-label { display: block; }
+  /* The two-way choices fit their column: a long label wraps instead of pushing past the screen. */
+  .ac-col-row .ac-seg { min-width: 0; }
+  .ac-col-row .ac-seg button { min-width: 0; padding-block: 4px; white-space: normal; line-height: 1.25; }
+}
+@media (max-width: 560px) {
+  /* Phones: each setting of a column on its own line, beside the column's letter. */
+  .ac-col-row { grid-template-columns: 34px minmax(0, 1fr); }
+  .ac-col-row > :nth-child(n+2) { grid-column: 2; }
 }
 </style>

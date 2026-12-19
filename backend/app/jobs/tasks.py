@@ -1,6 +1,7 @@
 """Background jobs. Each one is safe to run twice (a worker that dies mid-job hands it back to the queue)."""
 from __future__ import annotations
 
+import logging
 import shutil
 from pathlib import Path
 from uuid import UUID
@@ -10,6 +11,8 @@ from sqlalchemy import select, text
 from app.core.config import settings
 from app.jobs import db
 from app.jobs.celery_app import celery_app
+
+logger = logging.getLogger(__name__)
 from app.models.entities import ProductImage
 
 # Retried with growing pauses (5 s, 10 s, 20 s … up to 10 min) when Qdrant, the model or the disk is unavailable.
@@ -72,3 +75,68 @@ def prune_job_history() -> dict:
         ), {"days": settings.background_job_history_days}).rowcount
         session.commit()
     return {"deleted": deleted}
+
+
+def _run_async(work):
+    """Run an async job body with its own database engine (a job is a plain function in a worker process or thread)."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    async def main():
+        engine = create_async_engine(db.async_url(), poolclass=NullPool)
+        try:
+            return await work(async_sessionmaker(engine, expire_on_commit=False))
+        finally:
+            await engine.dispose()
+            # The photo downloads of this job's event loop: their connections are closed with it (never another loop's).
+            from app.services import product_import
+            if product_import._pool is not None and product_import._pool.loop is asyncio.get_running_loop():
+                await product_import.close_media()
+
+    return asyncio.run(main())
+
+
+@celery_app.task(name="store_imports.run", bind=True, autoretry_for=(Exception,), retry_backoff=5, max_retries=3)
+def run_store_import(self, import_id: str, actor_user_id: str | None = None) -> dict:
+    """Read a store ("Add store") from our server until done, refused (the browser takes over) or cancelled; it goes on
+    where it stopped after a retry. With Auto-confirm, what is complete is saved at the end."""
+    from app.services.store_import import runner, saving
+
+    # On a worker, a run stops before the worker's time limit and queues the rest; in the API (inline) it runs to the end.
+    budget = None if self.request.called_directly else runner.WORKER_BUDGET
+
+    async def work(sessions):
+        answer = await runner.run(sessions, import_id, budget=budget)
+        saved = None
+        if answer == "ready":
+            saved = await auto_confirm(sessions, import_id, actor_user_id)
+        elif answer == "continue":
+            try:
+                celery_app.send_task("store_imports.run", kwargs={"import_id": import_id, "actor_user_id": actor_user_id})
+            except Exception as error:  # noqa: BLE001 - the preview page starts it again (runner.restart_if_stalled)
+                logger.warning("store import %s: the rest could not be queued: %s", import_id, error)
+        return {"status": answer, "saved": saved}
+
+    async def auto_confirm(sessions, import_id, actor):
+        from uuid import UUID
+
+        from app.models.entities import StoreImport
+        async with sessions() as session:
+            store_import = await session.get(StoreImport, UUID(import_id))
+            if store_import is None or not store_import.auto_confirm or store_import.status != "ready":
+                return None
+            store_import.status = "saving"
+            await session.commit()
+        return await saving.save(sessions, import_id, actor, only_complete=True)
+
+    return _run_async(work)
+
+
+@celery_app.task(name="store_imports.save", bind=True)
+def save_store_import(self, import_id: str, actor_user_id: str | None = None, only_complete: bool = False) -> dict:
+    """Confirm: save the import's products (each one alone; one that fails keeps its error on the preview)."""
+    from app.services.store_import import saving
+
+    return _run_async(lambda sessions: saving.save(sessions, import_id, actor_user_id, only_complete=only_complete))

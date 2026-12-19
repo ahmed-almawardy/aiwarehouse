@@ -24,6 +24,8 @@ useSeoMeta({ title: 'Stock Out · AI Warehouse', description: 'Open product batc
 type BatchRef = { product: AdminProduct; batch: ProductPropBatch }
 /** A withdrawal comes out of one stock row (`row`); a variant with no stock rows (older stock) is withdrawn as a whole. */
 type WithdrawRef = BatchRef & { row?: MerchantReceipt | null }
+/** The pop-up's variant, and the stock to show first (a search result opens on its own stock). */
+type StocksRef = BatchRef & { selectId?: string | null }
 
 const api = useAdminApi()
 const currentUser = useCurrentUser() // shared signed-in user (useState): one request per page load
@@ -42,19 +44,21 @@ const actionToast = useActionToast()
 const expandedId = ref<string | null>(null)
 const merchants = ref<AdminMerchant[]>([])
 /** The variant whose stocks pop-up is open (a tab per stock that still holds units, oldest first). */
-const stocksOf = ref<BatchRef | null>(null)
+const stocksOf = ref<StocksRef | null>(null)
 const stocksModal = ref<InstanceType<typeof VariantStocksModal> | null>(null)
 /** The pop-up follows the freshly loaded variant (its quantities change with every withdrawal). */
-const stocksView = computed<BatchRef | null>(() => {
+const stocksView = computed<StocksRef | null>(() => {
   if (!stocksOf.value) return null
-  const product = products.value.find(item => item.id === stocksOf.value!.product.id)
+  const id = stocksOf.value.product.id
+  // The product listed on this page, else the one loaded with the search results.
+  const product = products.value.find(item => item.id === id) ?? hits.productById(id)
   const batch = product?.product_props.find(item => item.id === stocksOf.value!.batch.id)
-  return product && batch ? { product, batch } : stocksOf.value
+  return product && batch ? { ...stocksOf.value, product, batch } : stocksOf.value
 })
 const target = ref<WithdrawRef | null>(null)
-/** The product's variants, paged, and how many open stock rows each shown one has (none: it is withdrawn as a whole).
- *  The stock rows are in the variant's pop-up. Stock Out lists everything by created_at, oldest first. */
-const stock = useStockRows({ order: 'asc', counts: true })
+/** The product's variants, paged. Their stock rows, and every withdrawal, are in the variant's pop-up.
+ *  Stock Out lists everything by created_at, oldest first. */
+const stock = useStockRows()
 /** The stock rows matching the search, shown as standalone results (found without opening a product and its variant). */
 const hits = useStockSearch({ order: 'asc' })
 const form = ref({ merchantName: '', merchantId: null as string | null, quantity: '' })
@@ -77,17 +81,11 @@ const available = (batch: ProductPropBatch) => Math.max(0, batch.unassigned_quan
 const allocated = (batch: ProductPropBatch) => Math.max(0, batch.allocated_quantity ?? batch.quantity - available(batch))
 /** What can be withdrawn now: from a stock row, at most what it holds (and what the variant has available). */
 const withdrawable = (ref: WithdrawRef) => (ref.row ? Math.min(ref.row.remaining_quantity, available(ref.batch)) : available(ref.batch))
-const rowsOf = (batch: ProductPropBatch) => stock.rows[batch.id]
-/** A standalone result can be withdrawn once its product has loaded and the stock row (and variant) still has units. */
-function canWithdrawHit(row: MerchantReceipt) {
+/** A search result opens its variant's pop-up on that stock (it is withdrawn there). */
+function openHit(row: MerchantReceipt) {
   const product = hits.productOf(row)
   const batch = hits.batchOf(row)
-  return Boolean(product && batch && withdrawable({ product, batch, row }) > 0)
-}
-function withdrawHit(row: MerchantReceipt) {
-  const product = hits.productOf(row)
-  const batch = hits.batchOf(row)
-  if (product && batch) openWithdraw(product, batch, row)
+  if (product && batch) stocksOf.value = { product, batch, selectId: row.id }
 }
 /** A destination merchant missing from the list is created from the withdraw form (as a "dealer"). */
 async function createMerchant(name: string): Promise<EntityAutocompleteItem> {
@@ -176,9 +174,7 @@ function goToPage(next: number) {
 
 function toggleProduct(product: AdminProduct) {
   expandedId.value = expandedId.value === product.id ? null : product.id
-  if (expandedId.value) void stock.loadVisible(product)
 }
-const expandedProduct = () => products.value.find(item => item.id === expandedId.value)
 
 /* ----------------------------------------------------------------- withdraw */
 function openWithdraw(product: AdminProduct, batch: ProductPropBatch, row: MerchantReceipt | null = null) {
@@ -206,7 +202,7 @@ async function confirmWithdraw() {
     actionToast.done('withdrawn', { name: product.name, count: formatNumber(quantity), merchant: merchant.name })
     target.value = null
     // A stock withdrawn to 0 leaves the lists (and its tab in the variant's pop-up).
-    await Promise.all([stock.load(batch.id), stocksOf.value?.batch.id === batch.id ? stocksModal.value?.reload() : null, hits.reload()])
+    await Promise.all([stocksOf.value?.batch.id === batch.id ? stocksModal.value?.reload() : null, hits.reload()])
   } catch (cause) {
     formError.value = cause instanceof Error ? cause.message : t('withdrawFailed')
   } finally {
@@ -226,7 +222,7 @@ function closeModals(event: KeyboardEvent) {
 
 const handleProductsChanged = () => {
   if (saving.value) return
-  void loadProducts(true).then(() => { const product = expandedProduct(); if (product) void stock.loadVisible(product) })
+  void loadProducts(true)
   void stocksModal.value?.reload()
   void hits.reload()
 }
@@ -270,7 +266,7 @@ onBeforeUnmount(() => {
     <StockSearchResults
       v-if="canWithdraw && search.trim() && hits.rows.value.length"
       mode="out" :rows="hits.rows.value" :total="hits.total.value" :page="hits.page.value" :pages="hits.pages.value" :loading="hits.loading.value"
-      :can-act="canWithdrawHit" @update:page="hits.load(search, $event)" @act="withdrawHit"
+      @update:page="hits.load(search, $event)" @open="openHit"
     />
 
     <section v-if="canWithdraw" class="so-card">
@@ -314,7 +310,6 @@ onBeforeUnmount(() => {
               <span>{{ t('color') }}</span>
               <span>{{ t('description') }}</span>
               <span>{{ t('merchantFrom') }}</span>
-              <span />
             </div>
             <Transition :name="`page-${stock.variantDirection[product.id] ?? 'next'}`" mode="out-in">
             <div :key="stock.variantPage[product.id] ?? 0">
@@ -338,12 +333,6 @@ onBeforeUnmount(() => {
               <span class="so-cell so-color" :data-label="t('color')"><i :style="{ backgroundColor: batch.color_hex }" /><bdi>{{ variantLabel(batch) }}</bdi></span>
               <span class="so-cell so-muted so-desc" :data-label="t('description')" :title="descriptionBoth(batch)"><bdi>{{ shortText(descriptionFor(batch, locale)) }}</bdi></span>
               <span class="so-cell" :data-label="t('merchantFrom')">{{ sourceMerchant(product, batch) }}</span>
-              <span class="so-action">
-                <!-- Withdrawals are made from a stock in the variant's pop-up; a variant without stock rows (older stock) as a whole. -->
-                <button v-if="rowsOf(batch) && !rowsOf(batch)!.loading && !rowsOf(batch)!.failed && !rowsOf(batch)!.total" type="button" class="so-withdraw" :disabled="available(batch) === 0" :title="available(batch) === 0 ? t('nothingToWithdraw') : t('withdrawBatch')" @click.stop="openWithdraw(product, batch)">
-                  <PackageMinus :size="15" />{{ t('withdraw') }}
-                </button>
-              </span>
             </div>
             </template>
             </div>
@@ -366,7 +355,7 @@ onBeforeUnmount(() => {
     <Teleport to="body">
       <!-- The variant's stocks: a tab per stock, oldest first; "Withdraw from this stock" opens the form below on top of it -->
       <VariantStocksModal
-        v-if="stocksView" ref="stocksModal" mode="out" :product="stocksView.product" :batch="stocksView.batch"
+        v-if="stocksView" ref="stocksModal" mode="out" :product="stocksView.product" :batch="stocksView.batch" :select-id="stocksView.selectId"
         @close="stocksOf = null" @act="openWithdraw(stocksView!.product, stocksView!.batch, $event)"
       />
 

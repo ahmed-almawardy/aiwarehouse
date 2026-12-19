@@ -11,8 +11,11 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, ImageOff, LoaderCircle, PackageSearch, RefreshCw, Search } from '@lucide/vue'
 import AdminShell from '~/components/AdminShell.vue'
 import LedgerDetailModal, { type LedgerFact } from '~/components/LedgerDetailModal.vue'
+import ImportBadge from '../../components/ImportBadge.vue'
+import { useImportBadges } from '../../composables/useImportBadges'
 import ReportsToolsMenu from '~/components/ReportsToolsMenu.vue'
 import StockOutOrderDialog from '~/components/StockOutOrderDialog.vue'
+import { useActionToast } from '~/composables/useActionToast'
 import { useAdminApi, type SelectedVariant, type VariantRow, type VariantsResponse } from '~/composables/useAdminApi'
 import { useAppPreferences } from '~/composables/useAppPreferences'
 import { useAutosave } from '~/composables/useAutosave'
@@ -73,6 +76,10 @@ function variantFacts(item: VariantRow): LedgerFact[] {
   ]
 }
 
+/** New / Updated badges (a store import saved the variant), until this person opens its details. */
+const importBadges = useImportBadges()
+watch(detail, item => { if (item) void importBadges.seen(item.product_id) })
+
 /* ------------------------------------------------------------- Reports & tools: the ticked variants */
 const selection = ref(new Map<string, SelectedVariant>())
 const selectedIds = computed(() => [...selection.value.keys()])
@@ -106,7 +113,23 @@ watch(items, rows => {
 })
 const ordering = ref<SelectedVariant[] | null>(null)
 const downloading = ref(false)
+const sending = ref(false)
 const toolsError = ref('')
+const actionToast = useActionToast()
+/** Send to website: every ticked variant, with its product (the API notifies every Admin and Dev once). */
+async function sendToWebsite() {
+  if (!selection.value.size || sending.value) return
+  sending.value = true
+  toolsError.value = ''
+  try {
+    const sent = await api.sendVariantsToWebsite(selectedIds.value)
+    actionToast.done('sentManyToWebsite', { count: formatNumber(sent.variants), detail: t('orderProducts').replace('{count}', formatNumber(sent.products)) })
+  } catch (cause) {
+    toolsError.value = cause instanceof Error ? cause.message : t('toolsWebsiteFailed')
+  } finally {
+    sending.value = false
+  }
+}
 function onOrdered() {
   ordering.value = null
   selection.value = new Map() // stocked out: the next order starts from a clean selection
@@ -136,6 +159,7 @@ async function load(quiet = false) {
   error.value = ''
   try {
     data.value = await api.getVariants({ search: search.value.trim(), limit: pageSize, offset: page.value * pageSize })
+    void importBadges.load(data.value.items.map(item => item.product_id))
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : t('variantsLoadFailed')
   } finally {
@@ -184,8 +208,8 @@ onBeforeUnmount(() => {
       </label>
       <button type="button" class="wd-icon-button" :title="t('refresh')" :aria-label="t('refresh')" @click="load()"><RefreshCw :size="16" /></button>
       <ReportsToolsMenu
-        v-if="canManage" :count="selection.size" :downloading="downloading"
-        @prepare="ordering = [...selection.values()]" @barcodes="downloadBarcodes" @clear="selection = new Map()"
+        v-if="canManage" :count="selection.size" :downloading="downloading" :sending="sending"
+        @prepare="ordering = [...selection.values()]" @barcodes="downloadBarcodes" @website="sendToWebsite" @clear="selection = new Map()"
       />
     </section>
 
@@ -235,7 +259,7 @@ onBeforeUnmount(() => {
             </span>
             <span class="wd-title">
               <strong dir="auto">{{ variantTitle(item) }}</strong>
-              <small class="vr-color"><i :style="{ backgroundColor: item.color_hex || 'var(--muted-2)' }" /><bdi>{{ variantLabel(item) || '—' }}</bdi></small>
+              <small class="vr-color"><i :style="{ backgroundColor: item.color_hex || 'var(--muted-2)' }" /><bdi>{{ variantLabel(item) || '—' }}</bdi><ImportBadge :kind="importBadges.variantBadge(item.product_id, item.id) ?? (importBadges.productBadge(item.product_id) === 'new' ? 'new' : null)" /></small>
             </span>
           </span>
           <span class="wd-cell wd-money" :data-label="t('variantPrice')">

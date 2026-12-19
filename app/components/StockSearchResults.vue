@@ -1,25 +1,23 @@
 <script setup lang="ts">
 /**
  * Stock In / Stock Out: the stock rows that match the search, each one a standalone element (photo, product, colour,
- * received date, merchant, quantity, price and the page's action) so a stock is found without opening its product and
- * variant. The block can be folded away.
+ * received date, merchant, quantity and price) so a stock is found without opening its product and variant. A click on
+ * one opens its variant's pop-up on that stock, where it is withdrawn or stock is added. The block can be folded away.
  */
-import { computed, ref } from 'vue'
-import { ChevronDown, ImageOff, LoaderCircle, PackageMinus, PackageOpen } from '@lucide/vue'
+import { ref } from 'vue'
+import { ChevronDown, ImageOff, LoaderCircle } from '@lucide/vue'
 import MiniPager from './common/MiniPager.vue'
 import { useAdminApi, type MerchantReceipt } from '~/composables/useAdminApi'
 import { useAppPreferences } from '~/composables/useAppPreferences'
 import { variantLabel } from '~/utils/variantLabel'
 
-const props = defineProps<{
+defineProps<{
   rows: MerchantReceipt[]; total: number; page: number; pages: number; loading: boolean
-  /** `in`: Add stock · `out`: Withdraw */
+  /** `in`: Stock In (each stock's quantity received) · `out`: Stock out (what is left of it) */
   mode: 'in' | 'out'
-  /** Whether the action works on this row now (its product has loaded, something is left to withdraw). */
-  canAct: (row: MerchantReceipt) => boolean
   highlightId?: string | null
 }>()
-const emit = defineEmits<{ 'update:page': [page: number]; act: [row: MerchantReceipt] }>()
+const emit = defineEmits<{ 'update:page': [page: number]; open: [row: MerchantReceipt] }>()
 
 const api = useAdminApi()
 const { t, intlLocale } = useAppPreferences()
@@ -28,8 +26,6 @@ const typeLabel = { initial: 'receiptInitial', stock_in: 'receiptStockIn', adjus
 const number = (value: number) => value.toLocaleString(intlLocale.value)
 const signed = (value: number) => (value > 0 ? '+' : '') + number(value)
 const photo = (row: MerchantReceipt) => (row.photo_url ? api.apiUrl(row.photo_url) : '')
-const actionLabel = computed(() => (props.mode === 'out' ? t('withdraw') : t('addStock')))
-const actionTitle = computed(() => (props.mode === 'out' ? t('withdrawRow') : t('addStockTitle')))
 function date(value?: string | null) {
   return value ? new Intl.DateTimeFormat(intlLocale.value, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—'
 }
@@ -53,7 +49,11 @@ function money(value: string | number, currency = 'EGP') {
     <CollapseTransition>
       <div v-show="open" id="stock-search-results" class="si-collapse-inner">
         <ol class="sh-list" :class="{ busy: loading }">
-          <li v-for="row in rows" :key="row.id" class="sh-row" :class="{ fresh: row.id === highlightId }">
+          <li
+            v-for="row in rows" :key="row.id" class="sh-row" :class="{ fresh: row.id === highlightId }"
+            role="button" tabindex="0" aria-haspopup="dialog" :aria-label="`${t('showVariantStocks')}: ${row.product_name} · ${variantLabel(row)}`"
+            @click="emit('open', row)" @keydown.enter.self.prevent="emit('open', row)" @keydown.space.self.prevent="emit('open', row)"
+          >
             <span class="so-thumb small" :class="{ fallback: !row.photo_url }">
               <img v-if="photo(row)" v-lightbox :title="t('lightboxHint')" :src="photo(row)" :alt="row.color_name || row.product_name" loading="lazy">
               <ImageOff v-else :size="15" />
@@ -68,11 +68,6 @@ function money(value: string | number, currency = 'EGP') {
             <span v-if="mode === 'out'" class="si-qty"><b>{{ number(row.remaining_quantity) }}</b><small v-if="row.remaining_quantity < row.quantity">{{ t('rowOfReceived').replace('{count}', number(row.quantity)) }}</small></span>
             <span v-else class="si-qty"><b dir="ltr">{{ signed(row.quantity) }}</b><small v-if="row.remaining_quantity < row.quantity">{{ t('rowLeft').replace('{count}', number(row.remaining_quantity)) }}</small></span>
             <span class="sh-price">× {{ money(row.unit_price, row.currency) }}</span>
-            <span class="so-action">
-              <button type="button" class="so-withdraw small" :disabled="!canAct(row)" :title="actionTitle" @click="emit('act', row)">
-                <PackageMinus v-if="mode === 'out'" :size="14" /><PackageOpen v-else :size="14" />{{ actionLabel }}
-              </button>
-            </span>
           </li>
         </ol>
       </div>

@@ -639,9 +639,10 @@ async def test_average_price_comes_from_the_stock_ins_of_the_variants(world):
     after = stocked.json()["product"]
     assert after["product_props"][0]["price"] == "100.00" and after["product_props"][0]["avg_price"] == "115.00"
     assert after["avg_price_by_currency"] == [{"currency": "EGP", "amount": "115.00"}]
-    # a quantity correction is not a purchase and does not move the average
+    # a quantity correction is not a purchase (no stock row of its own), but the 5 units it removes leave the oldest stock
+    # first: 5 x 100 + 30 x 120 are left, an average of 4100 / 35 = 117.14 (DESIGN.md: the average of the units in stock)
     assert (await world.client.patch(f"/api/v1/products/{created['id']}/props/{prop['id']}", json={"quantity": 35})).status_code == 200
-    assert (await _identity(world))["avg_price_by_currency"] == [{"currency": "EGP", "amount": "115.00"}]
+    assert (await _identity(world))["avg_price_by_currency"] == [{"currency": "EGP", "amount": "117.14"}]
     # a variant with no stock-in has no average; the statistics use the same rows
     empty = await world.client.post(f"/api/v1/products/{created['id']}/props", json={
         "price": "10.00", "quantity": 0, "color_name": "أحمر", "color_hex": "#FF0000", "currency": "EGP", "description_en": "Demo",
@@ -651,7 +652,7 @@ async def test_average_price_comes_from_the_stock_ins_of_the_variants(world):
     today = datetime.now(ZoneInfo("Africa/Cairo")).date()
     summary = (await world.client.get("/api/v1/admin/dashboard/summary", params={
         "start_date": (today - timedelta(days=30)).isoformat(), "end_date": today.isoformat()})).json()
-    assert summary["avg_price_by_currency"] == [{"currency": "EGP", "amount": "115.00"}]
+    assert summary["avg_price_by_currency"] == [{"currency": "EGP", "amount": "117.14"}]  # the same stock rows
 
 
 @needs_db

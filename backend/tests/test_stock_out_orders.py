@@ -146,12 +146,12 @@ async def test_variants_of_several_products_make_one_order_and_one_stock_out(wor
 @needs_db
 async def test_style_size_and_fn_sku_are_optional_and_editable(world):
     product_id, (first, _second), _tag = await _product(world)
-    edited = await world.client.patch(f"/api/v1/products/{product_id}/props/{first}", json={"style": "  Round  neck ", "size": "M", "fn_sku": "X001"})
+    edited = await world.client.patch(f"/api/v1/products/{product_id}/props/{first}", json={"style": "  Round  neck ", "size": "M", "label": " 2 ", "fn_sku": "X001"})
     assert edited.status_code == 200, edited.text
     prop = edited.json()["product_prop"]
-    assert (prop["style"], prop["size"], prop["fn_sku"]) == ("Round neck", "M", "X001")
-    cleared = (await world.client.patch(f"/api/v1/products/{product_id}/props/{first}", json={"style": "", "size": None})).json()["product_prop"]
-    assert (cleared["style"], cleared["size"], cleared["fn_sku"]) == (None, None, "X001")  # FN SKU left out: unchanged
+    assert (prop["style"], prop["size"], prop["label"], prop["fn_sku"]) == ("Round neck", "M", "2", "X001")
+    cleared = (await world.client.patch(f"/api/v1/products/{product_id}/props/{first}", json={"style": "", "size": None, "label": ""})).json()["product_prop"]
+    assert (cleared["style"], cleared["size"], cleared["label"], cleared["fn_sku"]) == (None, None, None, "X001")  # FN SKU left out: unchanged
     product = (await world.client.patch(f"/api/v1/products/{product_id}", json={"fn_sku": " X00P "})).json()["product"]
     assert product["fn_sku"] == "X00P"
     assert (await world.client.patch(f"/api/v1/products/{product_id}", json={"fn_sku": ""})).json()["product"]["fn_sku"] is None
@@ -178,23 +178,23 @@ async def test_barcode_labels_are_a_printable_pdf_with_each_variants_barcode_and
 async def test_style_and_size_name_the_variant_in_every_list_and_survive_a_restock(world):
     """With sizes, a colour alone no longer tells variants apart: the lists give the style and size too."""
     tag = uuid4().hex[:6]
-    created = await _post(world, _payload(_variant(world.noon.id, f"STY-{tag}", quantity=4, price="50.00", style="Slim", size="XL", fn_sku=f"X0{tag}", set_of=2),
+    created = await _post(world, _payload(_variant(world.noon.id, f"STY-{tag}", quantity=4, price="50.00", style="Slim", size="XL", label="2", fn_sku=f"X0{tag}", set_of=2),
                                           name=f"Styled {tag}"))
     assert created.status_code == 201, created.text
     product = created.json()["product"]
     prop_id = product["product_props"][0]["id"]
     variants = (await world.client.get("/api/v1/admin/variants", params={"search": f"Styled {tag}"})).json()["items"]
-    assert [(row["style"], row["size"]) for row in variants] == [("Slim", "XL")]
+    assert [(row["style"], row["size"], row["label"]) for row in variants] == [("Slim", "XL", "2")]
     receipts = (await world.client.get("/api/v1/admin/receipts", params={"product_prop_id": prop_id})).json()["items"]
-    assert {(row["style"], row["size"]) for row in receipts} == {("Slim", "XL")}
+    assert {(row["style"], row["size"], row["label"]) for row in receipts} == {("Slim", "XL", "2")}
     withdrawn = await world.client.post(f"/api/v1/products/{product['id']}/props/{prop_id}/withdraw", json={"merchant_id": str(world.noon.id), "quantity": 1})
     assert withdrawn.status_code == 201, withdrawn.text
     withdrawals = (await world.client.get("/api/v1/admin/withdrawals", params={"search": f"Styled {tag}"})).json()["items"]
-    assert [(row["style"], row["size"]) for row in withdrawals] == [("Slim", "XL")]
+    assert [(row["style"], row["size"], row["label"]) for row in withdrawals] == [("Slim", "XL", "2")]
     copied = await world.client.post(f"/api/v1/products/{product['id']}/props/copy", json={"items": [{"source_product_prop_id": prop_id, "quantity": 3, "price": "55.00"}]})
     assert copied.status_code == 201, copied.text
     copy = next(prop for prop in copied.json()["product"]["product_props"] if prop["id"] != prop_id)
-    assert (copy["style"], copy["size"], copy["fn_sku"], copy["set_of"]) == ("Slim", "XL", f"X0{tag}", 2)  # the same variant restocked
+    assert (copy["style"], copy["size"], copy["label"], copy["fn_sku"], copy["set_of"]) == ("Slim", "XL", "2", f"X0{tag}", 2)  # the same variant restocked
 
 
 @needs_db

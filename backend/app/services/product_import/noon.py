@@ -201,6 +201,12 @@ def stock_of(offer: dict) -> int | None:
     return 0 if offer.get("is_buyable") is False else None
 
 
+def _option_path(option: dict, code: str) -> str:
+    """A colour option's page path, without the locale ("iphone-17/N70386261V/p/")."""
+    path = str(option.get("url") or f"{code}/p/").strip("/").split("?")[0]
+    return re.sub(r"^[a-z]+-(?:en|ar)/", "", path) + "/"
+
+
 async def scrape(url: str, http: httpx.AsyncClient) -> Listing:
     country, sku, path = parse_url(url)
     offer_code = (parse_qs(urlparse(url).query).get("o") or [None])[0]  # the seller's offer the link shows
@@ -217,7 +223,8 @@ async def _read(url: str, country: str, sku: str, path: str, offer_code: str | N
     english = await load_product(http, path, "en", country)
     if not english:
         raise ImportProblem("not_a_product", "No product was found on this Noon page.")
-    listing = Listing(source="noon", url=f"https://www.noon.com/{next(k for k, v in _COUNTRIES.items() if v == country)}-en/{path}")
+    site = f"https://www.noon.com/{next(k for k, v in _COUNTRIES.items() if v == country)}-en/"
+    listing = Listing(source="noon", url=f"{site}{path}")
     listing.name = clean_title(english.get("product_title"))
     brand = english.get("brand")
     listing.brand = clean_title(brand.get("name") if isinstance(brand, dict) else brand)
@@ -238,8 +245,7 @@ async def _read(url: str, country: str, sku: str, path: str, offer_code: str | N
         if code in products:
             return
         async with limiter:
-            option_path = str(option.get("url") or f"{code}/p/").strip("/").split("?")[0]
-            option_path = re.sub(r"^[a-z]+-(?:en|ar)/", "", option_path) + "/"
+            option_path = _option_path(option, code)
             try:
                 found = await load_product(http, option_path, "en", country)
             except ImportProblem:
@@ -262,6 +268,7 @@ async def _read(url: str, country: str, sku: str, path: str, offer_code: str | N
         colour_ar = names_ar.get(code) if arabic_word(names_ar.get(code)) else (listing.color_name_ar if len(options) == 1 else None)
         sizes = [item for item in product.get("variants") or [] if isinstance(item, dict)] or [{"sku": code}]
         gallery = images_of(product) or ([IMAGE.format(key=option["image_key"])] if option.get("image_key") else [])
+        own_page = listing.url if products.get(code) is english else f"{site}{_option_path(option, code)}"
         for size in sizes:
             if len(listing.variants) >= MAX_VARIANTS:
                 listing.notes.add("variants_limit")
@@ -271,7 +278,7 @@ async def _read(url: str, country: str, sku: str, path: str, offer_code: str | N
                 sku=clean_title(size.get("sku")) or code, color_name=colour, color_name_ar=colour_ar,
                 options=clean_title(size.get("variant")) if len(sizes) > 1 else None,
                 price=money(offer.get("sale_price") or offer.get("price")) if currency_ok else None,
-                quantity=stock_of(offer), photos=gallery, videos=videos_of(product),
+                quantity=stock_of(offer), photos=gallery, videos=videos_of(product), url=own_page,
             ))
     return listing
 

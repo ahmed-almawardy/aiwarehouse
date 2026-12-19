@@ -186,7 +186,7 @@ def receipt_dict(row: StockReceipt, *, photo_url: str | None, actor_email: str |
         "currency": row.currency,
         "color_name": pick("color_name", row.color_name),
         "color_hex": pick("color_hex", row.color_hex),
-        "style": live.get("style"), "size": live.get("size"),  # the variant's, beside its colour
+        "style": live.get("style"), "size": live.get("size"), "label": live.get("label"),  # the variant's, beside its colour
         "description_ar": live.get("description_ar"),
         "description_en": live.get("description_en"),
         "remaining_quantity": int(row.remaining_quantity or 0),
@@ -252,7 +252,7 @@ async def list_receipts(
             "product_name": product.name if product else None, "brand": product.brand if product else None,
             "merchant_name": merchant_name, "color_name": prop.color_name if prop else None,
             "color_hex": prop.color_hex if prop else None,
-            "style": prop.style if prop else None, "size": prop.size if prop else None,
+            "style": prop.style if prop else None, "size": prop.size if prop else None, "label": prop.label if prop else None,
             "description_ar": prop.description_ar if prop else None, "description_en": prop.description_en if prop else None,
             "variant_quantity": int(prop.quantity or 0) if prop else None,
         }

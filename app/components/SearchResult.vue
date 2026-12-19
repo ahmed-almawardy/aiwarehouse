@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { defineAsyncComponent, computed } from 'vue'
-import { ArrowDown, CheckCircle2, Barcode, Sparkles, Download, FileText, FileSpreadsheet, ChartColumn, CalendarDays, ShieldCheck } from '@lucide/vue'
+import { ArrowDown, CheckCircle2, Barcode, Sparkles, Download, FileText, FileSpreadsheet, ChartColumn, ShieldCheck } from '@lucide/vue'
 import type { SearchResponse } from '../types/catalog'
 import { resolveMediaUrl } from '../utils/media'
 import { useCatalogApi } from '../composables/useCatalogApi'

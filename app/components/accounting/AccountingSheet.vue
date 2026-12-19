@@ -226,7 +226,7 @@ defineExpose({ select, startEdit })
 .sh-type { flex: none; color: var(--muted); }
 .sh-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sh-flags { display: inline-flex; gap: 3px; margin-inline-start: auto; }
-.sh-flags i { display: grid; place-items: center; min-width: 17px; height: 17px; padding: 0 3px; border-radius: 5px; font-style: normal; font-size: 10.5px; font-weight: 800; }
+.sh-flags i { display: grid; place-items: center; min-width: 17px; height: 17px; padding: 0 3px; border-radius: 5px; font-style: normal; font-size: 10.5px; font-weight: 800; line-height: 1; }
 .sh-flags .req { background: var(--accent-soft); color: var(--accent-text); }
 .sh-flags .opt { background: var(--panel); color: var(--muted); border: 1px solid var(--line); }
 .sh-flags .nn { background: var(--danger-soft); color: var(--danger); }

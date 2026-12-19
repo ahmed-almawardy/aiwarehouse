@@ -73,6 +73,9 @@ Page-specific styles go in the component's `<style scoped>`.
   ("3 selected" with ✕ to clear it). The menu sits beside the search. For Admin/Dev the variants list
   (`GET /api/v1/admin/variants`) also returns each variant's merchant codes and the units not held by merchants, which the
   order needs; other roles get neither box, menu nor those fields. The menu holds:
+  - **Send to website** (ابعت للموقع): every ticked variant, with its product (`POST /api/v1/products/send-to-website`
+    `{variant_ids}`). Like Add product's Send to website, it notifies every active Admin and Dev, once for the whole
+    batch (`products.sent_to_website`; one product: `product.sent_to_website`), and the toast says how many were sent.
   - **Prepare to stock-out** (تحرير الطلبية للصرف, `StockOutOrderDialog.vue`): the ticked variants with units available, each
     waiting for its quantity (1 to what is available), saved with ✓ or Enter into a label with edit and remove buttons (like
     the merchant codes); several products: each variant names its product. Ticked variants with no stock are left out (said).
@@ -193,6 +196,72 @@ Page-specific styles go in the component's `<style scoped>`.
     fields are already marked as errors, so the user sees what is left.
   - A field the store does not show stays empty, never guessed: no price, no quantity, no Arabic text. The swatch comes from the
     colour name, else from the colour's photo. A variant without a store SKU gets one (`AMZ-…`, `NOON-…`, `JUM-…`).
+- **Add store** (the import dialog's second choice, `StoreImportForm.vue`; Admin/Dev): one or more store pages (Amazon: a
+  seller's results, `amazon.eg/s?me=…`; Noon: a store or category, `noon.com/egypt-en/p-…/`), the **dealer** (typed or
+  chosen; created when new, reused when it exists) and **Auto-confirm**. The first choice, **Add product**, is unchanged.
+  - Read in the background (`store_imports.run`, `services/store_import/runner.py`): the store pages first (at most 40 pages,
+    500 products), then each product with all its variants, by the same readers as Add product. Two colours listed apart
+    are read once. A product that cannot be read is **skipped** with its reason (Read it again on the preview); the
+    import goes on. Its photos are downloaded and kept with the import (`media/store-imports/<id>/`).
+  - Speed: the store pages are read one after another (each gives the next); then **4 products at a time** from our
+    server (`PRODUCTS_AT_ONCE`), applied in the store's order (the same result as one by one). Through the person's
+    browser, **3 lanes** (`BROWSER_LANES`): each lane claims its own product (`state.claims`, lapsing after 3 minutes)
+    and gets the next product's needs in the answer that ends one; a lane with nothing left is told to wait.
+  - Reading a page: `by_id` / `by_class` try only the tags around the id or class name, found in a lower-cased copy of
+    the page (made once per page), else by the compiled `find_ci` (`app/speedups/store_pages`). Same element as the
+    plain search (a fuzz test checks it). A real 1.1 MB Amazon page: about 90 ms of reading before, about 11 ms now.
+    The rest of the time is the store answering.
+  - Never stuck: the reader holds a **lease** in `state` and renews it every 20 s. While no reader has started, the preview
+    says **Starting the import…**. If no reader holds the import (the worker is stopped, is an old one that does not
+    know the job, is busy, or died), the preview's next look at it (`GET …/store-imports/{id}`) starts it in the API, from
+    where it stopped. A worker's run stops after 10 minutes and queues the rest (the worker kills a job at 15).
+  - The store refuses our server: the import goes on **through the person's browser** with the same bookmark (it now reads
+    store pages too, so it is dragged again once): **Open the store page** on the preview, click the bookmark there; each
+    step asks for its pages (`POST /api/v1/store-imports/{id}/browser`). Photos our server could not download are fetched
+    by the browser from the store's image host and sent (`…/photos`).
+  - **Preview page** (Merchants › Dealers › dealer › Import preview, `/admin/merchants/dealers/import-products-preview/<id>`),
+    opened at once and updated every 2 s while reading or saving. Tabs with counts: All, Needs attention, New, Updated,
+    Unchanged, Skipped, Saved. A searchable list (a coloured edge: green ready, **yellow** a required field empty,
+    **red** something wrong) beside the editor (`StoreImportEditor.vue`); on a phone one or the other, with Back to list.
+    Something to fix is **red**: the message (in red) and the field's border; a wrong value is filled light red, an
+    empty required field light yellow ("This field is required."). While the person changes a field it is plain; the
+    check that comes back with the edit (`PATCH …/items/{item}`, saved as it is typed) makes it red again if it is still
+    not right. The theme styles inputs and small text with `!important`, so these styles use `html[data-theme]` and
+    `!important` too, with plain selectors (Vue's scoped styles mark the last element; a trailing `:is()` hides it).
+    Products and variants can be left out; photos removed or added.
+  - A variant's fields fold in two groups (`FoldSection`): **SKU, colour, style and size** and **Set of, FN SKU, price
+    and quantity**. A complete group starts folded with a one-line summary; a group with something to fix is open, and
+    stays open once it was. Each variant links to its own page in the store (**Open in the store**: Amazon's ASIN,
+    Noon's colour page), kept with the saved variant (`product_props.source_url`) and shown on the product as
+    **Store page**.
+  - **A colour name is only a colour** ("White", "أبيض"), on Add product's import and on Add store alike: the variant's
+    colour choice when it is a colour's name, else what the variant's page states in its details ("Colour: White":
+    Amazon's overview table, technical details or detail bullets). A store's other choices are never part of it: a
+    size or style choice fills **Size** / **Style**, anything else ("2" of "Number of Items", or a number a store put
+    where the colour goes) is the variant's **Variant label** (`product_props.label`, optional, editable on Add / Edit
+    product and the preview, and part of the variant's name everywhere: "White · 2"). Digits or symbols alone are
+    never a colour name (`colors.is_colour_name`).
+  - The colour name, as on Add / Edit product: the colour picker names the colour (`arabicColorName`) unless the person
+    typed a name of their own (a name from the store counts as typed). A new variant with a colour but no name (the
+    store showed none) is named the same way on the server (`colors.picker_name`; the two palettes are kept equal by a
+    test).
+  - A product AI Warehouse has (found by its SKUs, else name and brand) is **Updated**: each changed field says what it is
+    now; an empty imported value never clears one. Its quantity and price change only when ticked ("Update the quantity":
+    a correction; "Update the price": the units in stock are repriced). Its variants keep their photos.
+  - **Confirm** (the bar at the bottom) is enabled only when nothing to save is red or yellow; each product is saved alone
+    (`store_imports.save`); one that fails stays red with the reason. New products get the dealer as "merchant from" and
+    its SKU on each variant. **Auto-confirm** saves what is complete (with its quantity and price changes) when reading
+    ends; the rest waits on the preview.
+  - Changes to one imported product wait for each other (its row is locked): photos arriving from the browser never
+    overwrite an edit, and the other way round.
+- **Dealers** (Merchants › Dealers, `/admin/merchants/dealers`; the Merchants menu item is a group: Merchants, Dealers):
+  every dealer with its products and imports; a dealer's page has two tabs, **Products** (theirs as "merchant from", or
+  with one of its SKUs; each opens in Product inventory) and **Imports** (each opens its preview), and **Add store**.
+  `pages/admin/merchants.vue` is only the parent of every Merchants page (`<NuxtPage />`); the merchants list is
+  `merchants/index.vue`.
+- **New / Updated badges** (`ImportBadge.vue`, `useImportBadges`): a product or variant a store import created or changed,
+  shown on Product inventory, Products and the dealer's page **for each person until they open the product** (its details,
+  or a Products row's info window; `POST /api/v1/product-badges/{id}/seen`).
   - Each variant's SKU belongs to the store's dealer, named **Amazon**, **Noon** or **Jumia** (merchant type always `dealer`).
     It is the only thing the import itself writes.
   - Replacing an unsaved Add product draft asks first (the confirm dialog).
@@ -243,7 +312,11 @@ Page-specific styles go in the component's `<style scoped>`.
     chosen stock: type, received at / by, merchant and code, quantity, left, unit price, total, note. Stock out: "Withdraw
     from this stock" opens the withdraw form on top; Stock In: "Add stock" in the footer. After either, the pop-up reloads
     (the new stock is chosen; an emptied one leaves). The variant's other details fold under "Variant details". A Stock out
-    variant with no stock rows (older stock) keeps its "Withdraw" button on the row.
+    variant with no stock rows (older stock) is withdrawn as a whole from its pop-up.
+  - Adding stock and withdrawing happen **only inside the pop-up**: variant rows and the stock search results have no
+    button. A found stock opens its variant's pop-up on that stock's tab.
+  - Each product is its own card, with a 10 px gap between them; the open product is lifted: a soft shadow, a 3 px light
+    accent ring and an accent border (`.so-product.open`, `stock-browser.css`).
 - **Accounting sheet** (`AccountingSheet.vue`) looks like a spreadsheet: grey column letters and row numbers, a cell-reference bar, and an accent outline on the selected cell.
   - Bad cells get a red tint and a red corner mark; a cell whose column was missing from the file is hatched.
   - Keys: arrows (mirrored in Arabic), Tab, Enter or F2 to edit, Escape to cancel, Delete to clear.
@@ -391,3 +464,9 @@ Page-specific styles go in the component's `<style scoped>`.
 - [ ] Checked in **Arabic (RTL) and English (LTR)**, at **1440px and 390px** wide, and in at least one dark and one light theme.
 - [ ] No hard-coded colours, no physical left/right in new CSS, and no untranslated strings.
 - [ ] Motion respects reduced motion. Focus is visible on everything you can click.
+- [ ] Also checked at **768px** (the menu beside the page leaves about 500px). No page is wider than the screen.
+- [ ] A label that may wrap (Arabic is often longer) sits in a box that grows: `min-height`, not `height`. A short action label stays on one line (`white-space: nowrap`), and its row wraps instead.
+
+**Phones (680px and less):** the menu starts closed on every page, so the page is on the first screen. The menu button opens it.
+This is a CSS rule (`.admin-shell:not(.mobile-open) .admin-nav`), so it is closed from the first paint. The desktop collapsed/expanded
+choice in the cookie is not touched.
