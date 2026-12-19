@@ -115,7 +115,7 @@ async function finish(listing: ImportedListing, signal: AbortSignal) {
   total.value = jobs.length
   phase.value = 'media'
   const blobs = new Map<string, Blob | null>()
-  await inParallel(jobs, 4, async job => {
+  await inParallel(jobs, 6, async job => {
     blobs.set(`${job.kind}|${job.url}`, await api.importMedia(job.url, job.kind, signal))
     done.value++
   })

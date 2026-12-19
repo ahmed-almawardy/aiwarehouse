@@ -80,5 +80,3 @@ def decode_access_claims(token: str) -> dict:
         issuer="aiwarehouse", audience="aiwarehouse-api",
     )
 
-def decode_access_token(token: str) -> UUID:
-    return UUID(decode_access_claims(token)["sub"])

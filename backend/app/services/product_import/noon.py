@@ -6,12 +6,15 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 
-from .listing import MAX_PHOTOS, MAX_VARIANTS, MAX_VIDEOS, ImportedVariant, Listing, describe, unique
+from .listing import MAX_VARIANTS, MAX_VIDEOS, ImportedVariant, Listing, describe, unique, unique_photos
 from .web import (
+    json_ld_breadcrumbs,
+    category_from,
+    page_units_left,
     STORES, ImportProblem, arabic_word, clean_title, find_dict, get_text, has_arabic, json_after, json_ld_product, json_value, meta,
     money, stock_count, text,
 )
@@ -70,7 +73,7 @@ async def load_product(http: httpx.AsyncClient, path: str, language: str, countr
         data = json.loads(body)
         found = find_dict(data, _is_product)
         if found:
-            return found
+            return _with_breadcrumbs(found, data)
     except ImportProblem as problem:
         if problem.reason == "not_captured":  # from the browser: the catalogue data first, the page only if that fails
             if language == "en":
@@ -88,7 +91,18 @@ async def load_product(http: httpx.AsyncClient, path: str, language: str, countr
     found = product_from_page(page)
     if found is None and language == "en":
         found = _from_meta(page)
+    if found is not None and not found.get("breadcrumbs"):
+        found["breadcrumbs"] = json_ld_breadcrumbs(page)
     return found
+
+
+def _with_breadcrumbs(product: dict, data) -> dict:
+    """The catalogue answer keeps the breadcrumbs beside the product: copy them onto it (for its category)."""
+    if not product.get("breadcrumbs"):
+        holder = find_dict(data, lambda item: isinstance(item.get("breadcrumbs"), list) and bool(item.get("breadcrumbs")))
+        if holder:
+            product = {**product, "breadcrumbs": holder["breadcrumbs"]}
+    return product
 
 
 def _from_meta(page: str) -> dict | None:
@@ -97,21 +111,21 @@ def _from_meta(page: str) -> dict | None:
     title = clean_title(ld.get("name")) or clean_title(meta(page, "og:title"))
     if not title:
         return None
-    images = unique(re.findall(r"https://f\.nooncdn\.com/p/[^\"'\s?)]+\.(?:jpg|jpeg|png|webp)", page), MAX_PHOTOS)
+    images = unique_photos(re.findall(r"https://f\.nooncdn\.com/p/[^\"'\s?)]+\.(?:jpg|jpeg|png|webp)", page))
     offers = ld.get("offers") if isinstance(ld.get("offers"), dict) else {}
     price = meta(page, "product:price:amount") or offers.get("price")
-    found = re.search(r"Only\s+\d+\s+left[^<]*", page, re.I)
+    left = page_units_left(page)
     return {
         "product_title": title, "brand": (ld.get("brand") or {}).get("name") if isinstance(ld.get("brand"), dict) else ld.get("brand"),
         "long_description": ld.get("description") or meta(page, "og:description"), "image_urls": images,
-        "variants": [{"sku": ld.get("sku"), "offers": [{"sale_price": price, "stock_text": found.group(0) if found else None}]}],
+        "variants": [{"sku": ld.get("sku"), "offers": [{"sale_price": price, "stock": left}]}],
     }
 
 
 def images_of(product: dict) -> list[str]:
     keys = product.get("image_keys") or []
     urls = [key if str(key).startswith("http") else IMAGE.format(key=str(key).removesuffix(".jpg")) for key in keys if key]
-    return unique(urls + list(product.get("image_urls") or []), MAX_PHOTOS)
+    return unique_photos(urls + list(product.get("image_urls") or []))
 
 
 def videos_of(product: dict) -> list[str]:
@@ -141,44 +155,83 @@ def colour_options(product: dict) -> list[dict]:
     return []
 
 
-def offer_of(variant: dict) -> dict:
+def offer_of(variant: dict, code: str | None = None) -> dict:
+    """The offer the link points at (its ``?o=`` offer code), else the first one (the one Noon shows)."""
     offers = [offer for offer in variant.get("offers") or [] if isinstance(offer, dict)]
-    return offers[0] if offers else {}
+    chosen = next((offer for offer in offers if code and str(offer.get("offer_code") or "") == code), None)
+    return chosen or (offers[0] if offers else {})
+
+
+_STOCK_KEYS = ("stock", "stock_count", "stock_quantity", "available_quantity", "availableQuantity", "quantity")
+_STOCK_TEXTS = ("stock_text", "stock_message", "low_stock_text", "stock_label", "availability")
+
+
+def category_of(product: dict, name: str | None = None) -> str | None:
+    """The product's category: the most specific step of its breadcrumbs, else its category name."""
+    for key in ("breadcrumbs", "breadcrumb", "plp_breadcrumbs", "category_path"):
+        trail = product.get(key)
+        if isinstance(trail, list):
+            steps = [item.get("name") or item.get("title") if isinstance(item, dict) else item for item in trail]
+            found = category_from([step for step in steps if isinstance(step, str)], name)
+            if found:
+                return found
+    for key in ("category_name", "category", "family", "product_type"):
+        value = product.get(key)
+        value = value.get("name") if isinstance(value, dict) else value
+        if isinstance(value, str) and clean_title(value):
+            return category_from([value], name)
+    return None
 
 
 def stock_of(offer: dict) -> int | None:
-    value = offer.get("stock")
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0:
-        return int(value)
-    return stock_count(offer.get("stock_text"))
+    """Units the offer has: its stock number ("Only 1 left in stock" on the page), a stock text, or 0 when it cannot be
+    bought; None when Noon does not say."""
+    for key in _STOCK_KEYS:
+        value = offer.get(key)
+        if isinstance(value, dict):
+            value = next((value.get(name) for name in ("quantity", "value", "count") if value.get(name) is not None), None)
+        if isinstance(value, str) and value.strip().isdigit():
+            value = int(value.strip())
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0:
+            return int(value)
+    for key in _STOCK_TEXTS:
+        found = stock_count(offer.get(key)) if isinstance(offer.get(key), str) else None
+        if found is not None:
+            return found
+    return 0 if offer.get("is_buyable") is False else None
 
 
 async def scrape(url: str, http: httpx.AsyncClient) -> Listing:
     country, sku, path = parse_url(url)
+    offer_code = (parse_qs(urlparse(url).query).get("o") or [None])[0]  # the seller's offer the link shows
+    # The Arabic product loads at the same time as the English one, and then alongside the other colours.
+    arabic_product = asyncio.ensure_future(load_product(http, path, "ar", country))
+    try:
+        return await _read(url, country, sku, path, offer_code, http, arabic_product)
+    finally:
+        arabic_product.cancel()  # only when the English product failed: otherwise it has already been read
+
+
+async def _read(url: str, country: str, sku: str, path: str, offer_code: str | None, http: httpx.AsyncClient,
+                arabic_product: asyncio.Future) -> Listing:
     english = await load_product(http, path, "en", country)
     if not english:
         raise ImportProblem("not_a_product", "No product was found on this Noon page.")
-    arabic = await load_product(http, path, "ar", country) or {}
     listing = Listing(source="noon", url=f"https://www.noon.com/{next(k for k, v in _COUNTRIES.items() if v == country)}-en/{path}")
     listing.name = clean_title(english.get("product_title"))
-    listing.name_ar = clean_title(arabic.get("product_title")) if has_arabic(arabic.get("product_title")) else None
     brand = english.get("brand")
     listing.brand = clean_title(brand.get("name") if isinstance(brand, dict) else brand)
+    listing.category = category_of(english, listing.name)
     listing.description_en = description_of(english)
-    description_ar = description_of(arabic) if arabic else None
-    listing.description_ar = description_ar if has_arabic(description_ar) else None
     listing.photos, listing.videos = images_of(english), videos_of(english)
     listing.color_name = specification(english, "colour_name", "color_name", "colour", "color")
-    colour_ar = specification(arabic, "colour_name", "color_name", "اللون") if arabic else None
-    listing.color_name_ar = colour_ar if arabic_word(colour_ar) else None
     currency_ok = _CURRENCIES.get(country) == "EGP"
     if not currency_ok:
         listing.notes.add("price_currency")
 
     options = colour_options(english) or [{"sku": english.get("sku") or sku, "name": listing.color_name}]
-    names_ar = {str(option.get("sku")): option.get("name") for option in colour_options(arabic)}
     products: dict[str, dict] = {sku: english, str(english.get("sku") or sku): english}
-    limiter = asyncio.Semaphore(4)
+    limiter = asyncio.Semaphore(6)
 
     async def load(option: dict):
         code = str(option["sku"])
@@ -195,6 +248,13 @@ async def scrape(url: str, http: httpx.AsyncClient) -> Listing:
                 products[code] = found
 
     await asyncio.gather(*(load(option) for option in options))
+    arabic = await arabic_product or {}
+    listing.name_ar = clean_title(arabic.get("product_title")) if has_arabic(arabic.get("product_title")) else None
+    description_ar = description_of(arabic) if arabic else None
+    listing.description_ar = description_ar if has_arabic(description_ar) else None
+    colour_ar = specification(arabic, "colour_name", "color_name", "اللون") if arabic else None
+    listing.color_name_ar = colour_ar if arabic_word(colour_ar) else None
+    names_ar = {str(option.get("sku")): option.get("name") for option in colour_options(arabic)}
     for option in options:
         code = str(option["sku"])
         product = products.get(code) or {}
@@ -206,7 +266,7 @@ async def scrape(url: str, http: httpx.AsyncClient) -> Listing:
             if len(listing.variants) >= MAX_VARIANTS:
                 listing.notes.add("variants_limit")
                 break
-            offer = offer_of(size)
+            offer = offer_of(size, offer_code)
             listing.variants.append(ImportedVariant(
                 sku=clean_title(size.get("sku")) or code, color_name=colour, color_name_ar=colour_ar,
                 options=clean_title(size.get("variant")) if len(sizes) > 1 else None,

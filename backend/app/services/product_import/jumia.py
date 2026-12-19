@@ -2,13 +2,16 @@
 product's "simples", each with its own SKU and price; the colour comes from the specifications."""
 from __future__ import annotations
 
+import asyncio
 import re
 from urllib.parse import urlparse
 
 import httpx
 
-from .listing import MAX_PHOTOS, ImportedVariant, Listing, describe, unique
+from .listing import ImportedVariant, Listing, describe, unique_photos
 from .web import (
+    category_from, json_ld_breadcrumbs,
+    page_or_empty, page_units_left,
     STORES, ImportProblem, by_class, by_id, clean_title, find_dict, get_text, has_arabic, json_after, json_ld_product, meta,
     money, stock_count, text,
 )
@@ -63,7 +66,7 @@ def photos(page: str, product: dict, ld: dict) -> list[str]:
     if not found and product.get("image"):
         found = [product["image"]]
     large = [re.sub(r"/fit-in/\d+x\d+/", "/fit-in/680x680/", str(url)) for url in found]
-    return unique(large, MAX_PHOTOS)
+    return unique_photos(large)
 
 
 def description(page: str) -> str | None:
@@ -77,18 +80,40 @@ def price(page: str, product: dict, ld: dict):
     return money(prices.get("rawPrice")) or (money(shown.group(1)) if shown else None) or money(offers.get("price")) or money(meta(page, "product:price:amount"))
 
 
+def category(page: str, name: str | None = None) -> str | None:
+    """The most specific step of the breadcrumb (Home › Home & Office › … › Ornament Hooks)."""
+    steps = [text(item) for item in re.findall(r"""(?is)<a\b[^>]*\bclass=["'][^"']*\bcbs\b[^"']*["'][^>]*>(.*?)</a>""", page or "")]
+    return category_from(steps, name) or category_from(json_ld_breadcrumbs(page), name)
+
+
 def quantity(page: str) -> int | None:
-    found = re.search(r"(?is)<p\b[^>]*>\s*([^<]*(?:left|متبق|نفد|out of stock)[^<]*)</p>", page)
-    return stock_count(found.group(1)) if found else None
+    """Units left as the page shows them ("4 units left", even with an icon inside the line), "out of stock" -> 0."""
+    for line in re.findall(r"(?is)<p\b[^>]*>(.*?)</p>", page or ""):
+        words = text(line)
+        if re.search(r"left|متبق|نفد|out of stock", words, re.I):
+            found = stock_count(words)
+            if found is not None:
+                return found
+    return page_units_left(page)
+
+
+def simple_stock(simple: dict) -> int | None:
+    """A Jumia variant's stock number when its data has one (0 when it cannot be bought), else None."""
+    for key in ("stock", "quantity", "qty", "stockQuantity"):
+        value = simple.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            return value
+    return 0 if simple.get("isBuyable") is False else None
 
 
 async def scrape(url: str, http: httpx.AsyncClient) -> Listing:
     english_url, arabic_url = page_urls(url)
-    _, english = await get_text(http, english_url, _DOMAINS)
+    arabic_page = asyncio.ensure_future(page_or_empty(http, arabic_url, _DOMAINS))  # both languages at the same time
     try:
-        arabic = (await get_text(http, arabic_url, _DOMAINS))[1]
-    except ImportProblem:
-        arabic = ""
+        _, english = await get_text(http, english_url, _DOMAINS)
+        arabic = await arabic_page
+    finally:
+        arabic_page.cancel()
     product, ld = store_product(english), json_ld_product(english)
     listing = Listing(source="jumia", url=english_url)
     listing.name = title(english, product, ld)
@@ -100,6 +125,7 @@ async def scrape(url: str, http: httpx.AsyncClient) -> Listing:
         description_ar = description(arabic)
         listing.description_ar = description_ar if has_arabic(description_ar) else None
     listing.brand = brand(english, product, ld)
+    listing.category = category(english, listing.name)
     listing.description_en = description(english) or clean_title(ld.get("description"))
     listing.photos = photos(english, product, ld)
     listing.color_name = specification(english, "Colou?r", "Main Colou?r", "Colou?r Family")
@@ -116,13 +142,13 @@ async def scrape(url: str, http: httpx.AsyncClient) -> Listing:
                 sku=clean_title(simple.get("sku")), color_name=listing.color_name, color_name_ar=listing.color_name_ar,
                 options=clean_title(simple.get("name") or simple.get("variation")),
                 price=money(prices.get("rawPrice")) or shown_price,
-                quantity=simple.get("stock") if isinstance(simple.get("stock"), int) else None,
+                quantity=simple_stock(simple),
                 photos=list(listing.photos),
             ))
     else:
         only = simples[0] if simples else {}
         listing.variants.append(ImportedVariant(
             sku=clean_title(only.get("sku")) or sku, color_name=listing.color_name, color_name_ar=listing.color_name_ar,
-            price=shown_price, quantity=stock, photos=list(listing.photos),
+            price=shown_price, quantity=stock if stock is not None else simple_stock(only), photos=list(listing.photos),
         ))
     return listing

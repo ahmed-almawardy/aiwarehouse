@@ -5,6 +5,7 @@ import { LIVE, signIn, skipUnlessLive } from './helpers/live'
 skipUnlessLive()
 
 test('admin dashboard presents its metrics', async ({ page }) => {
+  test.setTimeout(60_000) // menu, reloads and two filter loads: ~15 s alone, more beside a busy worker
   await signIn(page, LIVE.admin)
   await page.goto('/admin/dashboard')
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()

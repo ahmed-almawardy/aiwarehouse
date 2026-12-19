@@ -5,6 +5,7 @@ import AdminShell from '../../components/AdminShell.vue'
 import AnimatedNumber from '../../components/AnimatedNumber.vue'
 import MiniPager from '../../components/common/MiniPager.vue'
 import StockSearchResults from '../../components/StockSearchResults.vue'
+import VariantStocksModal from '../../components/VariantStocksModal.vue'
 import { useAdminApi, type AdminCurrentUser, type AdminProduct, type MerchantReceipt, type MerchantSku, type ProductPropBatch } from '../../composables/useAdminApi'
 import { useActionToast } from '../../composables/useActionToast'
 import { useStockRows } from '../../composables/useStockRows'
@@ -13,6 +14,7 @@ import { useCurrentUser } from '../../composables/useCurrentUser'
 import { useAppPreferences } from '../../composables/useAppPreferences'
 import { useAutosave } from '../../composables/useAutosave'
 import { descriptionBoth, descriptionFor } from '../../utils/descriptions'
+import { variantLabel } from '../../utils/variantLabel'
 
 useSeoMeta({ title: 'Stock In · AI Warehouse', description: 'Add new stock to a product variant, received from one of its merchants.' })
 
@@ -39,21 +41,29 @@ const form = ref({ merchantId: '', quantity: '', price: '', note: '' })
 const formError = ref('')
 const saving = ref(false)
 let searchTimer: ReturnType<typeof setTimeout> | undefined
-/** Each variant's stock rows that still hold units (opening stock, every Add stock), newest first, paged;
- *  a row withdrawn (or sold) to 0 is no longer listed. The product's variants are paged too. */
+/** The product's variants, paged. A variant's stock rows are in its pop-up (clicking the variant). */
 const stock = useStockRows()
 /** The stock rows matching the search, shown as standalone results (found without opening a product and its variant). */
 const hits = useStockSearch()
 const newRowId = ref<string | null>(null)
-const detail = ref<VariantRef | null>(null) // read-only variant info window
-const typeLabel = { initial: 'receiptInitial', stock_in: 'receiptStockIn', adjustment: 'receiptAdjustment' } as const
+/** The variant whose stocks pop-up is open (a tab per stock that still holds units, newest first). */
+const stocksOf = ref<VariantRef | null>(null)
+const stocksModal = ref<InstanceType<typeof VariantStocksModal> | null>(null)
+/** The pop-up follows the freshly loaded variant (its quantity and price change with every stock-in). */
+const stocksView = computed<VariantRef | null>(() => {
+  if (!stocksOf.value) return null
+  const product = products.value.find(item => item.id === stocksOf.value!.product.id)
+  const batch = product?.product_props.find(item => item.id === stocksOf.value!.batch.id)
+  return product && batch ? { product, batch } : stocksOf.value
+})
 
 const canStockIn = computed(() => ['admin', 'dev'].includes(user.value?.role || ''))
 const totalPages = computed(() => (total.value === null ? page.value + (hasMore.value ? 2 : 1) : Math.max(1, Math.ceil(total.value / pageSize))))
 
 /* ----------------------------------------------------------------- display helpers */
 const media = (url?: string | null) => (url ? api.apiUrl(url) : '')
-const productImage = (product: AdminProduct) => media((product.images.find(image => image.image_type === 'original') || product.images[0])?.url || product.image)
+/** The product's photo: its first variant's first photo. */
+const productImage = (product: AdminProduct) => media(product.cover_url || (product.images.find(image => image.image_type === 'original') || product.images[0])?.url || product.image)
 const variantImage = (product: AdminProduct, batch: ProductPropBatch) => media(batch.photo_url) || productImage(product)
 const productUnits = (product: AdminProduct) => product.product_props.reduce((sum, batch) => sum + batch.quantity, 0)
 
@@ -88,17 +98,12 @@ function variantMerchants(batch: ProductPropBatch): MerchantSku[] {
 }
 /** The variant's price: the unit price of its newest stock row, 0 while it has no stock row. */
 const unitPrice = (batch: ProductPropBatch) => batch.stock_price ?? '0.00'
-const rowsOf = (batch: ProductPropBatch) => stock.rows[batch.id]
 /** A standalone result can get more stock once its product has loaded. */
 const canStockInHit = (row: MerchantReceipt) => Boolean(hits.productOf(row) && hits.batchOf(row))
 function stockInHit(row: MerchantReceipt) {
   const product = hits.productOf(row)
   const batch = hits.batchOf(row)
   if (product && batch) openStockIn(product, batch)
-}
-const signed = (value: number) => (value > 0 ? '+' : '') + formatNumber(value)
-function formatDate(value?: string | null) {
-  return value ? new Intl.DateTimeFormat(intlLocale.value, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—'
 }
 function shortText(text?: string | null, size = 14) {
   const letters = [...(text || '').trim()]
@@ -157,9 +162,7 @@ watch(search, () => {
 
 function toggleProduct(product: AdminProduct) {
   expandedId.value = expandedId.value === product.id ? null : product.id
-  if (expandedId.value) void stock.loadVisible(product)
 }
-const expandedProduct = () => products.value.find(item => item.id === expandedId.value)
 
 function goToPage(next: number) {
   if (next < 0 || next >= totalPages.value || next === page.value) return
@@ -186,7 +189,7 @@ async function confirmStockIn() {
   const price = String(form.value.price).trim()
   if (!merchant) { formError.value = t('stockInSelectMerchant'); return }
   if (!Number.isSafeInteger(quantity) || quantity < 1) { formError.value = t('stockInQuantityInvalid'); return }
-  if (!/^\d{1,10}(\.\d{1,2})?$/.test(price)) { formError.value = t('stockInPriceInvalid'); return }
+  if (!/^-?\d{1,10}(\.\d{1,2})?$/.test(price)) { formError.value = t('stockInPriceInvalid'); return } // may be negative (a credit)
   saving.value = true
   formError.value = ''
   try {
@@ -197,8 +200,9 @@ async function confirmStockIn() {
     if (index >= 0 && result.product) products.value.splice(index, 1, result.product)
     actionToast.done('stockIn', { name: product.name, count: formatNumber(quantity), merchant: merchant.merchant_name || '' })
     target.value = null
-    newRowId.value = result.receipt.id // the new stock row is highlighted (newest first: page 1)
-    await Promise.all([stock.load(batch.id, 0), hits.reload()])
+    newRowId.value = result.receipt.id // the new stock is highlighted in the search results
+    // The variant's pop-up (if open) shows its new stock: the first tab (newest first).
+    await Promise.all([stocksOf.value?.batch.id === batch.id ? stocksModal.value?.reload(result.receipt.id) : null, hits.reload()])
   } catch (cause) {
     formError.value = cause instanceof Error ? cause.message : t('stockInFailed')
   } finally {
@@ -212,11 +216,12 @@ function closeStockIn() {
 const closeOnEscape = (event: KeyboardEvent) => {
   if (event.key !== 'Escape') return
   if (target.value) closeStockIn()
-  else detail.value = null
+  else stocksOf.value = null
 }
 const handleProductsChanged = () => {
   if (saving.value) return
-  void loadProducts(true).then(() => { const product = expandedProduct(); if (product) void stock.loadVisible(product) })
+  void loadProducts(true)
+  void stocksModal.value?.reload()
   void hits.reload()
 }
 const handleMerchantsChanged = () => { void loadMerchants() }
@@ -310,10 +315,11 @@ onBeforeUnmount(() => {
                 class="so-batch si-variant si-variant-grid"
                 role="button"
                 tabindex="0"
-                :aria-label="`${t('variantDetails')}: ${batch.color_name}`"
-                @click="detail = { product, batch }"
-                @keydown.enter.self.prevent="detail = { product, batch }"
-                @keydown.space.self.prevent="detail = { product, batch }"
+                :aria-label="`${t('showVariantStocks')}: ${variantLabel(batch)}`"
+                :aria-haspopup="'dialog'"
+                @click="stocksOf = { product, batch }"
+                @keydown.enter.self.prevent="stocksOf = { product, batch }"
+                @keydown.space.self.prevent="stocksOf = { product, batch }"
               >
                 <span class="so-thumb small" :class="{ fallback: !batch.photo_url }">
                   <img v-if="variantImage(product, batch)" v-lightbox="`product-${product.id}`" :title="t('lightboxHint')" :src="variantImage(product, batch)" :alt="batch.color_name" loading="lazy">
@@ -321,7 +327,7 @@ onBeforeUnmount(() => {
                 </span>
                 <span class="so-cell so-strong" :data-label="t('quantity')"><b :class="{ tick: ticked.includes(`variant:${batch.id}`) }"><AnimatedNumber :value="batch.quantity" :format="formatCount" :from-zero="false" /></b><UBadge v-if="batch.quantity <= 0" :label="t('soldOut')" color="error" variant="subtle" size="sm" class="sold-out-badge" /></span>
                 <span class="so-cell" :data-label="t('price')">{{ formatMoney(unitPrice(batch), batch.currency) }}<small class="so-avg" :title="t('avgPriceHint')"> · {{ t('avgPrice') }}: {{ batch.avg_price ? formatMoney(batch.avg_price, batch.currency) : '—' }}</small></span>
-                <span class="so-cell so-color" :data-label="t('color')"><i :style="{ backgroundColor: batch.color_hex }" /><bdi>{{ batch.color_name }}</bdi></span>
+                <span class="so-cell so-color" :data-label="t('color')"><i :style="{ backgroundColor: batch.color_hex }" /><bdi>{{ variantLabel(batch) }}</bdi></span>
                 <span class="so-cell so-muted so-desc" :data-label="t('description')" :title="descriptionBoth(batch)"><bdi>{{ shortText(descriptionFor(batch, locale)) }}</bdi></span>
                 <span class="si-merchants" :data-label="t('variantMerchants')">
                   <span v-for="entry in batch.merchant_skus || []" :key="entry.sku" class="si-chip" :title="entry.sku"><bdi>{{ entry.merchant_name || '—' }}</bdi><code>{{ entry.sku }}</code></span>
@@ -332,35 +338,6 @@ onBeforeUnmount(() => {
                     <PackageOpen :size="15" />{{ t('addStock') }}
                   </button>
                 </span>
-              </div>
-              <!-- This variant's stock rows that still hold units: one row per stock received -->
-              <div class="si-stocks" :class="{ folded: stock.collapsed[batch.id] }" :aria-label="`${t('stockRecords')}: ${batch.color_name}`">
-                <p class="si-stocks-title">
-                  <button type="button" class="si-toggle" :aria-expanded="!stock.collapsed[batch.id]" :aria-controls="`stocks-${batch.id}`" :title="t('toggleStockRecords')" @click.stop="stock.toggleCollapsed(batch.id)">
-                    <ChevronDown class="si-chevron" :class="{ up: !stock.collapsed[batch.id] }" :size="14" />
-                    <strong>{{ t('stockRecords') }} ({{ formatNumber(rowsOf(batch)?.total ?? 0) }})</strong>
-                  </button>
-                  <span v-if="rowsOf(batch)?.total">{{ t('rowsInStock') }}: <AnimatedNumber :value="rowsOf(batch)!.remaining" :format="formatCount" :from-zero="false" /></span>
-                  <MiniPager v-if="!stock.collapsed[batch.id]" class="so-pager-inline" :page="rowsOf(batch)?.page ?? 0" :pages="stock.pages(batch.id)" :label="t('stockRecords')" @update:page="stock.load(batch.id, $event)" />
-                </p>
-                <CollapseTransition>
-                <div v-show="!stock.collapsed[batch.id]" :id="`stocks-${batch.id}`" class="si-collapse-inner">
-                <p v-if="!rowsOf(batch) || (rowsOf(batch)!.loading && !rowsOf(batch)!.items.length)" class="so-muted si-stock-empty"><LoaderCircle class="spin" :size="13" /> {{ t('loading') }}</p>
-                <p v-else-if="!rowsOf(batch)!.items.length" class="so-muted si-stock-empty">{{ t('noOpenStockRows') }}</p>
-                <Transition v-else :name="`page-${rowsOf(batch)!.direction}`" mode="out-in">
-                <TransitionGroup :key="rowsOf(batch)!.page" tag="ol" name="stock-row" :class="{ busy: rowsOf(batch)!.loading }">
-                  <li v-for="row in rowsOf(batch)!.items" :key="row.id" class="si-stock" :class="{ fresh: row.id === newRowId }">
-                    <span class="si-stock-date"><time :datetime="row.received_at || undefined">{{ formatDate(row.received_at) }}</time><small v-if="row.received_by" dir="ltr">{{ row.received_by }}</small></span>
-                    <small class="si-type" :class="row.receipt_type">{{ t(typeLabel[row.receipt_type]) }}</small>
-                    <span class="si-stock-merchant"><bdi>{{ row.merchant_name || '—' }}</bdi><code v-if="row.sku" dir="ltr">{{ row.sku }}</code></span>
-                    <span class="si-qty"><b dir="ltr">{{ signed(row.quantity) }}</b><small v-if="row.remaining_quantity < row.quantity" :class="{ tick: rowsOf(batch)!.changed.includes(row.id) }">{{ t('rowLeft').replace('{count}', formatNumber(row.remaining_quantity)) }}</small></span>
-                    <span>× {{ formatMoney(row.unit_price, row.currency) }}</span>
-                    <strong>{{ formatMoney(row.total, row.currency) }}</strong>
-                  </li>
-                </TransitionGroup>
-                </Transition>
-                </div>
-                </CollapseTransition>
               </div>
               </template>
               </div>
@@ -381,40 +358,11 @@ onBeforeUnmount(() => {
     </section>
 
     <Teleport to="body">
-      <!-- Read-only variant details -->
-      <div v-if="detail" class="so-backdrop" @click.self="detail = null">
-        <section class="so-modal so-detail" role="dialog" aria-modal="true" aria-labelledby="si-detail-title">
-          <header>
-            <div><p dir="auto">{{ detail.product.name }}</p><h2 id="si-detail-title">{{ t('variantDetails') }}</h2></div>
-            <button type="button" class="so-icon-button" :aria-label="t('cancel')" @click="detail = null"><X :size="18" /></button>
-          </header>
-          <div class="so-detail-body">
-            <figure class="so-detail-image">
-              <img v-if="variantImage(detail.product, detail.batch)" v-lightbox :title="t('lightboxHint')" :src="variantImage(detail.product, detail.batch)" :alt="detail.batch.color_name">
-              <ImageOff v-else :size="30" />
-            </figure>
-            <dl class="so-facts">
-              <div><dt>{{ t('product') }}</dt><dd dir="auto">{{ detail.product.name }}</dd></div>
-              <div><dt>{{ t('color') }}</dt><dd class="so-color"><i :style="{ backgroundColor: detail.batch.color_hex }" />{{ detail.batch.color_name }} <code>{{ detail.batch.color_hex }}</code></dd></div>
-              <div><dt>{{ t('currentQuantity') }}</dt><dd>{{ formatNumber(detail.batch.quantity) }} {{ t('units') }}</dd></div>
-              <div><dt>{{ t('price') }}</dt><dd>{{ formatMoney(unitPrice(detail.batch), detail.batch.currency) }}</dd></div>
-              <div><dt>{{ t('avgPrice') }}</dt><dd>{{ detail.batch.avg_price ? formatMoney(detail.batch.avg_price, detail.batch.currency) : '—' }}</dd></div>
-              <div><dt>{{ t('stockRecords') }}</dt><dd>{{ formatNumber(rowsOf(detail.batch)?.total ?? 0) }}</dd></div>
-              <div><dt>{{ t('rowsInStock') }}</dt><dd>{{ formatNumber(rowsOf(detail.batch)?.remaining ?? 0) }} {{ t('units') }}</dd></div>
-              <div><dt>{{ t('lastStockIn') }}</dt><dd>{{ formatDate(rowsOf(detail.batch)?.page === 0 ? rowsOf(detail.batch)?.items[0]?.received_at : null) }}</dd></div>
-              <div><dt>{{ t('createdAt') }}</dt><dd>{{ formatDate(detail.batch.created_at) }}</dd></div>
-              <div class="wide"><dt>{{ t('description') }}</dt><dd class="so-pre" dir="auto">{{ descriptionBoth(detail.batch) || '—' }}</dd></div>
-              <div class="wide">
-                <dt>{{ t('variantMerchants') }}</dt>
-                <dd><span v-for="entry in detail.batch.merchant_skus || []" :key="entry.sku" class="si-chip"><bdi>{{ entry.merchant_name || '—' }}</bdi><code>{{ entry.sku }}</code></span><span v-if="!detail.batch.merchant_skus?.length">—</span></dd>
-              </div>
-            </dl>
-          </div>
-          <footer class="si-detail-footer">
-            <button type="button" class="so-primary" @click="openStockIn(detail.product, detail.batch); detail = null"><PackageOpen :size="15" />{{ t('addStock') }}</button>
-          </footer>
-        </section>
-      </div>
+      <!-- The variant's stocks: a tab per stock; "Add stock" opens the form below on top of it -->
+      <VariantStocksModal
+        v-if="stocksView" ref="stocksModal" mode="in" :product="stocksView.product" :batch="stocksView.batch"
+        @close="stocksOf = null" @act="openStockIn(stocksView!.product, stocksView!.batch)"
+      />
 
       <div v-if="target" class="so-backdrop" @click.self="closeStockIn">
         <section class="so-modal" role="dialog" aria-modal="true" aria-labelledby="si-title">
@@ -424,7 +372,7 @@ onBeforeUnmount(() => {
           </header>
           <form novalidate @submit.prevent="confirmStockIn">
             <div class="si-locked">
-              <span class="so-color"><i :style="{ backgroundColor: target.batch.color_hex }" /><bdi>{{ target.batch.color_name }}</bdi><code>{{ target.batch.color_hex }}</code></span>
+              <span class="so-color"><i :style="{ backgroundColor: target.batch.color_hex }" /><bdi>{{ variantLabel(target.batch) }}</bdi><code>{{ target.batch.color_hex }}</code></span>
               <small><Lock :size="12" />{{ t('stockInColorLocked') }}</small>
               <span class="so-muted">{{ t('currentQuantity') }}: <b>{{ formatNumber(target.batch.quantity) }}</b> · {{ formatMoney(unitPrice(target.batch), target.batch.currency) }}</span>
             </div>
@@ -472,7 +420,6 @@ onBeforeUnmount(() => {
 /* Quantities flash green: stock went up (premium.css motion-tick). */
 .so-strong b { --tick: var(--success); font-weight: inherit; }
 .si-variant:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.si-detail-footer { display: flex; justify-content: flex-end; padding: 0 22px 20px; }
 .si-merchants { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .si-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel-2); font-size: 12px; }
 .si-chip code { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

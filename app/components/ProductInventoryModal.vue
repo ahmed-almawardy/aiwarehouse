@@ -19,10 +19,11 @@
  * "Add variant" stays locked until the product (and every variant so far) is complete.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import {
+import { Image as ImageIcon,
   Check, CloudCheck, Globe, Link2, Lock, Package, Plus, RotateCcw, Tag, Trash2, TriangleAlert, X
 } from '@lucide/vue'
 import EntityAutocomplete from './common/EntityAutocomplete.vue'
+import FoldSection from './FoldSection.vue'
 import MediaPicker from './MediaPicker.vue'
 import type { EntityAutocompleteItem } from '~/types/catalog'
 import { useAdminApi, type AdminProduct } from '~/composables/useAdminApi'
@@ -32,7 +33,8 @@ import { useConfirm } from '~/composables/useConfirm'
 import { previewOf, releaseAllPreviews, releasePreview } from '~/composables/useFilePreviews'
 import { useMerchantsStore } from '~/stores/merchants'
 import { useProductDraftStore, type SaveJob } from '~/stores/productDraft'
-import { CURRENCY, MAX_VARIANTS, OTHER_CATEGORY, PRODUCT_STATUSES, type ProductStatus, type Scope, type SkuRow, type Variant } from '~/utils/inventoryDraft'
+import { CURRENCY, MAX_VARIANTS, OTHER_CATEGORY, PRODUCT_STATUSES, optionalText, setOfText, type ProductStatus, type Scope, type SkuRow, type Variant } from '~/utils/inventoryDraft'
+import { variantLabel } from '~/utils/variantLabel'
 
 const STATUS_LABELS: Record<ProductStatus, string> = { draft: 'statusDraft', in_stock: 'statusInStock', out_of_stock: 'statusOutOfStock' }
 /** The Arabic and English descriptions of the product and of each variant (Arabic typed right to left). */
@@ -106,6 +108,48 @@ async function nudge() {
   clearTimeout(nudgeTimer)
   nudgeTimer = setTimeout(() => { nudging.value = false }, 450)
 }
+/** The field groups that fold (FoldSection), by "scope:group": they start open, except a variant's descriptions (they
+ *  follow the product's). A group with a field to fix opens by itself. */
+const folds = ref<Record<string, boolean>>({})
+const foldOpen = (key: string, start = true) => folds.value[key] ?? start
+const setFold = (key: string, open: boolean) => { folds.value = { ...folds.value, [key]: open } }
+const anyError = (scope: Scope, fields: string[]) => fields.some(field => fieldError(scope, field))
+const count = (value: number) => new Intl.NumberFormat(intlLocale.value).format(value)
+/** The folded headers' lines: what the group holds. */
+const productDetailsSummary = computed(() => {
+  const product = store.draft.product
+  const category = categoryText.value.trim()
+  return [locale.value === 'ar' ? product.nameAr || product.name : product.name || product.nameAr, category].map(part => part.trim()).filter(Boolean).join(' · ')
+    || t('invDescriptionsEmpty')
+})
+const productDescriptionsSummary = computed(() => {
+  const product = store.draft.product
+  const text = locale.value === 'ar' ? product.descriptionAr || product.descriptionEn : product.descriptionEn || product.descriptionAr
+  return text.trim().split(/\s+/).join(' ') || t('invDescriptionsEmpty')
+})
+function pricingSummary(variant: Variant) {
+  const parts = [
+    variant.price.trim() ? `${variant.price.trim()} ${CURRENCY}` : '',
+    /^\d+$/.test(variant.quantity.trim()) ? t('orderUnits').replace('{count}', count(Number(variant.quantity))) : '',
+    setOfText(variant) ? t('invSetOfShort').replace('{count}', setOfText(variant)) : '',
+  ]
+  return parts.filter(Boolean).join(' · ') || t('invDescriptionsEmpty')
+}
+const lookSummary = (variant: Variant) => variantLabel({ color_name: variant.colorName, style: variant.style, size: variant.size }) || t('invDescriptionsEmpty')
+/** Amazon's FN SKU is asked for only when one of the variant's merchants is Amazon (by its name or address name), or
+ *  when it already has one (so it can be changed or cleared). */
+const AMAZON = /amazon|أمازون|امازون/i
+const isAmazon = (row: SkuRow) => {
+  const merchant = merchants.items.find(item => item.id === row.merchantId)
+  return [row.merchantName, merchant?.name, merchant?.slug].some(name => AMAZON.test(name || ''))
+}
+const showFnSku = (variant: Variant) => variant.skus.some(isAmazon) || Boolean(optionalText(variant.fnSku))
+/** The folded header's line: "Same as the product's description", or the start of the variant's own text. */
+function descriptionsSummary(variant: Variant) {
+  if (DESCRIPTION_FIELDS.every(field => variant[field.key] === store.draft.product[field.key])) return t('invDescriptionsSame')
+  const own = locale.value === 'ar' ? variant.descriptionAr || variant.descriptionEn : variant.descriptionEn || variant.descriptionAr
+  return own.trim().split(/\s+/).join(' ') || t('invDescriptionsEmpty')
+}
 const confirmDiscard = ref(false)
 let discardTimer: ReturnType<typeof setTimeout> | undefined
 let duplicateTimer: ReturnType<typeof setTimeout> | undefined
@@ -131,7 +175,25 @@ const mediaError = (scope: Scope, kind: 'photo' | 'video') =>
 /** A merchant SKU the server rejected (taken by another product, inactive merchant …). */
 const skuRejected = (variant: Variant, row: SkuRow) =>
   Boolean(store.serverError(variant.key, 'skus')?.values.some(value => value.toLowerCase() === row.sku.toLowerCase()))
-const submitMessage = computed(() => [store.ui.submitKey ? t(store.ui.submitKey) : '', store.ui.submitText].filter(Boolean).join(' '))
+/** The names of a variant's fields that are missing or wrong ("Colour, Merchant SKUs"). */
+const VARIANT_FIELD_LABELS: Record<string, string> = {
+  skus: 'invMerchantSkus', price: 'invPrice', quantity: 'invQuantity', setOf: 'invFieldSetOf', color: 'invColor',
+  style: 'invStyle', size: 'invSize', fnSku: 'invFnSku',
+  descriptionAr: 'invDescriptionAr', descriptionEn: 'invDescriptionEn', photo: 'invPhotos',
+}
+/** Why "Add variant" is locked, naming the variant (by its tab number) and what it still needs, and how many more. */
+const addVariantHint = computed(() => {
+  if (store.addVariantBlocker !== 'invAddVariantFinish') return store.addVariantBlocker ? t(store.addVariantBlocker) : ''
+  const [first, ...others] = store.blockingVariants
+  if (!first) return t('invAddVariantFinish')
+  const fields = Object.keys(store.errors.variants[first.key] ?? {}).map(field => t(VARIANT_FIELD_LABELS[field] ?? 'invVariant'))
+  const list = new Intl.ListFormat(locale.value, { type: 'conjunction' }).format(fields.length ? fields : [t('invFieldServer')])
+  const more = others.length === 1 ? t('invAddVariantFinishMoreOne') : others.length ? t('invAddVariantFinishMore').replace('{count}', String(others.length)) : ''
+  return [t('invAddVariantFinishWhich').replace('{number}', String(store.draft.variants.indexOf(first) + 1)).replace('{fields}', list), more].filter(Boolean).join(' ')
+})
+const submitMessage = computed(() => [
+  store.ui.submitKey === 'invAddVariantFinish' ? addVariantHint.value : store.ui.submitKey ? t(store.ui.submitKey) : '', store.ui.submitText,
+].filter(Boolean).join(' '))
 
 /** Focus (and scroll to) the first field marked wrong on the open tab; else the reason shown at the bottom. */
 async function focusFirstInvalid() {
@@ -167,7 +229,8 @@ const barcodeOf = (variant: Variant) => store.product?.product_props.find(prop =
 
 /** Removing a variant that is not saved yet loses what was typed into it, so the user confirms first. */
 async function removeVariant(variant: Variant) {
-  if (!await confirm({ message: t('confirmDeleteVariant') })) return
+  const number = store.draft.variants.indexOf(variant) + 1
+  if (!await confirm({ title: `${t('invRemoveVariant')} ${number}`, message: t('confirmDeleteVariant'), confirmLabel: t('invRemoveVariant') })) return
   for (const file of [...variant.photos, ...variant.videos]) releasePreview(file)
   store.removeVariant(variant)
 }
@@ -284,22 +347,33 @@ onBeforeUnmount(() => {
           <Package :size="15" />{{ t('invProductTab') }}
         </button>
 
-        <button
-          v-for="(variant, index) in store.draft.variants"
-          :key="variant.key"
-          type="button"
-          role="tab"
-          :aria-selected="store.draft.active === variant.key"
-          :aria-label="`${t('invVariant')} ${index + 1}`"
-          :title="`${t('invVariant')} ${index + 1}${variant.colorName ? ` · ${variant.colorName}` : ''}`"
-          :class="['inv-chip', { active: store.draft.active === variant.key, invalid: store.scopeInvalid(variant.key) }]"
-          @click="store.draft.active = variant.key"
-        >
-          <img v-if="coverOf(variant)" :src="coverOf(variant)!" alt="">
-          <span v-else class="inv-chip-swatch" :style="{ backgroundColor: variant.colorHex || 'var(--panel-3)' }" />
-          <span class="inv-chip-label">{{ index + 1 }}</span>
-          <TriangleAlert v-if="store.scopeInvalid(variant.key)" :size="12" class="inv-chip-alert" />
-        </button>
+        <div v-for="(variant, index) in store.draft.variants" :key="variant.key" class="inv-chip-cell" role="presentation">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="store.draft.active === variant.key"
+            :aria-label="`${t('invVariant')} ${index + 1}`"
+            :title="`${t('invVariant')} ${index + 1}${variant.colorName ? ` · ${variant.colorName}` : ''}`"
+            :class="['inv-chip', { active: store.draft.active === variant.key, invalid: store.scopeInvalid(variant.key) }]"
+            @click="store.draft.active = variant.key"
+          >
+            <img v-if="coverOf(variant)" :src="coverOf(variant)!" alt="">
+            <span v-else class="inv-chip-swatch" :style="{ backgroundColor: variant.colorHex || 'var(--panel-3)' }" />
+            <span class="inv-chip-label">{{ index + 1 }}</span>
+            <TriangleAlert v-if="store.scopeInvalid(variant.key)" :size="12" class="inv-chip-alert" />
+          </button>
+          <!-- a saved variant stays (the API has no variant delete); a new one is deleted from its tab, after a confirm -->
+          <button
+            v-if="!variant.id"
+            type="button"
+            class="inv-chip-delete"
+            :aria-label="`${t('invRemoveVariant')} ${index + 1}`"
+            :title="`${t('invRemoveVariant')} ${index + 1}`"
+            @click="removeVariant(variant)"
+          >
+            <X :size="11" :stroke-width="2.6" />
+          </button>
+        </div>
         </div>
 
         <button
@@ -308,7 +382,7 @@ onBeforeUnmount(() => {
           :class="['inv-tab', 'inv-tab-add', { locked: store.addVariantBlocker, needed: store.ui.submitKey === 'invNeedVariant', nudge: nudging && (store.addVariantBlocker || store.ui.submitKey === 'invNeedVariant') }]"
           :disabled="store.draft.variants.length >= MAX_VARIANTS"
           :aria-disabled="Boolean(store.addVariantBlocker)"
-          :title="store.addVariantBlocker ? t(store.addVariantBlocker) : t('invAddVariant')"
+          :title="store.addVariantBlocker ? addVariantHint : t('invAddVariant')"
           @click="addVariant"
         >
           {{ t('invAddVariant') }}<Lock v-if="store.addVariantBlocker" :size="14" /><Plus v-else :size="15" />
@@ -341,34 +415,48 @@ onBeforeUnmount(() => {
 
         <!-- Product tab -->
         <div v-if="store.draft.active === 'product'" class="inv-grid" role="tabpanel">
-          <label :class="['inv-field', { invalid: fieldError('product', 'name') }]">
-            <span>{{ t('invTitleEn') }} *</span>
-            <input ref="firstField" v-model="store.draft.product.name" maxlength="255" dir="ltr" lang="en" :aria-invalid="!!fieldError('product', 'name')">
-            <small v-if="fieldError('product', 'name')" class="inv-error">{{ fieldError('product', 'name') }}</small>
-          </label>
-          <label :class="['inv-field', { invalid: fieldError('product', 'nameAr') }]">
-            <span>{{ t('invTitleAr') }} *</span>
-            <input v-model="store.draft.product.nameAr" maxlength="255" dir="rtl" lang="ar" :aria-invalid="!!fieldError('product', 'nameAr')">
-            <small v-if="fieldError('product', 'nameAr')" class="inv-error">{{ fieldError('product', 'nameAr') }}</small>
-          </label>
-          <label :class="['inv-field', { invalid: fieldError('product', 'brand') }]">
-            <span>{{ t('invBrandOptional') }}</span>
-            <input v-model="store.draft.product.brand" maxlength="160" dir="auto" :aria-invalid="!!fieldError('product', 'brand')">
-            <small v-if="fieldError('product', 'brand')" class="inv-error">{{ fieldError('product', 'brand') }}</small>
-          </label>
-          <label :class="['inv-field', 'inv-category', { invalid: fieldError('product', 'category') }]">
-            <span>{{ t('invCategory') }} *</span>
-            <EntityAutocomplete
-              v-model="categoryText"
-              :items="categoryItems"
-              allow-create
-              :create-option="createCategory"
-              :create-label="t('invCategoryCreate')"
-              :placeholder="t('invCategoryPlaceholder')"
-              :maxlength="80"
-            />
-            <small v-if="fieldError('product', 'category')" class="inv-error">{{ fieldError('product', 'category') }}</small>
-          </label>
+          <!-- The product's details, then its descriptions: two groups that fold under their headers. -->
+          <FoldSection
+            id="inv-product-details" class="inv-wide" :title="t('invGroupDetails')" :summary="productDetailsSummary"
+            :invalid="anyError('product', ['name', 'nameAr', 'brand', 'category', 'fnSku'])" :open="foldOpen('product:details')" @update:open="setFold('product:details', $event)"
+          >
+            <div class="inv-grid">
+              <label :class="['inv-field', { invalid: fieldError('product', 'name') }]">
+                <span>{{ t('invTitleEn') }} *</span>
+                <input ref="firstField" v-model="store.draft.product.name" maxlength="255" dir="ltr" lang="en" :aria-invalid="!!fieldError('product', 'name')">
+                <small v-if="fieldError('product', 'name')" class="inv-error">{{ fieldError('product', 'name') }}</small>
+              </label>
+              <label :class="['inv-field', { invalid: fieldError('product', 'nameAr') }]">
+                <span>{{ t('invTitleAr') }} *</span>
+                <input v-model="store.draft.product.nameAr" maxlength="255" dir="rtl" lang="ar" :aria-invalid="!!fieldError('product', 'nameAr')">
+                <small v-if="fieldError('product', 'nameAr')" class="inv-error">{{ fieldError('product', 'nameAr') }}</small>
+              </label>
+              <label :class="['inv-field', { invalid: fieldError('product', 'brand') }]">
+                <span>{{ t('invBrandOptional') }}</span>
+                <input v-model="store.draft.product.brand" maxlength="160" dir="auto" :aria-invalid="!!fieldError('product', 'brand')">
+                <small v-if="fieldError('product', 'brand')" class="inv-error">{{ fieldError('product', 'brand') }}</small>
+              </label>
+              <label :class="['inv-field', 'inv-category', { invalid: fieldError('product', 'category') }]">
+                <span>{{ t('invCategory') }} *</span>
+                <EntityAutocomplete
+                  v-model="categoryText"
+                  :items="categoryItems"
+                  allow-create
+                  :create-option="createCategory"
+                  :create-label="t('invCategoryCreate')"
+                  :placeholder="t('invCategoryPlaceholder')"
+                  :maxlength="80"
+                />
+                <small v-if="fieldError('product', 'category')" class="inv-error">{{ fieldError('product', 'category') }}</small>
+              </label>
+              <label :class="['inv-field', { invalid: fieldError('product', 'fnSku') }]">
+                <span>{{ t('invFnSkuOptional') }}</span>
+                <input v-model="store.draft.product.fnSku" maxlength="40" dir="ltr" autocomplete="off" :placeholder="t('invFnSkuPlaceholder')" :aria-invalid="!!fieldError('product', 'fnSku')">
+                <small v-if="fieldError('product', 'fnSku')" class="inv-error">{{ fieldError('product', 'fnSku') }}</small>
+                <small v-else class="inv-note">{{ t('invFnSkuHint') }}</small>
+              </label>
+            </div>
+          </FoldSection>
           <!-- Edit product only: Draft / In stock / Out of stock -->
           <div v-if="props.product" class="inv-field inv-wide">
             <span id="inv-status-label">{{ t('productStatus') }}</span>
@@ -379,21 +467,22 @@ onBeforeUnmount(() => {
               </label>
             </div>
           </div>
-          <label v-for="field in DESCRIPTION_FIELDS" :key="field.key" :class="['inv-field', 'inv-wide', { invalid: fieldError('product', field.key) }]">
-            <span>{{ t(field.label) }} *</span>
-            <textarea
-              :value="store.draft.product[field.key]" rows="4" maxlength="10000" :dir="field.dir" :lang="field.lang"
-              :aria-invalid="!!fieldError('product', field.key)"
-              @input="store.setDescription(field.key, ($event.target as HTMLTextAreaElement).value)"
-            />
-            <small v-if="fieldError('product', field.key)" class="inv-error">{{ fieldError('product', field.key) }}</small>
-          </label>
-          <div class="inv-field inv-wide">
-            <MediaPicker
-              :scope="'product'" :owner="store.draft.product" :label="store.draft.product.name || t('invProductTab')"
-              :photo-error="mediaError('product', 'photo')" :video-error="mediaError('product', 'video')"
-            />
-          </div>
+          <FoldSection
+            id="inv-product-descriptions" class="inv-wide" :title="`${t('invDescriptions')} *`" :summary="productDescriptionsSummary"
+            :invalid="anyError('product', ['descriptionAr', 'descriptionEn'])" :open="foldOpen('product:descriptions')" @update:open="setFold('product:descriptions', $event)"
+          >
+              <label v-for="field in DESCRIPTION_FIELDS" :key="field.key" :class="['inv-field', { invalid: fieldError('product', field.key) }]">
+                <span>{{ t(field.label) }} *</span>
+                <textarea
+                  :value="store.draft.product[field.key]" rows="4" maxlength="10000" :dir="field.dir" :lang="field.lang"
+                  :aria-invalid="!!fieldError('product', field.key)"
+                  @input="store.setDescription(field.key, ($event.target as HTMLTextAreaElement).value)"
+                />
+                <small v-if="fieldError('product', field.key)" class="inv-error">{{ fieldError('product', field.key) }}</small>
+              </label>
+          </FoldSection>
+          <!-- No photos or videos of the product's own: its photo is the first photo of its first variant. -->
+          <p class="inv-field inv-wide inv-note inv-cover-note"><ImageIcon :size="14" />{{ t('invProductPhotoFromVariant') }}</p>
         </div>
 
         <!-- Variant tab -->
@@ -471,44 +560,91 @@ onBeforeUnmount(() => {
             <small v-if="skuError(variant)" class="inv-error" role="alert">{{ skuError(variant) }}</small>
           </section>
 
+          <!-- Amazon's fulfilment code: only for a variant sold on Amazon (one of its merchants above is Amazon). -->
+          <label v-if="showFnSku(variant)" :class="['inv-field', 'inv-fn-sku', { invalid: fieldError(variant.key, 'fnSku') }]">
+            <span>{{ t('invFnSkuOptional') }}</span>
+            <input v-model="variant.fnSku" maxlength="40" dir="ltr" autocomplete="off" :placeholder="t('invFnSkuPlaceholder')" :aria-invalid="!!fieldError(variant.key, 'fnSku')">
+            <small v-if="fieldError(variant.key, 'fnSku')" class="inv-error">{{ fieldError(variant.key, 'fnSku') }}</small>
+            <small v-else class="inv-note">{{ t('invFnSkuVariantHint') }}</small>
+          </label>
+
           <div class="inv-grid">
-            <label :class="['inv-field', { invalid: fieldError(variant.key, 'price') }]">
-              <span>{{ t('invPrice') }} ({{ CURRENCY }}) *</span>
-              <input v-model="variant.price" type="text" inputmode="decimal" dir="ltr" placeholder="0.00" :aria-invalid="!!fieldError(variant.key, 'price')">
-              <small v-if="fieldError(variant.key, 'price')" class="inv-error">{{ fieldError(variant.key, 'price') }}</small>
-            </label>
-            <label :class="['inv-field', { invalid: fieldError(variant.key, 'quantity') }]">
-              <span>{{ t('invQuantity') }} *</span>
-              <input v-model="variant.quantity" type="text" inputmode="numeric" dir="ltr" placeholder="0" :aria-invalid="!!fieldError(variant.key, 'quantity')">
-              <small v-if="fieldError(variant.key, 'quantity')" class="inv-error">{{ fieldError(variant.key, 'quantity') }}</small>
-            </label>
-
-            <div :class="['inv-field', 'inv-wide', { invalid: fieldError(variant.key, 'color') }]">
-              <span>{{ t('invColor') }} *</span>
-              <div :class="['inv-color', { invalid: fieldError(variant.key, 'color') }]">
-                <input
-                  type="color" :value="variant.colorHex || '#000000'" :aria-label="t('invPickColor')" :title="t('invPickColor')"
-                  :aria-invalid="!!fieldError(variant.key, 'color')" @input="onColor(variant, $event)" @change="onColor(variant, $event)"
-                >
-                <span class="inv-color-copy">
-                  <!-- The name is editable once a colour was picked; it is saved with the variant (not before). -->
-                  <input
-                    type="text" maxlength="80" autocomplete="off" :value="variant.colorName" :disabled="!variant.colorHex"
-                    :placeholder="variant.colorHex ? t('invColorName') : t('invPickColor')" :aria-label="t('invColorName')"
-                    :aria-invalid="!!fieldError(variant.key, 'color') && !!variant.colorHex" @input="onColorName(variant, $event)"
-                  >
-                  <small>{{ variant.colorHex || t('invColorPickFirst') }}</small>
-                </span>
+            <FoldSection
+              :id="`inv-pricing-${variant.key}`" class="inv-wide" :title="t('invGroupPricing')" :summary="pricingSummary(variant)"
+              :invalid="anyError(variant.key, ['price', 'quantity', 'setOf'])" :open="foldOpen(`${variant.key}:pricing`)" @update:open="setFold(`${variant.key}:pricing`, $event)"
+            >
+              <div class="inv-trio">
+                <label :class="['inv-field', { invalid: fieldError(variant.key, 'price') }]">
+                  <span>{{ t('invPrice') }} ({{ CURRENCY }}) *</span>
+                  <input v-model="variant.price" type="text" inputmode="decimal" dir="ltr" placeholder="0.00" :aria-invalid="!!fieldError(variant.key, 'price')">
+                  <small v-if="fieldError(variant.key, 'price')" class="inv-error">{{ fieldError(variant.key, 'price') }}</small>
+                </label>
+                <label :class="['inv-field', { invalid: fieldError(variant.key, 'quantity') }]">
+                  <span>{{ t('invQuantity') }} *</span>
+                  <input v-model="variant.quantity" type="text" inputmode="numeric" dir="ltr" placeholder="0" :aria-invalid="!!fieldError(variant.key, 'quantity')">
+                  <small v-if="fieldError(variant.key, 'quantity')" class="inv-error">{{ fieldError(variant.key, 'quantity') }}</small>
+                </label>
+                <label :class="['inv-field', { invalid: fieldError(variant.key, 'setOf') }]">
+                  <span>{{ t('invSetOf') }}</span>
+                  <input v-model="variant.setOf" type="text" inputmode="numeric" dir="ltr" maxlength="7" :placeholder="t('invSetOfPlaceholder')" :aria-invalid="!!fieldError(variant.key, 'setOf')">
+                  <small v-if="fieldError(variant.key, 'setOf')" class="inv-error">{{ fieldError(variant.key, 'setOf') }}</small>
+                  <small v-else class="inv-note">{{ t('invSetOfHint') }}</small>
+                </label>
               </div>
-              <small v-if="fieldError(variant.key, 'color')" class="inv-error">{{ fieldError(variant.key, 'color') }}</small>
-            </div>
+            </FoldSection>
 
-            <label v-for="field in DESCRIPTION_FIELDS" :key="field.key" :class="['inv-field', 'inv-wide', { invalid: fieldError(variant.key, field.key) }]">
-              <span>{{ t(field.label) }} *</span>
-              <textarea v-model="variant[field.key]" rows="3" maxlength="5000" :dir="field.dir" :lang="field.lang" :aria-invalid="!!fieldError(variant.key, field.key)" />
-              <small v-if="fieldError(variant.key, field.key)" class="inv-error">{{ fieldError(variant.key, field.key) }}</small>
-              <small v-else-if="variant[field.key] === store.draft.product[field.key]" class="inv-hint">{{ t('invDescriptionFollows') }}</small>
-            </label>
+            <!-- The colour, with the optional style and size beside it. -->
+            <FoldSection
+              :id="`inv-look-${variant.key}`" class="inv-wide" :title="t('invGroupLook')" :summary="lookSummary(variant)"
+              :invalid="anyError(variant.key, ['color', 'style', 'size'])" :open="foldOpen(`${variant.key}:look`)" @update:open="setFold(`${variant.key}:look`, $event)"
+            >
+              <div class="inv-look">
+                <div :class="['inv-field', { invalid: fieldError(variant.key, 'color') }]">
+                  <span>{{ t('invColor') }} *</span>
+                  <div :class="['inv-color', { invalid: fieldError(variant.key, 'color') }]">
+                    <input
+                      type="color" :value="variant.colorHex || '#000000'" :aria-label="t('invPickColor')" :title="t('invPickColor')"
+                      :aria-invalid="!!fieldError(variant.key, 'color')" @input="onColor(variant, $event)" @change="onColor(variant, $event)"
+                    >
+                    <span class="inv-color-copy">
+                      <!-- The name is editable once a colour was picked; it is saved with the variant (not before). -->
+                      <input
+                        type="text" maxlength="80" autocomplete="off" :value="variant.colorName" :disabled="!variant.colorHex"
+                        :placeholder="variant.colorHex ? t('invColorName') : t('invPickColor')" :aria-label="t('invColorName')"
+                        :aria-invalid="!!fieldError(variant.key, 'color') && !!variant.colorHex" @input="onColorName(variant, $event)"
+                      >
+                      <small>{{ variant.colorHex || t('invColorPickFirst') }}</small>
+                    </span>
+                  </div>
+                  <small v-if="fieldError(variant.key, 'color')" class="inv-error">{{ fieldError(variant.key, 'color') }}</small>
+                </div>
+                <label :class="['inv-field', { invalid: fieldError(variant.key, 'style') }]">
+                  <span>{{ t('invStyleOptional') }}</span>
+                  <input v-model="variant.style" maxlength="80" dir="auto" autocomplete="off" :placeholder="t('invStylePlaceholder')" :aria-invalid="!!fieldError(variant.key, 'style')">
+                  <small v-if="fieldError(variant.key, 'style')" class="inv-error">{{ fieldError(variant.key, 'style') }}</small>
+                </label>
+                <label :class="['inv-field', { invalid: fieldError(variant.key, 'size') }]">
+                  <span>{{ t('invSizeOptional') }}</span>
+                  <input v-model="variant.size" maxlength="40" dir="auto" autocomplete="off" :placeholder="t('invSizePlaceholder')" :aria-invalid="!!fieldError(variant.key, 'size')">
+                  <small v-if="fieldError(variant.key, 'size')" class="inv-error">{{ fieldError(variant.key, 'size') }}</small>
+                </label>
+              </div>
+            </FoldSection>
+
+            <!-- The variant's two descriptions, folded: they start as the product's and are opened to change them
+                 (opened by themselves while one of them needs fixing). -->
+            <FoldSection
+              :id="`inv-descriptions-${variant.key}`" class="inv-wide" :title="`${t('invDescriptions')} *`" :summary="descriptionsSummary(variant)"
+              :invalid="anyError(variant.key, ['descriptionAr', 'descriptionEn'])" :open="foldOpen(`${variant.key}:descriptions`, false)"
+              @update:open="setFold(`${variant.key}:descriptions`, $event)"
+            >
+              <label v-for="field in DESCRIPTION_FIELDS" :key="field.key" :class="['inv-field', { invalid: fieldError(variant.key, field.key) }]">
+                <span>{{ t(field.label) }} *</span>
+                <textarea v-model="variant[field.key]" rows="3" maxlength="5000" :dir="field.dir" :lang="field.lang" :aria-invalid="!!fieldError(variant.key, field.key)" />
+                <small v-if="fieldError(variant.key, field.key)" class="inv-error">{{ fieldError(variant.key, field.key) }}</small>
+                <small v-else-if="variant[field.key] === store.draft.product[field.key]" class="inv-hint">{{ t('invDescriptionFollows') }}</small>
+              </label>
+            </FoldSection>
 
             <div class="inv-field inv-wide">
               <MediaPicker
@@ -579,18 +715,31 @@ onBeforeUnmount(() => {
 .inv-tabs .inv-chip { position: relative; justify-content: flex-start; padding: 4px; padding-inline-end: 8px; }
 .inv-chip img, .inv-chip-swatch { width: 30px; height: 30px; flex: none; border-radius: 7px; object-fit: cover; border: 1px solid var(--line); }
 .inv-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.inv-chip-alert { position: absolute; top: -6px; inset-inline-end: -6px; box-sizing: content-box; padding: 2px; border-radius: 50%; background: var(--panel); color: var(--danger); box-shadow: 0 1px 3px rgb(0 0 0 / .15); } /* a corner badge: the label keeps its room */
+.inv-chip-cell { position: relative; min-width: 0; }
+/* Delete: a small round button on the tab's top-left corner in both languages; the warning badge takes the top-right. */
+.inv-chip-delete {
+  position: absolute; top: -6px; left: -6px; z-index: 1; display: grid; place-items: center; width: 18px; height: 18px; padding: 0;
+  border: 1px solid var(--line); border-radius: 50%; background: var(--panel); color: var(--muted); cursor: pointer;
+  box-shadow: 0 1px 3px rgb(0 0 0 / .15); transition: color var(--dur-fast), background var(--dur-fast), border-color var(--dur-fast), transform var(--dur-fast);
+}
+.inv-chip-delete:hover, .inv-chip-delete:focus-visible { border-color: var(--danger); background: var(--danger); color: #fff; transform: scale(1.12); }
+.inv-chip-delete:focus-visible { outline: 2px solid color-mix(in srgb, var(--danger) 40%, transparent); outline-offset: 1px; }
+.inv-chip-alert { position: absolute; top: -6px; right: -6px; box-sizing: content-box; padding: 2px; border-radius: 50%; background: var(--panel); color: var(--danger); box-shadow: 0 1px 3px rgb(0 0 0 / .15); } /* a corner badge: the label keeps its room */
 
 .inv-form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .inv-body { display: grid; align-content: start; gap: 16px; flex: 1; min-height: 0; padding: 18px 22px 20px; overflow-y: auto; }
 .inv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+/* Folded groups (FoldSection): the colour (wider) with the optional style and size beside it; price, quantity, set of. */
+.inv-look { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.inv-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.inv-fn-sku { max-width: 420px; }
 .inv-wide { grid-column: 1 / -1; }
 .inv-field { display: grid; align-content: start; gap: 6px; min-width: 0; font-size: 13px; font-weight: 650; color: var(--muted); } /* a message beside it doesn't stretch the input */
 .inv-field input:not([type='color']):not([type='file']), .inv-field textarea {
   width: 100%; min-height: 40px; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm);
   background: var(--input-bg); color: var(--text); font: inherit; font-weight: 500;
 }
-.inv-field textarea { resize: vertical; line-height: 1.8; font-size: 15.5px; font-weight: 700; letter-spacing: 0; }
+.inv-field textarea { resize: vertical; line-height: 1.7; font-size: 14px; font-weight: 500; letter-spacing: 0; }
 .inv-field input:focus-visible, .inv-field textarea:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); }
 /* A wrong field: red border and tint, red label, its message right under it (!important: the theme styles every
    .admin-content input with !important, and its focus ring too). */
@@ -620,6 +769,8 @@ onBeforeUnmount(() => {
 .inv-section-title { display: grid; gap: 2px; }
 .inv-section-title strong { font-size: 14px; }
 .inv-section-title small, .inv-hint { color: var(--muted); font-size: 12px; }
+.inv-note { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.inv-cover-note { display: flex; align-items: center; gap: 7px; margin: 0; padding: 10px 12px; border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); font-size: 12.5px; }
 .inv-sku-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .inv-sku-list li { display: inline-flex; align-items: center; gap: 7px; padding: 4px; padding-inline-start: 10px; border: 1px solid var(--accent-border); border-radius: 99px; background: var(--panel); font-size: 12.5px; animation: inv-pop var(--dur-base) var(--ease-out); }
 .inv-sku-list svg { color: var(--accent-text); }
@@ -691,7 +842,7 @@ onBeforeUnmount(() => {
   .inv-modal { max-height: 100dvh; border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
   .inv-header, .inv-body { padding-inline: 16px; }
   .inv-tabs { grid-template-columns: repeat(4, minmax(0, 1fr)); padding-inline: 16px; }
-  .inv-grid { grid-template-columns: 1fr; }
+  .inv-grid, .inv-look, .inv-trio { grid-template-columns: 1fr; }
   .inv-sku-entry { grid-template-columns: 1fr; }
   .inv-sku-actions { justify-content: flex-end; }
   .inv-footer { padding-inline: 16px; }

@@ -269,6 +269,25 @@ async def _apply_single_batch_delta(
     }
 
 
+_UNSET = object()
+
+
+def optional_text(value) -> str | None:
+    """An optional short text (style, size, FN SKU): spaces tidied, empty means none."""
+    if value is None:
+        return None
+    return " ".join(str(value).split()) or None
+
+
+def _set_of(value) -> int | None:
+    """A variant's "Set of": empty, or a positive whole number."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 < value <= 1_000_000:
+        raise FieldValueError("\"Set of\" must be a positive whole number.", field="set_of", reason="set_of_invalid")
+    return value
+
+
 async def create_product_prop_batch(
     db: AsyncSession,
     product: Product,
@@ -286,6 +305,10 @@ async def create_product_prop_batch(
     description_en: str | None = None,
     merchant_skus: list[tuple[UUID | str, str]] | None = None,
     photo_path: str | None = None,
+    set_of: int | None = None,
+    style: str | None = None,
+    size: str | None = None,
+    fn_sku: str | None = None,
 ) -> ProductProp:
     """Create a batch (variant) without a merchant by default.
 
@@ -315,6 +338,10 @@ async def create_product_prop_batch(
         description_ar=_text(description_ar),
         description_en=_text(description_en),
         photo_path=photo_path,
+        set_of=_set_of(set_of),
+        style=optional_text(style),
+        size=optional_text(size),
+        fn_sku=optional_text(fn_sku),
         created_by_user_id=_user_uuid(actor_user_id),
     )
     db.add(prop)
@@ -810,8 +837,12 @@ async def update_product_prop_fields(
     description_en: str | None = None,
     merchant_skus: list[tuple[UUID | str, str]] | None = None,
     actor_user_id: str | UUID | None = None,
+    set_of=_UNSET,
+    style=_UNSET,
+    size=_UNSET,
+    fn_sku=_UNSET,
 ) -> ProductProp:
-    """Edit one variant. ``merchant_skus`` (when given) replaces the variant's merchant SKU codes.
+    """Edit one variant.  ``set_of``: a positive whole number, or None to clear it (left out: unchanged). ``merchant_skus`` (when given) replaces the variant's merchant SKU codes.
 
     A quantity change is logged as a signed ``adjustment`` stock receipt.
     """
@@ -848,6 +879,11 @@ async def update_product_prop_fields(
         )
     if currency is not None:
         prop.currency = validate_currency(currency)
+    if set_of is not _UNSET:
+        prop.set_of = _set_of(set_of)
+    for field, value in (("style", style), ("size", size), ("fn_sku", fn_sku)):
+        if value is not _UNSET:
+            setattr(prop, field, optional_text(value))
     prop.updated_at = datetime.now(timezone.utc)
     await db.flush()
     if quantity is not None and quantity != quantity_before:
@@ -884,29 +920,6 @@ async def list_product_inventory(db: AsyncSession, product_id: UUID) -> list[dic
         }
         for stock, merchant, prop in rows
     ]
-
-
-def product_prop_dict(prop: ProductProp, stocks: list[ProductMerchantStock] | None = None) -> dict:
-    stocks = stocks if stocks is not None else list(prop.merchant_stocks or [])
-    return {
-        "id": str(prop.id),
-        "product_id": str(prop.product_id),
-        "price": format(prop.price or Decimal("0.00"), ".2f"),
-        "quantity": int(prop.quantity or 0),
-        "color_name": prop.color_name,
-        "color_hex": prop.color_hex,
-        "currency": prop.currency,
-        "created_at": prop.created_at.isoformat() if prop.created_at else None,
-        "updated_at": prop.updated_at.isoformat() if prop.updated_at else None,
-        "merchant_stocks": [
-            {
-                "merchant_id": str(stock.merchant_id),
-                "quantity": int(stock.quantity),
-                "merchant_name": stock.merchant.name if stock.merchant else None,
-            }
-            for stock in stocks
-        ],
-    }
 
 
 def merchant_dict(merchant: Merchant) -> dict:

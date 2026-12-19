@@ -124,3 +124,20 @@ async def test_migration_backfill_credits_the_newest_rows(world):
         rows = (await db.scalars(select(StockReceipt).where(StockReceipt.product_prop_id == UUID(prop_id))
                                  .order_by(StockReceipt.created_at))).all()
     assert [(row.quantity, row.remaining_quantity) for row in rows] == [(4, 0), (3, 2), (2, 2)]
+
+
+@needs_db
+async def test_only_the_stock_in_price_may_be_negative(world):
+    """A stock-in may carry a negative unit price (a credit from the merchant); the variant's own price may not."""
+    from tests.test_add_inventory import _payload, _post, _variant
+    product = (await _post(world, _payload(_variant(world.noon.id, "NEG-1"), name="Credit test"))).json()["product"]
+    prop = product["product_props"][0]["id"]
+    credit = await _stock_in(world, product["id"], prop, 2, price="-50.00")
+    assert credit["unit_price"] == "-50.00", credit
+    rows = (await _rows(world, prop))["items"]
+    assert any(row["unit_price"] == "-50.00" for row in rows)
+    refused = await world.client.patch(f"/api/v1/products/{product['id']}/props/{prop}", json={"price": "-1.00"})
+    assert refused.status_code == 422  # the variant's price stays 0 or more
+    too_big = await world.client.post(f"/api/v1/products/{product['id']}/props/{prop}/stock-in",
+                                      json={"merchant_id": str(world.noon.id), "quantity": 1, "unit_price": "-99999999999.00"})
+    assert too_big.status_code == 422

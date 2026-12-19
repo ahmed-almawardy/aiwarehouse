@@ -108,9 +108,3 @@ def get_image_generator():
         backup_name=fallback_name,
     )
 
-
-def reset_provider_caches() -> None:
-    """Used by tests or controlled configuration reloads; restart is preferred in production."""
-    get_chat_model.cache_clear()
-    get_vision_provider.cache_clear()
-    get_image_generator.cache_clear()

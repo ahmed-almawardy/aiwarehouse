@@ -59,7 +59,6 @@ html[dir="rtl"] .flip-rtl { transform: scaleX(-1); }
 
 .so-backdrop { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 16px; background: var(--scrim); backdrop-filter: blur(3px); }
 .so-modal { width: min(560px, 100%); max-height: calc(100vh - 32px); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--panel); color: var(--text); box-shadow: var(--shadow); animation: so-pop var(--dur-base) var(--ease-out); }
-.so-modal.so-detail { width: min(760px, 100%); }
 .so-modal > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 20px 22px 14px; border-bottom: 1px solid var(--line); }
 .so-modal > header p { margin: 0 0 2px; color: var(--muted); font-size: 12.5px; }
 .so-modal > header h2 { margin: 0; font-size: 19px; }
@@ -72,18 +71,13 @@ html[dir="rtl"] .flip-rtl { transform: scaleX(-1); }
 .so-secondary { border: 1px solid var(--line); background: var(--panel); color: var(--text); }
 .so-primary { border: 1px solid var(--accent-dark); background: var(--accent); color: var(--accent-contrast); }
 .so-primary:disabled, .so-secondary:disabled { opacity: .5; cursor: not-allowed; }
-.so-detail-body { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; padding: 20px 22px 24px; }
-.so-detail-image { margin: 0; aspect-ratio: 1; display: grid; place-items: center; overflow: hidden; border-radius: var(--radius-lg); border: 1px solid var(--line); background: var(--panel-3); color: var(--muted-2); }
-.so-detail-image img { width: 100%; height: 100%; object-fit: cover; }
 .so-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; margin: 0; }
 .so-facts div { min-width: 0; }
 .so-facts .wide { grid-column: 1 / -1; }
 .so-facts dt { font-size: 11.5px; font-weight: 700; color: var(--muted-2); text-transform: uppercase; letter-spacing: .05em; }
 html[dir="rtl"] .so-facts dt { text-transform: none; font-size: 12.5px; }
 .so-facts dd { margin: 3px 0 0; font-size: 14px; overflow-wrap: anywhere; }
-.so-pre { white-space: pre-wrap; line-height: 1.85; font-size: 15.5px; font-weight: 700; letter-spacing: 0; color: var(--text); }
-.so-desc { color: var(--text); font-size: 14.5px; font-weight: 700; letter-spacing: 0; }
-.so-chip { display: inline-flex; margin: 0 6px 6px 0; padding: 3px 10px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--line); font-size: 12.5px; }
+.so-desc { color: var(--text); font-size: 13px; font-weight: 500; letter-spacing: 0; }
 .spin { animation: so-spin 1s linear infinite; }
 @keyframes so-spin { to { transform: rotate(360deg); } }
 @keyframes so-pop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
@@ -99,54 +93,34 @@ html[dir="rtl"] .so-facts dt { text-transform: none; font-size: 12.5px; }
   .so-cell[data-label]::before { content: attr(data-label) ' · '; color: var(--muted-2); font-size: 12px; }
   .so-action { grid-column: 1 / -1; justify-content: stretch; }
   .so-withdraw { width: 100%; justify-content: center; }
-  .so-detail-body { grid-template-columns: 1fr; }
-  .so-detail-image { max-width: 240px; }
 }
 @media (max-width: 520px) {
   .so-facts { grid-template-columns: 1fr; }
 }
 
 /* Stock rows under a variant (Stock In and Stock Out): what is still in stock from each stock-in, newest first. */
-.si-stocks { margin: -2px 0 10px; padding: 8px 12px 10px; margin-inline-start: 56px; border-inline-start: 2px solid var(--accent-border); background: var(--panel-2); border-radius: 0 0 var(--radius-sm) var(--radius-sm); font-size: 12.5px; }
-.si-stocks-title { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 6px; color: var(--muted); }
-.si-stocks-title strong { color: var(--text); font-size: 12.5px; }
-.si-stocks ol { position: relative; display: block; margin: 0; padding: 0; list-style: none; } /* block: a leaving row keeps its place */
-.si-stocks ol > li + li { margin-top: 4px; }
-.si-stock { display: grid; grid-template-columns: minmax(130px, 1.1fr) auto minmax(0, 1.4fr) 56px minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: center; padding: 6px 8px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); }
-.si-stock.fresh { border-color: var(--success); background: var(--success-soft); animation: premium-pop var(--dur-base) var(--ease-out); }
 .si-stock-date { display: grid; gap: 1px; min-width: 0; }
 .si-stock-date small { color: var(--muted-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .si-stock-merchant { display: flex; gap: 6px; align-items: baseline; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .si-stock-merchant code { color: var(--muted); font-size: 11px; }
-.si-stock strong { text-align: end; }
-.si-stock-empty { display: flex; align-items: center; gap: 6px; margin: 0; }
 .si-type { padding: 1px 7px; border-radius: 99px; font-size: 11px; font-weight: 650; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
 .si-type.stock_in { color: var(--success); background: var(--success-soft); }
 .si-type.adjustment { color: var(--accent-text); background: var(--accent-soft); }
-.si-stocks ol.busy { opacity: .55; transition: opacity var(--dur-fast); }
 .si-qty { display: grid; gap: 1px; justify-items: start; }
 .si-qty b { font-size: 13.5px; }
 .si-qty small { color: var(--warning); font-size: 11px; font-weight: 700; white-space: nowrap; }
-.si-stocks-title .so-pager-inline, .so-batches-title .so-pager-inline { margin-inline-start: auto; }
-@media (max-width: 900px) {
-  .si-stocks { margin-inline-start: 0; }
-  .si-stock { grid-template-columns: minmax(0, 1fr) auto; }
-  .si-stock strong { text-align: start; }
-}
+.so-batches-title .so-pager-inline { margin-inline-start: auto; }
 
-/* Withdraw button inside a stock row. */
+/* Withdraw button inside a search result. */
 .so-withdraw.small { height: 30px; padding-inline: 10px; font-size: 12.5px; }
 
-/* Folding blocks (a variant's stock rows, the stock search results): the height animates through the grid row size. */
-/* Folding blocks (a variant's stock rows, the stock search results) open and close with <CollapseTransition>. */
+/* The stock search results fold open and closed with <CollapseTransition>. */
 .si-collapse-inner { min-width: 0; }
 .si-toggle { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .si-toggle strong { color: var(--text); font-size: 12.5px; }
 .si-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
 .si-chevron { flex: none; color: var(--muted); transition: transform var(--dur-base) var(--ease-out); }
 .si-chevron.up { transform: rotate(180deg); }
-.si-stocks.folded { padding-bottom: 4px; }
-.si-stocks.folded .si-stocks-title { margin-bottom: 0; }
 
 /* Stock search results (StockSearchResults.vue): every matching stock row as its own element above the product list. */
 .sh-card { margin-bottom: 16px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden; }

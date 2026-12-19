@@ -189,8 +189,11 @@ The tables are created by migration `20261210_0020`, which runs when the API sta
 
 On **Product inventory**, **Import from link** takes an Amazon Egypt (`amazon.eg`, `amzn.eu`/`amzn.to` short links), Noon
 (`noon.com`) or Jumia Egypt (`jumia.com.eg`) product link. Add product then opens filled in with the product and its variants:
-titles and descriptions (Arabic when the store has an Arabic page), photos, MP4 videos, and each variant's colour, price,
-quantity ("Only 3 left" → 3) and SKU. Nothing is created until the user presses **Add product** or **Send to website**.
+titles and descriptions (Arabic when the store has an Arabic page), the category (the store's breadcrumb, its most specific
+step), MP4 videos, and each variant's colour, price, quantity ("Only 3 left" → 3), SKU and every photo of its own gallery (each
+variant's page is read, up to 20 photos per variant). Long page scans run in the Cython kernel `app/speedups/store_pages`.
+Store pages, colour swatches and photos load at the same time: the server starts downloading every photo as it answers, so
+the photos are usually ready by the time Add product asks for them. Nothing is created until the user presses **Add product** or **Send to website**.
 
 - The API server fetches the store pages, so it needs outbound HTTPS to `www.amazon.eg`, `www.noon.com`, `www.jumia.com.eg`
   and their media hosts (`m.media-amazon.com`, `f.nooncdn.com`, `eg.jumia.is`). No other host can be reached through the

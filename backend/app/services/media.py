@@ -79,9 +79,9 @@ async def store_video(upload: UploadFile, product_id: UUID, saved: list[Path]) -
     return destination, content_type, size
 
 
-async def next_position(db: AsyncSession, product_id: UUID, prop_id: UUID | None, kind: str) -> int:
+async def next_position(db: AsyncSession, product_id: UUID, prop_id: UUID | None, kind: str, generated: bool = False) -> int:
     statement = select(func.coalesce(func.max(ProductMedia.position), -1)).where(
-        ProductMedia.product_id == product_id, ProductMedia.kind == kind,
+        ProductMedia.product_id == product_id, ProductMedia.kind == kind, ProductMedia.is_generated.is_(generated),
         ProductMedia.product_prop_id.is_(None) if prop_id is None else ProductMedia.product_prop_id == prop_id,
     )
     return int(await db.scalar(statement) or 0) + 1
@@ -89,9 +89,12 @@ async def next_position(db: AsyncSession, product_id: UUID, prop_id: UUID | None
 
 async def add_media(
     db: AsyncSession, product_id: UUID, prop: ProductProp | None, *, kind: str, path: Path,
-    content_type: str | None = None, size: int | None = None, actor_user_id=None,
+    content_type: str | None = None, size: int | None = None, actor_user_id=None, generated: bool = False,
 ) -> ProductMedia:
-    """Append one photo/video row; a variant's first photo also becomes its cover (``photo_path``)."""
+    """Append one photo/video row; a variant's first photo also becomes its cover (``photo_path``).
+
+    ``generated``: made by the AI assistant; such a photo is listed apart and never becomes the cover.
+    """
     try:
         actor = UUID(str(actor_user_id)) if actor_user_id else None
     except (TypeError, ValueError):
@@ -100,10 +103,11 @@ async def add_media(
         product_id=product_id, product_prop_id=prop.id if prop else None, kind=kind, file_path=str(path),
         content_type=content_type or ("image/jpeg" if kind == "photo" else None),
         size_bytes=size if size is not None else (path.stat().st_size if path.is_file() else None),
-        position=await next_position(db, product_id, prop.id if prop else None, kind), actor_user_id=actor,
+        position=await next_position(db, product_id, prop.id if prop else None, kind, generated), actor_user_id=actor,
+        is_generated=generated,
     )
     db.add(row)
-    if prop is not None and kind == "photo" and not prop.photo_path:
+    if prop is not None and kind == "photo" and not generated and not prop.photo_path:
         prop.photo_path = str(path)
     await db.flush()
     return row
@@ -120,6 +124,55 @@ def media_dict(row: ProductMedia) -> dict | None:
     return {"id": str(row.id), "kind": row.kind, "url": url, "content_type": row.content_type, "size_bytes": row.size_bytes}
 
 
-def media_list(rows, kind: str) -> list[dict]:
-    items = sorted((row for row in rows if row.kind == kind), key=lambda row: (row.position, str(row.created_at), str(row.id)))
+def media_list(rows, kind: str, generated: bool = False) -> list[dict]:
+    """The photos (or videos) of one owner in order; ``generated``: the AI-generated ones instead of the person's own."""
+    items = sorted(
+        (row for row in rows if row.kind == kind and bool(getattr(row, "is_generated", False)) == generated),
+        key=lambda row: (row.position, str(row.created_at), str(row.id)),
+    )
     return [item for item in (media_dict(row) for row in items) if item]
+
+
+def cover_path(props) -> str | None:
+    """The product's photo: the first photo (in order) of its first created variant that has one; never an AI one."""
+    for prop in sorted(props, key=lambda item: (item.created_at, str(item.id))):
+        photos = sorted(
+            (row for row in (prop.__dict__.get("media") or []) if row.kind == "photo" and not getattr(row, "is_generated", False)),
+            key=lambda row: (row.position, str(row.created_at), str(row.id)),
+        )
+        for row in photos:
+            if Path(row.file_path).is_file():
+                return row.file_path
+        if prop.photo_path and Path(prop.photo_path).is_file():
+            return prop.photo_path
+    return None
+
+
+async def sync_product_cover(db: AsyncSession, product_id: UUID) -> str | None:
+    """Keep the product's one photo (``product_images``, used by image search) equal to its first variant's first photo.
+
+    Older product-level photos are replaced (their rows only; files stay). Returns the new image's id when it changed, to
+    be indexed for image search after the commit.
+    """
+    from sqlalchemy.orm import selectinload
+
+    from app.models.entities import ProductImage
+
+    props = (await db.scalars(
+        select(ProductProp).where(ProductProp.product_id == product_id).options(selectinload(ProductProp.media))
+        .execution_options(populate_existing=True)
+    )).all()
+    cover = cover_path(props)
+    if cover is None:
+        return None
+    originals = (await db.scalars(select(ProductImage).where(
+        ProductImage.product_id == product_id, ProductImage.image_type == "original",
+    ))).all()
+    if len(originals) == 1 and originals[0].image_path == cover:
+        return None
+    for row in originals:
+        await db.delete(row)
+    image = ProductImage(product_id=product_id, image_path=cover, image_type="original", variant="cover")
+    db.add(image)
+    await db.flush()
+    return str(image.id)

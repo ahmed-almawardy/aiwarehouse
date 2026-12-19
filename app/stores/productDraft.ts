@@ -15,7 +15,7 @@ import { arabicColorName } from '~/utils/arabicColors'
 import {
   MAX_PHOTOS, MAX_VARIANTS, MAX_VIDEOS, cloneDraft, createPayload, emptyPending, fieldValue, initialDraft, isDraft, markCreated, mediaFiles,
   newVariant, normalizeSku, photoProblem, placeServerErrors, productErrors, savedMedia, setProductDescription, skuProblem, variantChanges,
-  variantErrors, variantPayload, variantValues, videoProblem,
+  optionalText, variantErrors, variantPayload, variantValues, videoProblem,
   type DescriptionField, type Draft, type FieldErrors, type MediaKind, type MediaOwner, type SaveProblem, type SavedMedia, type Scope,
   type SkuRow, type Variant,
 } from '~/utils/inventoryDraft'
@@ -90,8 +90,12 @@ export const useProductDraftStore = defineStore('productDraft', () => {
     if (hasServerError(scope)) return true
     if (scope === 'product') return Boolean(ui.duplicate) || (ui.showErrors && !productComplete.value)
     const variant = draft.variants.find(v => v.key === scope)
-    return Boolean(variant && ui.showErrors && !isComplete(variant))
+    // A variant left incomplete on another tab (an import, a restored draft) is always marked: it is what keeps
+    // "Add variant" locked. The open one is marked once the user tries to save or add.
+    return Boolean(variant && !isComplete(variant) && (ui.showErrors || variant.key !== draft.active))
   }
+  /** The variants keeping "Add variant" locked: incomplete or with a server error, in tab order. */
+  const blockingVariants = computed(() => draft.variants.filter(v => !isComplete(v) || hasServerError(v.key)))
   /** Why no variant can be added yet (i18n key): the product, then every variant, must be complete first. */
   const addVariantBlocker = computed(() => {
     if (ui.duplicate || !productComplete.value || hasServerError('product')) return 'invAddVariantLocked'
@@ -160,6 +164,7 @@ export const useProductDraftStore = defineStore('productDraft', () => {
     const index = draft.variants.indexOf(variant)
     draft.variants.splice(index, 1)
     delete ui.skuErrors[variant.key]
+    if (draft.active !== variant.key) return // another tab was open: it stays open
     const neighbour = draft.variants[Math.min(index, draft.variants.length - 1)]
     draft.active = neighbour ? neighbour.key : 'product'
   }
@@ -318,7 +323,7 @@ export const useProductDraftStore = defineStore('productDraft', () => {
    *  the product exists the job becomes an edit, so a failed video upload resumes without creating it twice. */
   async function createProduct(job: SaveJob) {
     const draft = job.draft
-    const result = await api.createInventoryProduct(createPayload(draft), draft.product.photos, draft.variants.flatMap(v => v.photos))
+    const result = await api.createInventoryProduct(createPayload(draft), draft.variants.flatMap(v => v.photos))
     job.product = result.product
     markCreated(draft, result.product, result.created_batch_ids)
     return await sendVideos(job, result.product.id, result.product)
@@ -356,8 +361,7 @@ export const useProductDraftStore = defineStore('productDraft', () => {
     for (const variant of job.draft.variants) {
       if (variant.videos.length) latest = await sendMedia(job, productId, variant.key, variant, variant.id, latest)
     }
-    if (job.draft.product.videos.length) latest = await sendMedia(job, productId, 'product', job.draft.product, undefined, latest)
-    return latest
+    return latest // the product has no videos of its own: they belong to its variants
   }
 
   /** Product fields, changed variants, new variants, then photos. A created variant keeps its id at once, so a
@@ -367,7 +371,7 @@ export const useProductDraftStore = defineStore('productDraft', () => {
     job.step = 'product'
     let latest = (await api.updateProduct(productId, {
       name: draft.product.name.trim(), name_ar: draft.product.nameAr.trim(), brand: draft.product.brand.trim(),
-      category: categoryOf(draft.product),
+      category: categoryOf(draft.product), fn_sku: optionalText(draft.product.fnSku) || null,
       description_ar: draft.product.descriptionAr.trim(), description_en: draft.product.descriptionEn.trim(),
       ...(draft.product.status ? { status: draft.product.status } : {}),
     })).product
@@ -384,7 +388,6 @@ export const useProductDraftStore = defineStore('productDraft', () => {
       variant.original = variantValues(variant)
       if (variant.photos.length || variant.videos.length) latest = await sendMedia(job, productId, variant.key, variant, variant.id, latest)
     }
-    if (draft.product.photos.length || draft.product.videos.length) latest = await sendMedia(job, productId, 'product', draft.product, undefined, latest)
     job.step = 'product'
     return latest
   }
@@ -415,7 +418,7 @@ export const useProductDraftStore = defineStore('productDraft', () => {
   }
 
   return {
-    draft, product, ui, isEdit, draftKey, activeVariant, errors, productComplete, isComplete, serverError, scopeInvalid,
+    draft, product, ui, isEdit, draftKey, activeVariant, errors, productComplete, isComplete, serverError, scopeInvalid, blockingVariants,
     addVariantBlocker, canSendToWebsite, sendToWebsiteBlocker, start, loadImported, takeResumed, replace, addVariant, removeVariant, confirmSku, openSkuRow, removeSku,
     cancelPending, setColor, setColorName, addMedia, removePending, deleteSaved, setDescription, checkDuplicate, validate, detach, runSave, resume,
   }

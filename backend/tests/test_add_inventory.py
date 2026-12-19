@@ -137,6 +137,8 @@ async def test_creates_product_variants_skus_and_photos_in_one_request(world):
     assert (product["name"], product["brand"], product["total_quantity"], product["allocated_quantity"]) == ("Galaxy S26", "Samsung", 10, 0)
     assert product["original_image"] and product["barcode"]
     black, white = product["product_props"]
+    # The product's photo is the first variant's first photo (the same file); it has none of its own.
+    assert product["cover_url"] == black["photos"][0]["url"] == product["original_image"]["url"] == product["image"]
     assert (black["color_name"], black["price"], black["quantity"], black["description_ar"], black["description_en"]) == (
         "أسود", "1500.00", 4, "128 GB عربي", "128 GB")
     assert (product["name_ar"], product["description_ar"], product["description_en"]) == ("جالاكسي S26", "موبايل فلاجشيب", "Flagship phone")
@@ -149,7 +151,7 @@ async def test_creates_product_variants_skus_and_photos_in_one_request(world):
         assert await db.scalar(select(func.count()).select_from(ProductBarcode)) == 3
         assert await db.scalar(select(func.count()).select_from(ProductMedia).where(ProductMedia.kind == "photo")) == 2
     assert black["barcode"] and white["barcode"] and black["barcode"] != white["barcode"]
-    assert len(_media_files(world)) == 3  # product photo + one per variant
+    assert len(_media_files(world)) == 2  # one per variant: product photos sent are not stored
 
 
 @needs_db
@@ -447,9 +449,10 @@ async def test_stock_in_adds_to_the_variant_from_one_of_its_merchants(world):
         deltas = (await db.scalars(select(StockMovement.quantity_delta).where(StockMovement.movement_type == "restock"))).all()
         assert sorted(deltas) == [5, 10]
 
-    # only the variant's own active merchants; positive whole quantities; nothing changes on refusal
+    # only the variant's own active merchants; positive whole quantities; a valid price (it may be negative: a credit,
+    # see test_stock_rows); nothing changes on refusal
     for bad in ({"merchant_id": str(world.closed.id), "quantity": 1}, {"merchant_id": str(uuid4()), "quantity": 1},
-                {"merchant_id": str(world.noon.id), "quantity": 0}, {"merchant_id": str(world.noon.id), "quantity": 1, "unit_price": "-1"}):
+                {"merchant_id": str(world.noon.id), "quantity": 0}, {"merchant_id": str(world.noon.id), "quantity": 1, "unit_price": "abc"}):
         assert (await world.client.post(url, json=bad)).status_code == 422, bad
     assert (await world.client.post(f"/api/v1/products/{product_id}/props/{uuid4()}/stock-in",
                                     json={"merchant_id": str(world.noon.id), "quantity": 1})).status_code == 404
@@ -579,7 +582,7 @@ async def test_photos_and_videos_are_many_each_and_can_be_removed(world):
     product = response.json()["product"]
     prop = product["product_props"][0]
     originals = [image for image in product["images"] if image["image_type"] == "original"]
-    assert len(originals) == 2 and originals[0]["variant"] == "original"          # the first photo stays the main one
+    assert len(originals) == 1 and originals[0]["url"] == prop["photos"][0]["url"]  # the product's photo: the variant's first
     assert len(prop["photos"]) == 3 and prop["photo_url"] == prop["photos"][0]["url"] and prop["videos"] == []
     pid, vid = product["id"], prop["id"]
 
@@ -611,10 +614,12 @@ async def test_photos_and_videos_are_many_each_and_can_be_removed(world):
         assert (await world.client.delete(f"/api/v1/products/{pid}/media/{photo_id}")).status_code == 204
     last = await world.client.delete(f"/api/v1/products/{pid}/media/{photo_ids[-1]}")
     assert last.status_code == 422 and last.json()["detail"]["reason"] == "photo_required"
-    left = (await _identity(world))["product_props"][0]
+    identity = await _identity(world)
+    left = identity["product_props"][0]
     assert len(left["photos"]) == 1 and left["photo_url"] == left["photos"][0]["url"]   # the cover moved to a remaining photo
-    image_ids = [image["id"] for image in (await _identity(world))["images"] if image["image_type"] == "original"]
-    assert (await world.client.delete(f"/api/v1/products/{pid}/images/{image_ids[1]}")).status_code == 204
+    assert identity["cover_url"] == left["photos"][0]["url"]  # and so did the product's photo
+    image_ids = [image["id"] for image in identity["images"] if image["image_type"] == "original"]
+    assert len(image_ids) == 1
     only = await world.client.delete(f"/api/v1/products/{pid}/images/{image_ids[0]}")
     assert only.status_code == 422 and only.json()["detail"]["reason"] == "photo_required"
 

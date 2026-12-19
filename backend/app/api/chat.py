@@ -12,7 +12,6 @@ from sqlalchemy.orm import selectinload
 from app.services.digits import latin_digits
 from app.agents.state import AgentContext
 
-# from app.api.dependencies import get_current_user
 from app.api.dependencies import require_chatbot_access
 from app.core.config import settings
 from app.core.permissions import can_edit_chat_messages

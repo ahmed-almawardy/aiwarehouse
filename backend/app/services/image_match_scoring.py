@@ -21,8 +21,8 @@ def combined_image_match_score(dino_score: float, local_match_score: float) -> f
     # Use decimal arithmetic for the weighted sum so a mathematically exact
     # boundary result (for example 0.72*0.95 + 0.28*0.70 = 0.88) is not
     # represented as 0.8799999999999999 and rejected.
-    score = (Decimal(str(dino)) * Decimal("0.72")) + (
-        Decimal(str(local)) * Decimal("0.28")
+    score = (Decimal(str(dino)) * Decimal(str(DINO_WEIGHT))) + (
+        Decimal(str(local)) * Decimal(str(LOCAL_FEATURE_WEIGHT))
     )
     return float(max(Decimal("0"), min(Decimal("1"), score)))
 

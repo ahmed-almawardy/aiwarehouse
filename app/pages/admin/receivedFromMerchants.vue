@@ -10,6 +10,7 @@ import AdminShell from '../../components/AdminShell.vue'
 import LedgerDetailModal, { type LedgerFact } from '../../components/LedgerDetailModal.vue'
 import { useAdminApi, type AdminMerchant, type MerchantReceipt, type MerchantReceiptsResponse } from '../../composables/useAdminApi'
 import { descriptionBoth, descriptionFor } from '../../utils/descriptions'
+import { variantLabel } from '../../utils/variantLabel'
 import { useAppPreferences } from '../../composables/useAppPreferences'
 import { useAutosave } from '../../composables/useAutosave'
 import { useCurrentUser } from '../../composables/useCurrentUser'
@@ -57,6 +58,7 @@ function receiptFacts(item: MerchantReceipt): LedgerFact[] {
     { label: t('receivedAt'), value: formatDate(item.received_at) },
     { label: t('product'), value: [item.product_name, item.brand].filter(Boolean).join(' · ') },
     { label: t('color'), value: item.color_name || '—', color: item.color_hex },
+    ...(item.style ? [{ label: t('invStyle'), value: item.style }] : []), ...(item.size ? [{ label: t('invSize'), value: item.size }] : []),
     { label: t('merchant'), value: item.merchant_name || '—' },
     { label: t('sku'), value: item.sku || '—', ltr: true },
     { label: t('quantity'), value: signed(item.quantity) },
@@ -185,7 +187,7 @@ onBeforeUnmount(() => {
           </span>
           <span class="wd-cell wd-color" :data-label="t('invVariant')">
             <i :style="{ backgroundColor: item.color_hex || 'var(--muted-2)' }" />
-            <span class="wd-title"><bdi>{{ item.color_name || '—' }}</bdi><small v-if="descriptionFor(item, locale)" class="wd-desc" dir="auto">{{ descriptionFor(item, locale) }}</small></span>
+            <span class="wd-title"><bdi>{{ variantLabel(item) || '—' }}</bdi><small v-if="descriptionFor(item, locale)" class="wd-desc" dir="auto">{{ descriptionFor(item, locale) }}</small></span>
           </span>
           <span class="wd-cell" :data-label="t('invSku')"><code dir="ltr">{{ item.sku || '—' }}</code></span>
           <span class="wd-cell wd-qty" :data-label="t('quantity')">

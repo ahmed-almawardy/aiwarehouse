@@ -249,7 +249,6 @@ def test_user_review_update_schema_only_allows_normal_moderator_admin_roles():
 
 def test_inactive_accounts_are_rejected_by_auth_dependency_and_notification_websocket():
     from pathlib import Path
-    from app.api import dependencies
 
     source = Path(__file__).parents[1] / "app" / "api" / "dependencies.py"
     assert "if not bool(user.is_active)" in source.read_text(encoding="utf-8")

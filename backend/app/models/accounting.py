@@ -24,7 +24,6 @@ MATCH_ATTRIBUTES = (
     "merchant_sku", "any_sku", "barcode", "product_name", "brand", "product_description",
     "variant_color", "variant_description", "product_id", "variant_id",
 )
-COST_SOURCES = ("stock_in", "file")
 
 
 class AccountingTemplate(Base):

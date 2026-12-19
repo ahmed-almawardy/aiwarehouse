@@ -20,6 +20,8 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
+from app.speedups.store_pages import json_end  # compiled with Cython when built
+
 try:  # Chrome's fingerprint for store pages (see above); without it, plain httpx.
     from curl_cffi.requests import AsyncSession as BrowserSession
 except ImportError:  # pragma: no cover - the package is in requirements.txt
@@ -197,6 +199,14 @@ class CapturedPages:
         raise ImportProblem("not_captured", f"{url} is not in the pages the browser sent yet.", 424)
 
 
+async def page_or_empty(http: httpx.AsyncClient, url: str, domains: Iterable[str]) -> str:
+    """A page the import can do without (the Arabic one): its text, or "" when the store does not give it."""
+    try:
+        return (await get_text(http, url, domains))[1]
+    except ImportProblem:
+        return ""
+
+
 async def get_text(http: httpx.AsyncClient, url: str, domains: Iterable[str], headers: dict | None = None) -> tuple[str, str]:
     """(final url, body text) of a page; a store's error page raises ImportProblem."""
     if isinstance(http, CapturedPages):
@@ -290,31 +300,13 @@ def meta(html: str, name: str) -> str | None:
 
 def json_value(text_: str, start: int) -> Any | None:
     """Parse the JSON object or array that begins at ``start``; None when it is not valid JSON."""
-    opener = text_[start] if start < len(text_) else ""
-    if opener not in "{[":
+    end = json_end(text_, start, PAGE_LIMIT)  # the scan runs compiled (app/speedups/store_pages)
+    if end < 0:
         return None
-    depth, quote, escaped = 0, False, False
-    for index in range(start, min(len(text_), start + PAGE_LIMIT)):
-        char = text_[index]
-        if quote:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                quote = False
-        elif char == '"':
-            quote = True
-        elif char in "{[":
-            depth += 1
-        elif char in "}]":
-            depth -= 1
-            if depth == 0:
-                try:
-                    return json.loads(text_[start:index + 1])
-                except ValueError:
-                    return None
-    return None
+    try:
+        return json.loads(text_[start:end])
+    except ValueError:
+        return None
 
 
 def json_after(text_: str | None, marker: str, start: int = 0) -> Any | None:
@@ -365,6 +357,34 @@ def json_ld_product(html: str | None) -> dict:
     return {}
 
 
+def json_ld_breadcrumbs(html: str | None) -> list[str]:
+    """The names of a page's schema.org BreadcrumbList (JSON-LD), in order; [] when it has none."""
+    for block in re.findall(r"""(?is)<script[^>]+application/ld\+json[^>]*>(.*?)</script>""", html or ""):
+        try:
+            data = json.loads(block.strip())
+        except ValueError:
+            continue
+        found = find_dict(data, lambda item: str(item.get("@type", "")).lower() == "breadcrumblist")
+        elements = found.get("itemListElement") if found else None
+        if isinstance(elements, list):
+            ordered = sorted((item for item in elements if isinstance(item, dict)), key=lambda item: int(item.get("position") or 0))
+            names = [item.get("name") or (item.get("item") or {}).get("name") if isinstance(item.get("item"), dict) else item.get("name")
+                     for item in ordered]
+            return [clean_title(name) for name in names if clean_title(name)]
+    return []
+
+
+_HOME = {"home", "homepage", "الرئيسية", "الصفحة الرئيسية", "all", "all categories", "كل الفئات"}
+
+
+def category_from(trail, product_name: str | None = None) -> str | None:
+    """The product's category from a store's breadcrumb trail: its most specific step (not "Home", not the product)."""
+    name = (product_name or "").strip().lower()
+    steps = [clean_title(step) for step in trail or []]
+    steps = [step for step in steps if step and step.lower() not in _HOME and step.lower() != name and len(step) <= 80]
+    return steps[-1] if steps else None
+
+
 # ---- values ---------------------------------------------------------------------------------------------------------
 
 _DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫٬", "01234567890123456789.,")
@@ -408,6 +428,24 @@ _STOCK = (
     re.compile(r"(\d+)\s*(?:قطع|قطعة|وحدات|وحدة)?\s*(?:فقط\s*)?(?:متبقية|متبقي|متبقى|متاحة)"),
 )
 _OUT = re.compile(r"currently unavailable|out of stock|sold out|غير متوفر|غير متاح|نفدت|نفذت الكمية", re.I)
+
+
+def units_left(value: str | None) -> int | None:
+    """Units left when a text says how many ("Only 1 left in stock", "4 units left", "متبقي 3"), else None.
+
+    Unlike ``stock_count`` it never reads "out of stock" (a whole page also lists other products).
+    """
+    raw = (value or "").translate(_DIGITS)
+    for pattern in _STOCK:
+        match = pattern.search(raw)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def page_units_left(page: str | None) -> int | None:
+    """Units left as a page shows them to the person (its visible text, tags such as an icon inside the line ignored)."""
+    return units_left(text(page)) if page else None
 
 
 def stock_count(value: str | None) -> int | None:

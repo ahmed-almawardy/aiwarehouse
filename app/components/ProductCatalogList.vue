@@ -7,8 +7,8 @@
  *   #batches-actions="{ product }" · #inventory-actions="{ product }"
  * Used by /admin/productInventory (Admin/Dev management; /admin/products lists variants instead).
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import {
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { Sparkles,
   Barcode, Boxes, CalendarClock, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleCheck,
   Download, FileImage, Image as ImageIcon, LoaderCircle, Package, PackageOpen, PackageX, RefreshCw,
   Search, ShieldCheck, Tag, Video, X
@@ -17,10 +17,8 @@ import {
   useAdminApi, type AdminProduct, type AdminProductsResponse, type ProductPropBatch
 } from '~/composables/useAdminApi'
 import MediaAlbum from './MediaAlbum.vue'
-import MiniPager from './common/MiniPager.vue'
 import { useAppPreferences } from '~/composables/useAppPreferences'
 import { useAutosave } from '~/composables/useAutosave'
-import { useStockRows } from '~/composables/useStockRows'
 
 const props = withDefaults(defineProps<{
   /** Draft key for the search/filter inputs (each page keeps its own). */
@@ -28,6 +26,9 @@ const props = withDefaults(defineProps<{
   /** Shown in the overview strip next to the count. */
   hint?: string
 }>(), { hint: '' })
+/** The product's description is folded (like its variants) until opened. */
+const descriptionExpanded = ref(false)
+
 
 const api = useAdminApi()
 const { t, intlLocale, locale } = useAppPreferences()
@@ -93,20 +94,21 @@ function formatDate(value: string | null) {
   }).format(date)
 }
 
-const productOriginal = (product: AdminProduct) =>
-  product.images.find(image => image.image_type === 'original') || product.images[0]
-const generatedImages = (product: AdminProduct) => product.images.filter(image => image.image_type === 'generated')
+/** The product's photo: the first photo of its first variant (an older product without one keeps its own photo). */
+const productCover = (product: AdminProduct) =>
+  product.cover_url || (product.images.find(image => image.image_type === 'original') || product.images[0])?.url || null
+const photoCount = (product: AdminProduct) => product.photo_count ?? product.images.length
 
 /* Albums: one photo is shown as a plain image; two or more are grouped in a small album that opens like the iPhone's. */
-const productPhotoItems = (product: AdminProduct) => product.images
-  .filter(image => image.image_type === 'original')
-  .map((image, index) => ({ id: image.id, url: api.apiUrl(image.url), alt: `${product.name} ${index + 1}` }))
-const productVideoItems = (product: AdminProduct) => (product.videos || [])
-  .map((video, index) => ({ id: video.id, url: api.apiUrl(video.url), alt: `${product.name} · ${index + 1}` }))
 const batchPhotoItems = (product: AdminProduct, batch: ProductPropBatch) => (batch.photos || [])
   .map((photo, index) => ({ id: photo.id, url: api.apiUrl(photo.url), alt: `${product.name} · ${batch.color_name} ${index + 1}` }))
 const batchVideoItems = (product: AdminProduct, batch: ProductPropBatch) => (batch.videos || [])
   .map((video, index) => ({ id: video.id, url: api.apiUrl(video.url), alt: `${product.name} · ${batch.color_name} · ${index + 1}` }))
+/* AI-generated photos and videos belong to each variant (shown apart from its own). */
+const aiPhotoItems = (product: AdminProduct, batch: ProductPropBatch) => (batch.generated_photos || [])
+  .map((photo, index) => ({ id: photo.id, url: api.apiUrl(photo.url), alt: `${product.name} · ${batch.color_name} · AI ${index + 1}` }))
+const aiVideoItems = (product: AdminProduct, batch: ProductPropBatch) => (batch.generated_videos || [])
+  .map((video, index) => ({ id: video.id, url: api.apiUrl(video.url), alt: `${product.name} · ${batch.color_name} · AI ${index + 1}` }))
 const totalUnits = (product: AdminProduct) =>
   product.total_quantity ?? (product.product_props || []).reduce((sum, batch) => sum + (batch.quantity || 0), 0)
 
@@ -201,11 +203,15 @@ onBeforeUnmount(() => {
   clearTimeout(searchTimer)
   window.removeEventListener('aiwarehouse:products-changed', onProductsChanged)
 })
-/** A product's variants are shown a page at a time. */
-const variantPager = useStockRows()
-function showVariants(product: { id: string }, page: number) {
-  variantPager.variantDirection[product.id] = page < (variantPager.variantPage[product.id] ?? 0) ? 'prev' : 'next'
-  variantPager.variantPage[product.id] = page
+/** A product's variants, one after another as a drop-down: the first (created first) is shown; a click on it opens the
+ *  others below it, another click closes them. */
+const variantsOpen = reactive<Record<string, boolean>>({})
+const variantGroups = (product: AdminProduct) => {
+  const [first, ...rest] = product.product_props || []
+  return first ? [{ key: 'first', first: true, list: [first], more: rest.length }, ...(rest.length ? [{ key: 'rest', first: false, list: rest, more: 0 }] : [])] : []
+}
+function toggleVariants(id: string) {
+  variantsOpen[id] = !variantsOpen[id]
 }
 </script>
 
@@ -283,15 +289,13 @@ function showVariants(product: { id: string }, page: number) {
       <article v-for="product in products" :key="product.id" class="product-entry">
         <div class="product-row">
           <div class="product-identity">
-            <MediaAlbum v-if="productPhotoItems(product).length > 1" :items="productPhotoItems(product)" :label="product.name" :size="52" />
             <button
-              v-else
               type="button"
               class="product-thumb"
               :aria-label="`${t('viewProductDetails')}: ${product.name}`"
               @click="toggleDetails(product.id)"
             >
-              <img v-if="productOriginal(product)" v-lightbox="`product-${product.id}`" :src="api.apiUrl(productOriginal(product)!.url)" :alt="product.name" loading="lazy" :title="t('lightboxHint')">
+              <img v-if="productCover(product)" v-lightbox="`product-${product.id}`" :src="api.apiUrl(productCover(product)!)" :alt="product.name" loading="lazy" :title="t('lightboxHint')">
               <span v-else><ImageIcon :size="20" /></span>
             </button>
 
@@ -329,7 +333,7 @@ function showVariants(product: { id: string }, page: number) {
           </div>
 
           <div class="product-images-cell">
-            <span class="image-count"><ImageIcon :size="14" />{{ product.images.length }}</span>
+            <span class="image-count"><ImageIcon :size="14" />{{ photoCount(product) }}</span>
             <small>{{ t('photos') }}</small>
           </div>
 
@@ -351,6 +355,7 @@ function showVariants(product: { id: string }, page: number) {
             <div>
               <p class="detail-eyebrow">{{ t('productRecord') }}<template v-if="product.category"> · {{ product.category === 'Other' ? t('invCategoryOther') : product.category }}</template></p>
               <h3 dir="auto">{{ product.name }}</h3>
+              <p v-if="product.fn_sku" class="detail-fn-sku">{{ t('invFnSku') }}: <code dir="ltr">{{ product.fn_sku }}</code></p>
             </div>
             <div class="detail-heading-actions">
               <span class="detail-stock" :class="product.stock_status">
@@ -404,20 +409,40 @@ function showVariants(product: { id: string }, page: number) {
 
             <CollapseTransition>
             <div v-show="batchesExpanded" :id="`product-batches-${product.id}`">
-              <MiniPager class="product-variant-pager" :page="variantPager.variantPage[product.id] ?? 0" :pages="variantPager.variantPages(product)" :label="t('variants')" @update:page="showVariants(product, $event)" />
-              <Transition :name="`page-${variantPager.variantDirection[product.id] ?? 'next'}`" mode="out-in">
-              <div v-if="product.product_props?.length" :key="variantPager.variantPage[product.id] ?? 0" class="product-batch-list">
-                <article v-for="batch in variantPager.visibleVariants(product)" :key="batch.id" class="product-batch-card">
-                  <div class="product-batch-top">
+              <div v-if="product.product_props?.length" class="product-batch-list">
+                <template v-for="group in variantGroups(product)" :key="group.key">
+                <CollapseTransition>
+                <div
+                  v-if="group.first || variantsOpen[product.id]"
+                  :id="group.first ? undefined : `product-variants-more-${product.id}`"
+                  :class="['product-batch-group', { 'product-batch-more': !group.first }]"
+                >
+                <article v-for="batch in group.list" :key="batch.id" :class="['product-batch-card', { 'product-batch-first': group.first && group.more }]">
+                  <component
+                    :is="group.first && group.more ? 'button' : 'div'"
+                    v-bind="group.first && group.more ? { type: 'button', 'aria-expanded': !!variantsOpen[product.id], 'aria-controls': `product-variants-more-${product.id}` } : {}"
+                    :class="['product-batch-top', { 'product-variants-toggle': group.first && group.more }]"
+                    @click="group.first && group.more ? toggleVariants(product.id) : undefined"
+                  >
                     <span class="color-dot" :style="{ backgroundColor: batch.color_hex || 'var(--muted-2)' }" />
                     <strong>{{ formatMoney(batch.quantity > 0 ? (batch.stock_price ?? '0.00') : '0.00', batch.currency) }}</strong>
                     <span class="batch-quantity">{{ formatNumber(batch.quantity) }} {{ t('units') }}<UBadge v-if="batch.quantity <= 0" :label="t('soldOut')" color="error" variant="subtle" size="sm" class="sold-out-badge" /></span>
-                  </div>
+                    <span v-if="group.first && group.more" class="product-variants-more">
+                      {{ (variantsOpen[product.id] ? t('variantsHideOthers') : t('variantsShowOthers')).replace('{count}', formatNumber(group.more)) }}
+                      <ChevronDown :size="15" :class="{ 'collapse-chevron-open': variantsOpen[product.id] }" />
+                    </span>
+                  </component>
 
                   <div class="product-batch-meta">
                     <span><bdi>{{ batch.color_name }}</bdi> · {{ batch.color_hex }}</span>
                     <span>{{ formatDate(batch.created_at) }}</span>
                   </div>
+                  <!-- Optional: style and size (beside the colour) and the FN SKU. -->
+                  <dl v-if="batch.style || batch.size || batch.fn_sku" class="product-batch-facts">
+                    <div v-if="batch.style"><dt>{{ t('invStyle') }}</dt><dd><bdi>{{ batch.style }}</bdi></dd></div>
+                    <div v-if="batch.size"><dt>{{ t('invSize') }}</dt><dd><bdi>{{ batch.size }}</bdi></dd></div>
+                    <div v-if="batch.fn_sku"><dt>{{ t('invFnSku') }}</dt><dd><code dir="ltr">{{ batch.fn_sku }}</code></dd></div>
+                  </dl>
 
                   <ul v-if="batch.merchant_skus?.length" class="product-batch-skus" :aria-label="t('invMerchantSkus')">
                     <li v-for="entry in batch.merchant_skus" :key="entry.id || entry.sku">
@@ -462,6 +487,14 @@ function showVariants(product: { id: string }, page: number) {
                     />
                   </div>
 
+                  <div v-if="aiPhotoItems(product, batch).length || aiVideoItems(product, batch).length" class="product-batch-ai">
+                    <span class="detail-block-title"><Sparkles :size="14" />{{ t('variantAiMedia') }}</span>
+                    <div class="product-batch-media">
+                      <MediaAlbum v-if="aiPhotoItems(product, batch).length" :items="aiPhotoItems(product, batch)" :label="`${batch.color_name} · ${t('generatedImages')}`" :size="80" />
+                      <MediaAlbum v-if="aiVideoItems(product, batch).length" kind="video" :items="aiVideoItems(product, batch)" :label="`${batch.color_name} · ${t('generatedVideos')}`" :size="80" />
+                    </div>
+                  </div>
+
                   <div class="product-batch-total">
                     <span>{{ t('batchTotalValue') }}</span>
                     <strong>{{ formatBatchTotal(batch) }}</strong>
@@ -479,80 +512,42 @@ function showVariants(product: { id: string }, page: number) {
                     </span>
                   </div>
                 </article>
+                </div>
+                </CollapseTransition>
+                </template>
               </div>
               <p v-else class="inventory-empty">{{ t('noProductBatches') }}</p>
-              </Transition>
             </div>
             </CollapseTransition>
           </section>
 
 
 
-          <div class="detail-description">
-            <div class="detail-block-title"><FileImage :size="15" />{{ t('productDescription') }}</div>
-            <template v-if="product.description_ar || product.description_en">
-              <section v-if="product.description_ar" class="bilingual-description bilingual-description-ar" lang="ar" dir="rtl">
-                <strong>الوصف بالعربية</strong>
-                <p>{{ product.description_ar }}</p>
-              </section>
-              <section v-if="product.description_en" class="bilingual-description bilingual-description-en" lang="en" dir="ltr">
-                <strong>English description</strong>
-                <p>{{ product.description_en }}</p>
-              </section>
-            </template>
-            <p v-else dir="auto">{{ t('noDescription') }}</p>
-          </div>
-
-          <div class="detail-media-grid">
-            <section class="media-section">
-              <div class="detail-block-title"><ImageIcon :size="15" />{{ t('originalPhoto') }}</div>
-              <div v-if="productPhotoItems(product).length > 1" class="original-album-card">
-                <MediaAlbum :items="productPhotoItems(product)" :label="t('originalPhoto')" :size="132" />
-                <a :href="api.imageDownloadUrl(product.id, productOriginal(product)!.id)" :download="`${product.id}-original`">
-                  <Download :size="14" />{{ t('downloadOriginal') }}
-                </a>
-              </div>
-              <div v-else-if="productOriginal(product)" class="original-image-card">
-                <img v-lightbox="`product-${product.id}`" :src="api.apiUrl(productOriginal(product)!.url)" :alt="product.name" loading="lazy">
-                <a :href="api.imageDownloadUrl(product.id, productOriginal(product)!.id)" :download="`${product.id}-original`">
-                  <Download :size="14" />{{ t('downloadOriginal') }}
-                </a>
-              </div>
-              <div v-else class="no-media">{{ t('originalPhotoStored') }}</div>
-            </section>
-
-            <section v-if="productVideoItems(product).length" class="media-section">
-              <div class="detail-block-title">
-                <Video :size="15" />{{ t('invVideos') }}
-                <span class="media-count">{{ productVideoItems(product).length }}</span>
-              </div>
-              <MediaAlbum kind="video" :items="productVideoItems(product)" :label="`${product.name} · ${t('invVideos')}`" :size="132" />
-            </section>
-
-            <section class="media-section">
-              <div class="detail-block-title">
-                <Boxes :size="15" />{{ t('generatedImages') }}
-                <span class="media-count">{{ generatedImages(product).length }}</span>
-              </div>
-              <div v-if="generatedImages(product).length" class="generated-gallery">
-                <article v-for="image in generatedImages(product)" :key="image.id" class="generated-image-card">
-                  <img v-lightbox="`product-${product.id}`" :src="api.apiUrl(image.url)" :alt="`${product.name} ${image.variant}`" loading="lazy">
-                  <div>
-                    <span>{{ image.variant || t('generatedVariant') }}</span>
-                    <a
-                      :href="api.imageDownloadUrl(product.id, image.id)"
-                      :download="`${product.id}-${image.variant || 'generated'}`"
-                      :aria-label="`${t('downloadOriginal')} ${image.variant}`"
-                      :title="`${t('downloadOriginal')} ${image.variant}`"
-                    >
-                      <Download :size="14" />
-                    </a>
-                  </div>
-                </article>
-              </div>
-              <div v-else class="no-media">{{ t('generatedImagesMissing') }}</div>
-            </section>
-          </div>
+          <!-- Folded like the variants: a click on the header opens or closes it. -->
+          <section class="detail-description">
+            <button
+              type="button" class="product-batches-collapse" :aria-expanded="descriptionExpanded" :aria-controls="`product-description-${product.id}`"
+              @click="descriptionExpanded = !descriptionExpanded"
+            >
+              <span class="detail-block-title"><FileImage :size="15" />{{ t('productDescription') }}</span>
+              <ChevronDown :class="{ 'collapse-chevron-open': descriptionExpanded }" :size="17" />
+            </button>
+            <CollapseTransition>
+            <div v-show="descriptionExpanded" :id="`product-description-${product.id}`">
+              <template v-if="product.description_ar || product.description_en">
+                <section v-if="product.description_ar" class="bilingual-description bilingual-description-ar" lang="ar" dir="rtl">
+                  <strong>الوصف بالعربية</strong>
+                  <p>{{ product.description_ar }}</p>
+                </section>
+                <section v-if="product.description_en" class="bilingual-description bilingual-description-en" lang="en" dir="ltr">
+                  <strong>English description</strong>
+                  <p>{{ product.description_en }}</p>
+                </section>
+              </template>
+              <p v-else dir="auto">{{ t('noDescription') }}</p>
+            </div>
+            </CollapseTransition>
+          </section>
 
           <section class="barcode-section">
             <div class="detail-block-title"><Barcode :size="15" />{{ t('barcode') }}</div>
@@ -615,6 +610,9 @@ function showVariants(product: { id: string }, page: number) {
 }
 
 .product-overview-strip {
+  /* Above the list card below it, so a menu opened from its actions is never drawn under the search. */
+  position: relative;
+  z-index: 20;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1167,8 +1165,8 @@ function showVariants(product: { id: string }, page: number) {
 }
 
 .detail-description p {
-  font-size: 15.5px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 500;
   letter-spacing: 0;
   color: var(--text);
   line-height: 1.8;
@@ -1191,27 +1189,21 @@ function showVariants(product: { id: string }, page: number) {
 
 .bilingual-description p {
   color: var(--text);
-  font-size: 15.5px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 500;
   letter-spacing: 0;
-  line-height: 1.85;
+  line-height: 1.75;
 }
 
-/* Arabic glyphs read small at the same size: give them a little more room. */
+/* Arabic glyphs read small at the same size: a little larger than the English text. */
 .bilingual-description-ar p,
 .product-batch-description[lang="ar"] {
-  font-size: 17px;
-  line-height: 2;
+  font-size: 15px;
+  line-height: 1.9;
 }
 
 .bilingual-description-en {
   background: var(--panel);
-}
-
-.detail-media-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
-  gap: 15px;
 }
 
 .media-section {
@@ -1459,7 +1451,17 @@ function showVariants(product: { id: string }, page: number) {
   color: var(--muted);
 }
 
-.product-variant-pager { display: flex; justify-content: flex-end; margin: 0 0 8px; }
+/* Variants as a drop-down: the first one opens the others, stacked below it like a sub-menu. */
+.product-batch-group { display: grid; gap: 9px; }
+.product-batch-more { position: relative; margin-inline-start: 14px; padding-inline-start: 12px; border-inline-start: 2px solid var(--accent-border); }
+.product-batch-first { border-color: var(--accent-border); }
+.product-variants-toggle { width: 100%; padding: 4px; margin: -4px; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background var(--dur-fast); }
+.product-variants-toggle:hover { background: var(--panel-2); }
+.product-variants-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.product-variants-toggle .batch-quantity { margin-inline-start: 0; }
+.product-variants-more { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: auto; padding: 3px 9px; border-radius: 99px; background: var(--accent-soft); color: var(--accent-text); font-size: 12px; font-weight: 750; white-space: nowrap; }
+.product-variants-more svg { transition: transform var(--dur-fast); }
+.product-batch-ai { display: grid; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
 .product-batch-list {
   display: grid;
   gap: 9px;
@@ -1471,7 +1473,15 @@ function showVariants(product: { id: string }, page: number) {
   background: var(--panel);
   border-radius: 9px;
   padding: 11px;
+  transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
 }
+.product-batch-facts { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+.product-batch-facts > div { display: inline-flex; align-items: baseline; gap: 5px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 99px; background: var(--panel-2); font-size: 12.5px; }
+.product-batch-facts dt { color: var(--muted); font-weight: 650; }
+.product-batch-facts dd { margin: 0; color: var(--text); font-weight: 750; }
+.detail-fn-sku { margin: 4px 0 0; color: var(--muted); font-size: 12.5px; font-weight: 650; }
+.detail-fn-sku code { color: var(--text); font-weight: 800; }
+.detail-description > .product-batches-collapse + div { margin-top: 2px; }
 
 .product-batch-top {
   display: flex;
@@ -1522,8 +1532,8 @@ function showVariants(product: { id: string }, page: number) {
   border-radius: 7px;
   background: var(--panel-2);
   color: var(--text);
-  font-size: 15px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 500;
   letter-spacing: 0;
   line-height: 1.75;
   white-space: pre-wrap;
@@ -1674,9 +1684,6 @@ function showVariants(product: { id: string }, page: number) {
   }
   .detail-meta-grid > div:nth-child(4) {
       border-top: 1px solid var(--line);
-  }
-  .detail-media-grid {
-      grid-template-columns: 1fr;
   }
   .generated-gallery {
       grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -55,11 +55,6 @@ async def product_total_quantity(db: AsyncSession, product_id: UUID) -> int:
     return int(total or 0)
 
 
-def loaded_total_quantity(product: Product) -> int:
-    """Total units from already-loaded variants (serialisers; no I/O)."""
-    return sum(int(prop.quantity or 0) for prop in (product.product_props or []))
-
-
 def check_quantity_range(total: int) -> int:
     if not 0 <= total <= MAX_QUANTITY:
         raise ValueError("The resulting product quantity is outside the supported range.")

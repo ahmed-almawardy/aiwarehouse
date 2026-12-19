@@ -67,28 +67,115 @@ Page-specific styles go in the component's `<style scoped>`.
   - It saves the product exactly like **Add product** (dialog closes at once, saved in the background); the page then calls
     `POST /api/v1/products/{id}/send-to-website`, which stores a `product.sent_to_website` notification for every active Admin/Dev
     (the bell in `AdminShell`). That endpoint is where a real website publish call goes once one exists.
-- **Prepare to stock-out** (تحرير الطلبية للصرف, `StockOutOrderDialog.vue`, Admin/Dev): a button before **Edit product** in a product's
-  details (disabled when nothing is in stock). The dialog lists the variants with units available; ticking one opens a quantity
-  (1 to what is available), saved with ✓ or Enter into a label with edit and remove buttons (like the merchant codes).
-  - Prices come from `POST /api/v1/products/{id}/stock-out-order/plan`: each variant's oldest stock row first (`created_at`), at
-    that row's price; when it is not enough the rest comes from the next row, and the dialog lists each part ("3 at 100, then
-    2 at 120"). Units older than the stock rows are priced at the variant's price ("earlier stock").
-  - The files show each variant's cover photo, shrunk to a small-medium thumbnail (13 mm in the PDF, 56 px in Excel), on its
-    first row only.
-  - **Export** (PDF / Excel, in the page's language, named after the product) and **Stock out** (to the merchant chosen in
-    "Stock out to", one withdrawal per stock row at its price, all or nothing) use the same plan.
+- **Reports & tools** (التقارير والأدوات, `ReportsToolsMenu.vue`, on the **Products** page, Admin/Dev only): variants are
+  ticked on their rows (a box at the start of each row, which does not open the row's details; the one in the header ticks
+  every variant on the page, a dash when some are ticked), of any products; the selection stays while searching and paging
+  ("3 selected" with ✕ to clear it). The menu sits beside the search. For Admin/Dev the variants list
+  (`GET /api/v1/admin/variants`) also returns each variant's merchant codes and the units not held by merchants, which the
+  order needs; other roles get neither box, menu nor those fields. The menu holds:
+  - **Prepare to stock-out** (تحرير الطلبية للصرف, `StockOutOrderDialog.vue`): the ticked variants with units available, each
+    waiting for its quantity (1 to what is available), saved with ✓ or Enter into a label with edit and remove buttons (like
+    the merchant codes); several products: each variant names its product. Ticked variants with no stock are left out (said).
+    - Prices come from `POST /api/v1/stock-out-orders/plan`: each variant's oldest stock row first (`created_at`), at that
+      row's price; when it is not enough the rest comes from the next row, and the dialog lists each part ("3 at 100, then
+      2 at 120"). Units older than the stock rows are priced at the variant's price ("earlier stock").
+    - **Export** (PDF / Excel, in the page's language) lists #, photo, product, variant (colour · style · size), merchant SKU,
+      FN SKU (the variant's, else the product's), quantity and received-on, and the total quantity: **no prices** (it is for
+      packing). Named after the product, or "Stock-out order 2026-12-19" when the variants come from several. The photo is
+      a small-medium thumbnail (13 mm in the PDF, 56 px in Excel) on a variant's first row only.
+    - **Stock out** (to the merchant chosen in "Stock out to"): every product in one transaction (products locked in id
+      order), one withdrawal per stock row at its price, all or nothing; the selection is then cleared.
+    - The per-product addresses (`/api/v1/products/{id}/stock-out-order…`) remain for older clients.
+  - **Download barcodes** (`POST /api/v1/barcode-labels`, `services/barcode_labels.py`): an A4 PDF, five strips a page, one per
+    ticked variant, cut along dashed lines: on the **left** the variant's CODE-128 barcode, large (28 mm tall, bars 0.33–0.9 mm;
+    a long external code gets thinner bars rather than crossing the cut line,
+    pure black: it scans when printed and stuck on the product) with the product and variant under it; on the **right** the
+    variant's main photo (42 mm), only to tell the labels apart while cutting. The same layout in both languages (a physical
+    label). A variant from before every variant had a barcode is given one.
+- **Style, size, FN SKU**: each variant has an optional **style** (الشكل) and **size** (المقاس), on one row beside the colour in
+  Add / Edit product (`product_props.style` / `size`), and an optional **FN SKU** (Amazon's fulfilment code), asked for only
+  when one of the variant's merchant codes is an Amazon merchant (by name or address name; also shown while it already has
+  one, so it can be cleared); the product has its own optional FN SKU (Product tab, `products.fn_sku`, always shown). Spaces are tidied; empty clears it on Edit. Shown on
+  the variant cards ("Style Slim", "Size XL", "FN SKU …") and under the product's title. A colour alone no longer tells
+  variants apart, so every page names a variant **"Colour · Style · Size"** (`utils/variantLabel.ts`): Stock In, Stock out,
+  their search results, Products, Received from merchants, Withdrawals (their info windows list Style and Size apart),
+  orders and labels; the variants, receipts and withdrawals lists return `style` / `size`. A restock copy
+  (`/props/copy`) keeps the variant's style, size, FN SKU and "Set of". Migration `20261219_0028`.
+- **Folded descriptions**: in a product's details the product description is folded under its header (like the variants)
+  and opened with a click.
+- **Field groups in Add / Edit product** (`FoldSection.vue`: a header button with a line saying what the group holds, the
+  body in `<CollapseTransition>`): Product tab: [titles, brand, category, FN SKU] and [Arabic and English descriptions];
+  each variant: [price, quantity, set of], [colour, style, size] and [Arabic and English descriptions], whose line says
+  "Same as the product's description" or starts the variant's own text. Every group starts open except a variant's
+  descriptions; a group opens by itself while one of its fields shows an error. Status and photos stay outside the groups.
+- **Description text** is regular weight and small enough to read as body text: 14 px (Arabic 15 px, line height 1.9) in the
+  catalogue and the edit window, 13 px in tables (Withdrawals, Received from merchants, Stock In / out).
 - **Category** (Add / Edit product, required): a list of the categories in use (`GET /api/v1/products/categories`) to choose
   from, or a new one typed and added ("… is new. Add it as a category"). Stored on `products.category` (never blank: a database
   check); a category typed in other letter case keeps the existing spelling. Products from before categories existed are
   under **Other**, shown as **أخرى** in Arabic (typing either word means it). Shown next to "Product record" in a product's details.
+- **Set of** (each variant, optional): how many pieces one unit holds ("Set of 6"), next to the quantity on Add and Edit
+  product. Empty, or a whole number above zero (`product_props.set_of`, checked by the database too); clearing it on Edit
+  removes it. A new variant copies it from the previous one, like the price and quantity.
+- **Product photo** (Add / Edit product): the product has no photos or videos of its own. Its photo (the avatar in lists,
+  Stock In / Stock out, image search) is the **first photo of its first created variant**, however many photos that variant
+  has (`media.sync_product_cover` keeps one `product_images` row on that same file; `cover_url` in the API). Removing that
+  photo moves the product's photo to the variant's next one. A store import puts the store's product photos and videos on
+  its first variant, after the variant's own, each once. Older products whose variants have no photo keep their own photo.
+- **AI-generated photos and videos** belong to variants (`product_media.is_generated`; `generated_photos` /
+  `generated_videos` of each variant), shown under "Made by AI" in the variant's card, never as its cover or the product's
+  photo. The AI images that older products had are on their first variant (revision 20261215_0026).
+- **Variants in a product's details**: one after another as a drop-down. The first variant (created first) shows, with
+  "Show the other variants (n)" in its top row; a click opens the others below it (indented, like a sub-menu), another
+  click closes them.
+- **Negative numbers**: only a Stock In's unit price may be negative (a credit from the merchant); every other price and
+  every quantity stays 0 or more. A credit lowers the variant's stock value and average price like any stock row.
 - **Add product tabs** (`ProductInventoryModal.vue`): **Product**, one tab per variant (its photo or colour and its number) and **Add
   variant** sit in rows of up to 7 (4 on a phone); more go to a new row below, and past three rows the strip scrolls. Each tab has a
   soft shadow (stronger and tinted when active or missing something) and room around it, so its whole border shows; a variant with
-  something missing gets a small warning badge on its corner.
+  something missing gets a small warning badge on its corner. A variant not saved yet has a small round delete icon (×) on its
+  top-left corner in both languages (the warning badge moves to the top-right) ("Remove variant 3" / "امسح النوع 3"): it asks first ("Remove variant 3": everything typed in it will be lost),
+  and the tab that was open stays open. Saved variants have no delete icon (the API has no variant delete).
+- **Add variant locked**: it opens once the product and every variant are complete. A variant left incomplete on another tab
+  (an import, a restored draft) always shows its warning badge, and the lock says which one and what it needs: "النوع 3 لسه
+  ناقصه: اللون. كمّله الأول قبل ما تضيف نوع تاني." (plus how many others are incomplete). Pressing it opens that variant
+  with its fields marked.
 - **Import from link** (Product inventory, Admin/Dev): a button beside **Add product** opens `ProductImportDialog.vue`.
   - The user pastes an Amazon Egypt, Noon or Jumia Egypt product link. The store chip lights up as the link is typed; any
     other link is refused in the browser. The API (`POST /api/v1/product-import`) reads the product, every variant
     (colour, price, quantity, SKU), the Arabic and English titles and descriptions, photos and MP4 videos.
+  - **Category**: the store's breadcrumb, its most specific step ("Home › … › Ornament Hooks" → "Ornament Hooks"; never
+    "Home" or the product itself). It fills Category; a category that exists in other letter case keeps its spelling.
+  - **Every photo of every variant, and only its own**: each variant's own page gallery (Amazon: one page per variant,
+    e.g. 6 photos each), up to 20 per variant. The store's product gallery is the linked page's colour, so it is never
+    added to another tab (it used to go to the first tab: a Brown link put Brown photos on the Black tab). A variant
+    whose page failed takes the photos of a variant of its colour (another size), or the product's when they are its
+    colour (one variant, no colours, the linked colour); otherwise it stays empty and is flagged for photos.
+  - **Variant order**: Amazon's variant data lists variants in no set order; tabs follow the swatches as the page shows
+    them (`data-asin` / `data-defaultasin` order, else `variationValues`), so the first swatch is tab 1.
+  - **Each photo once**: a store lists one photo under an address per size (Amazon's "hiRes" `…/I/71abc._AC_SL1500_.jpg`
+    and "large" `…/I/71abc._AC_.jpg`; Jumia's `fit-in/300x300` and `680x680`). Photos are compared by the store's photo
+    (`photo_key`: Amazon's image id, Jumia's product path, else the address without its query), kept where they first
+    appear, at their largest size (the browser applies the same key, `photoKey`).
+  - **Same picture, other address**: Amazon often lists a photo's big copy and its smaller one under *different* image ids,
+    so addresses (and file checksums: the bytes differ by size) cannot tell. Once downloaded, each variant's photos (and
+    the product gallery on its own) are compared by picture — shape, a 64-bit dHash, a 16×16 colour copy (at
+    most 5 of 255 apart per colour; the distance runs in the Cython kernel `picture_distance`). Copies become the
+    biggest copy, once, in the first place. Colour counts, and variants are never compared with each other, so a black
+    and a brown pair of leggings in the same pose stay two photos. The import waits up to 25 s for its photos (they are
+    then ready for Add product); a photo not downloaded by then is kept as it is.
+  - Speed: the long scans of store pages (where a JSON blob ends, photo addresses without repeats) run in a Cython kernel
+    (`app/speedups/store_pages`); saved photos are re-encoded 4 at a time in worker threads.
+  - Nothing waits for something it does not need: the Arabic page loads with the English one and then alongside the
+    variants' pages (6 at a time); colour swatches are worked out for every colour at once. As the import answers, every
+    photo starts downloading on the server (12 at a time, over kept-open connections to the image hosts) and the browser's
+    requests (6 at a time) collect those downloads instead of starting new ones; the swatches share them too. Downloaded
+    photos are kept 5 minutes (at most 200 MB) and Pillow checks run outside the event loop
+    (`MediaPool` in `backend/app/services/product_import/__init__.py`, closed on shutdown).
+  - Quantity, as each store shows it: **Amazon** "Only 1 left in stock" (else, when it only says "In Stock", the largest
+    choice of its Quantity list); **Noon** the stock of the seller's offer the link points at (`?o=`), "Only 1 left in
+    stock"; **Jumia** "4 units left" (an icon inside the line is ignored) or the variant's stock. "Out of stock" / not
+    buyable is 0; a store that shows no number leaves the quantity empty for the user.
   - Photos and videos are downloaded through `GET /api/v1/product-import/media` (the stores' media hosts only), else straight
     from the store's image host when it allows that, with a "{done} of {total}" progress bar. One that fails is skipped and
     counted in the dialog's note.
@@ -149,10 +236,18 @@ Page-specific styles go in the component's `<style scoped>`.
 - **Stock rows:** every stock-in (opening stock, each Add stock) is a stock row with what is left of it.
   - Stock Out withdraws from one row. Other decreases (sales, negative corrections) take from the oldest rows first.
   - Stock In and Stock Out list only rows that still hold units. Received from merchants keeps every row.
+  - Stock In / Stock out list the variants as rows; a variant's stock rows are **not** listed under it. A click on the variant
+    opens its **stocks pop-up** (`VariantStocksModal.vue`): the variant's numbers on top, then a **tab per stock** that
+    still holds units (every one, wrapping onto more lines; "#n · date · units left"), Stock In newest first, Stock out oldest
+    first (the order they are used up), arrow keys / Home / End move between tabs (mirrored in Arabic). Below the tabs the
+    chosen stock: type, received at / by, merchant and code, quantity, left, unit price, total, note. Stock out: "Withdraw
+    from this stock" opens the withdraw form on top; Stock In: "Add stock" in the footer. After either, the pop-up reloads
+    (the new stock is chosen; an emptied one leaves). The variant's other details fold under "Variant details". A Stock out
+    variant with no stock rows (older stock) keeps its "Withdraw" button on the row.
 - **Accounting sheet** (`AccountingSheet.vue`) looks like a spreadsheet: grey column letters and row numbers, a cell-reference bar, and an accent outline on the selected cell.
   - Bad cells get a red tint and a red corner mark; a cell whose column was missing from the file is hatched.
   - Keys: arrows (mirrored in Arabic), Tab, Enter or F2 to edit, Escape to cancel, Delete to clear.
-- **Long lists inside a card** use `MiniPager`: a product's variants (5 a page) and a variant's stock rows (5 a page), from `useStockRows()`.
+- **Long lists inside a card** use `MiniPager`: a product's variants (5 a page), from `useStockRows()`.
 - **Two languages per product:** Add/Edit product asks for an English and an Arabic title, and an Arabic and an English
   description for the product and for each variant (Arabic inputs are `dir="rtl"`, English `dir="ltr"`). The brand is optional.
   Typing a product description copies it, as it is typed, to the variants that still show the product's text in that language;

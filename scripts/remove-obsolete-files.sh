@@ -19,6 +19,17 @@ OBSOLETE=(
   backend/tests/test_modelscope_image_generation.py               # tests of the removed ModelScope provider
   backend/tests/test_civitai_image_generation.py                  # tests of the removed Civitai provider
   app/pages/admin/addInventory.vue                                # renamed: productInventory.vue (the old address redirects)
+  # Unused code (nothing imports it):
+  backend/app/db/migrations.py                                    # old start-up schema upgrades, replaced by Alembic
+  backend/app/agents/product_graphOld.py                          # old copies of current modules
+  backend/app/services/dev_assistantOld.py
+  backend/app/services/product_commandOld.py
+  backend/app/services/speech_transcriptionOld.py
+  backend/app/services/sell_commands.py                           # chat "sell" command parser, never wired up
+  backend/app/ai/models.py                                        # provider protocols nothing implemented against
+  backend/app/ai/providers/image_prompts.py                       # prompts of a removed image provider
+  app/components/MediaAttachmentPlayer.vue                        # chat player replaced (Video.js loads from a plugin)
+  app/components/common/EntityAutocomplete2.vue                   # old copy of EntityAutocomplete.vue
 )
 
 found=()

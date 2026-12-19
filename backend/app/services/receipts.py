@@ -17,7 +17,7 @@ The caller owns the transaction.
 """
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
@@ -113,6 +113,17 @@ async def take_from_row(db: AsyncSession, prop: ProductProp, receipt_id, units: 
     return row
 
 
+def _stock_in_price(value) -> Decimal:
+    """A stock-in's unit price: the one price that may be negative (a credit); it must still fit NUMERIC(12,2)."""
+    try:
+        amount = Decimal(str(value)).quantize(Decimal("0.01"))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise ValueError("Batch price must be a valid money amount.") from exc
+    if not amount.is_finite() or abs(amount) > Decimal("9999999999.99"):
+        raise ValueError("Batch price must be a valid money amount.")
+    return amount
+
+
 async def receive_variant_stock(
     db: AsyncSession, product_id, prop_id, *, merchant_id, quantity, unit_price=None, note: str | None = None, actor_user_id=None,
 ) -> dict:
@@ -135,7 +146,7 @@ async def receive_variant_stock(
     sku, merchant = found
     if isinstance(quantity, bool) or not isinstance(quantity, int) or not 0 < quantity <= _MAX_INT:
         raise ValueError("Stock-in quantity must be a positive whole number.")
-    price = validate_price(prop.price if unit_price is None else unit_price)
+    price = validate_price(prop.price) if unit_price is None else _stock_in_price(unit_price)
     check_quantity_range(await product_total_quantity(db, product.id) + quantity)
 
     before = int(prop.quantity or 0)
@@ -175,6 +186,7 @@ def receipt_dict(row: StockReceipt, *, photo_url: str | None, actor_email: str |
         "currency": row.currency,
         "color_name": pick("color_name", row.color_name),
         "color_hex": pick("color_hex", row.color_hex),
+        "style": live.get("style"), "size": live.get("size"),  # the variant's, beside its colour
         "description_ar": live.get("description_ar"),
         "description_en": live.get("description_en"),
         "remaining_quantity": int(row.remaining_quantity or 0),
@@ -240,6 +252,7 @@ async def list_receipts(
             "product_name": product.name if product else None, "brand": product.brand if product else None,
             "merchant_name": merchant_name, "color_name": prop.color_name if prop else None,
             "color_hex": prop.color_hex if prop else None,
+            "style": prop.style if prop else None, "size": prop.size if prop else None,
             "description_ar": prop.description_ar if prop else None, "description_en": prop.description_en if prop else None,
             "variant_quantity": int(prop.quantity or 0) if prop else None,
         }

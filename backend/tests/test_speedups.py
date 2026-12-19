@@ -27,7 +27,7 @@ def _source(name: str):
 
 
 def test_status_reports_every_kernel():
-    assert set(compiled_status()) == {"stock_aggregation", "text", "accounting"}
+    assert set(compiled_status()) == {"stock_aggregation", "text", "accounting", "store_pages"}
 
 
 def test_text_kernel_matches_source_and_rules():
@@ -294,3 +294,24 @@ def test_accounting_calc_matches_source():
             results.append((sales, excluded, counts, {key: dict(value) for key, value in totals.items()}))
         assert results[0] == results[1]
         assert sum(results[0][2].values()) + len(results[0][0]) == len(rows)
+
+
+def test_store_pages_kernel_matches_source():
+    """The importer's page scans (end of a JSON blob, photo addresses without repeats) and photo comparison behave the
+    same compiled."""
+    from app.speedups import store_pages
+
+    pure = _source("store_pages")
+    page = 'x = {"a": "}\\" ]", "b": [1, {"c": "{"}]} tail [1, [2]] {"open": '
+    for module in (store_pages, pure):
+        assert module.json_end(page, 4, 10_000) == page.index(" tail")
+        assert module.json_end(page, page.index("[1, [2]]"), 10_000) == page.index(" {\"open")
+        assert module.json_end(page, page.index('{"open'), 10_000) == -1  # never closes
+        assert module.json_end(page, 0, 10_000) == -1  # does not open a blob
+        assert module.json_end(page, 4, 5) == -1  # past the limit
+        assert module.unique_values(["a", "", "b", "a", None, "c"], -1) == ["a", "b", "c"]
+        assert module.unique_values(["a", "b", "c"], 2) == ["a", "b"]
+        assert module.picture_distance(bytes([0, 10, 255]), bytes([5, 0, 250])) == 20  # how far apart two small pictures are
+        assert module.picture_distance(bytes(768), bytes([255]) * 768) == 255 * 768
+    big = "[" + ",".join(f'{{"hiRes": "https://m.media-amazon.com/images/I/{n}.jpg"}}' for n in range(3000)) + "]"
+    assert store_pages.json_end(big, 0, len(big)) == pure.json_end(big, 0, len(big)) == len(big)

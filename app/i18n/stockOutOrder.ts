@@ -1,14 +1,11 @@
 /** Prepare to stock-out (تحرير الطلبية للصرف), merged into messages.ts. Arabic follows the app's Egyptian Arabic. */
 export const stockOutOrderMessages: Record<'ar' | 'en', Record<string, string>> = {
   ar: {
-    orderButton: 'تحرير الطلبية (للصرف)',
     orderTitle: 'تحرير الطلبية (للصرف)',
-    orderNothing: 'مفيش مخزون متاح للصرف في المنتج ده.',
-    orderLead: 'اختار الأنواع اللي هتصرفها، واكتب كمية كل نوع ودوس ✓ عشان تحفظها.',
+    orderLead: 'دي الأنواع اللي حددتها وفيها مخزون. اكتب كمية كل نوع ودوس ✓ عشان تحفظها، أو شيل العلامة من اللي مش هتصرفه.',
     orderTo: 'الصرف لـ',
     orderToHint: 'التاجر اللي هيستلم الطلبية. لازم تختاره عشان تصرف، والتصدير بيشتغل من غيره.',
-    orderVariants: 'الأنواع اللي فيها مخزون',
-    orderNoVariants: 'مفيش أنواع فيها مخزون متاح للصرف.',
+    orderVariants: 'الأنواع المحددة',
     orderAvailable: 'متاح {count}',
     orderQuantity: 'الكمية',
     orderQuantityHint: 'من 1 لـ {max}',
@@ -36,14 +33,11 @@ export const stockOutOrderMessages: Record<'ar' | 'en', Record<string, string>> 
     orderPlanFailed: 'معرفناش نحسب الأسعار.',
   },
   en: {
-    orderButton: 'Prepare to stock-out',
     orderTitle: 'Prepare to stock-out',
-    orderNothing: 'This product has no stock to stock out.',
-    orderLead: 'Choose the variants to stock out, type a quantity for each and press ✓ to save it.',
+    orderLead: 'These are the selected variants with stock. Type a quantity for each and press ✓ to save it, or untick the ones you won’t stock out.',
     orderTo: 'Stock out to',
     orderToHint: 'The merchant receiving the order. Needed to stock out; exporting works without it.',
-    orderVariants: 'Variants in stock',
-    orderNoVariants: 'No variant has stock to stock out.',
+    orderVariants: 'Selected variants',
     orderAvailable: '{count} available',
     orderQuantity: 'Quantity',
     orderQuantityHint: '1 to {max}',

@@ -7,6 +7,12 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
 import { LIVE, signIn, skipUnlessLive } from './helpers/live'
 
+/** A variant's descriptions are folded: open them (once) to read or type them. */
+async function openDescriptions(page: Page) {
+  const fold = page.getByRole('dialog').getByRole('button', { name: /^Descriptions \(Arabic and English\)/ })
+  if (await fold.getAttribute('aria-expanded') === 'false') await fold.click()
+}
+
 skipUnlessLive()
 test.describe.configure({ mode: 'serial' })
 
@@ -28,12 +34,12 @@ async function amazonDealer(page: Page) {
 async function answerImports(page: Page, merchant: { id: string; name: string }) {
   const listing = {
     source: 'amazon', merchant_name: 'Amazon', url: 'https://www.amazon.eg/dp/B0H8QVNW89', merchant: { ...merchant, merchant_type: 'dealer', is_active: true },
-    name: productName, name_ar: null, brand: 'Homely', description_en: '• 24 compartments\n• Foldable fabric\n\nA fabric drawer organizer.', description_ar: null,
+    name: productName, name_ar: null, brand: 'Homely', category: 'Storage Boxes', description_en: '• 24 compartments\n• Foldable fabric\n\nA fabric drawer organizer.', description_ar: null,
     photos: ['https://m.media-amazon.com/images/I/beige1.jpg', 'https://m.media-amazon.com/images/I/beige2.jpg'], videos: ['https://m.media-amazon.com/images/S/clip.mp4'],
     skipped: ['name_ar', 'description_ar', 'quantity', 'color'], notes: ['sku_generated'],
     variants: [
       { sku: `B0H8-${stamp}`, sku_generated: false, color_name: 'Beige', color_name_ar: 'بيج', color_hex: '#D9C3A0', options: null, options_ar: null, price: '299.00', quantity: 3,
-        photos: ['https://m.media-amazon.com/images/I/beige1.jpg'], videos: ['https://m.media-amazon.com/images/S/clip.mp4'] },
+        photos: ['https://m.media-amazon.com/images/I/beige1.jpg', 'https://m.media-amazon.com/images/I/beige2.jpg'], videos: ['https://m.media-amazon.com/images/S/clip.mp4'] },
       { sku: `AMZ-${stamp}`, sku_generated: true, color_name: 'Mist Blue', color_name_ar: null, color_hex: null, options: null, options_ar: null, price: '349.50', quantity: null,
         photos: ['https://m.media-amazon.com/images/I/grey1.jpg', 'https://m.media-amazon.com/images/I/missing.jpg'], videos: [] },
     ],
@@ -93,17 +99,20 @@ test('a store link opens Add product filled in; the product is created only when
   await expect(dialog.getByLabel('Title (English) *')).toHaveValue(productName)
   await expect(dialog.getByLabel('Brand (optional)')).toHaveValue('Homely')
   await expect(dialog.getByLabel('Title (Arabic) *')).toHaveAttribute('aria-invalid', 'true') // what the store did not show is marked
-  await expect(dialog.locator('.inv-grid .mp-item')).toHaveCount(2)
   await dialog.getByLabel('Title (Arabic) *').fill('صندوق تخزين ٢٤ جيب')
   await dialog.getByLabel('Description (Arabic) *').fill('منظم أدراج من القماش')
 
   await dialog.getByRole('tab', { name: 'Variant 1' }).click()
+  // Each variant has its own photos only (the store's product gallery is not added to the first tab).
+  await expect(dialog.locator('.inv-variant .mp-item')).toHaveCount(2)
   await expect(dialog.getByLabel(/^Price/)).toHaveValue('299.00')
   await expect(dialog.getByLabel('Quantity *')).toHaveValue('3')
   await expect(dialog.locator('input[type="color"]')).toHaveValue('#d9c3a0')
   await expect(dialog.locator('.inv-color-copy input')).toHaveValue('بيج')
   await expect(dialog.locator('.inv-sku-list')).toContainText(`B0H8-${stamp}`)
   await expect(dialog.locator('.inv-sku-list')).toContainText('Amazon')
+  await expect(dialog.getByRole('button', { name: /^Descriptions \(Arabic and English\)/ })).toContainText('Same as the product’s description')
+  await openDescriptions(page)
   await expect(dialog.getByLabel('Description (Arabic) *')).toHaveValue('منظم أدراج من القماش') // follows the product
 
   await dialog.getByRole('tab', { name: 'Variant 2' }).click()
@@ -112,11 +121,9 @@ test('a store link opens Add product filled in; the product is created only when
   await dialog.locator('input[type="color"]').fill('#7fa7c9')
   await expect(dialog.locator('.inv-color-copy input')).toHaveValue('Mist Blue') // the store's name stays
 
-  // The store has no category for us: the person chooses one before adding.
-  await dialog.getByRole('button', { name: 'Add product' }).click()
-  await expect(dialog.locator('.inv-category')).toHaveClass(/invalid/)
-  await dialog.getByLabel('Category *').fill('Home storage')
-  await page.getByRole('option', { name: /Home storage/ }).first().click()
+  // The store's category (its breadcrumb) fills the Category.
+  await dialog.getByRole('tab', { name: 'Product' }).click()
+  await expect(dialog.getByLabel('Category *')).toHaveValue('Storage Boxes')
   await dialog.getByRole('button', { name: 'Add product' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.getByRole('button', { name: productName, exact: true })).toBeVisible({ timeout: 30_000 }) // saved in the background, then listed

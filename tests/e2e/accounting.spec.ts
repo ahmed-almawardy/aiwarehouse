@@ -27,7 +27,6 @@ async function createProduct(page: Page) {
   const response = await page.request.post(`${API}/api/v1/products/inventory`, {
     multipart: {
       payload: JSON.stringify(payload),
-      product_photos: { name: 'p.png', mimeType: 'image/png', buffer: PNG },
       variant_photos: { name: 'v.png', mimeType: 'image/png', buffer: PNG },
     },
   })

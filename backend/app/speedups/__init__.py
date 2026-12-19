@@ -22,7 +22,7 @@ import warnings
 from importlib import import_module
 from pathlib import Path
 
-KERNELS = ("stock_aggregation", "text", "accounting")
+KERNELS = ("stock_aggregation", "text", "accounting", "store_pages")
 _HERE = Path(__file__).resolve().parent
 
 

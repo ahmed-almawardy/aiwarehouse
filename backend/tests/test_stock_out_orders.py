@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from openpyxl import load_workbook
 
-from tests.test_add_inventory import _payload, _post, _variant, needs_db, world  # noqa: F401  (fixture)
+from tests.test_add_inventory import _jpeg, _payload, _post, _variant, needs_db, world  # noqa: F401  (fixture)
 from tests.test_stock_rows import _rows, _stock_in
 
 
@@ -79,7 +79,7 @@ async def test_stock_out_withdraws_each_stock_row_at_its_price_in_one_go(world):
 
 @needs_db
 async def test_the_order_exports_as_excel_and_pdf_named_after_the_product(world):
-    product_id, (first, second), tag = await _product(world)
+    product_id, (first, _second), tag = await _product(world)
     await _stock_in(world, product_id, first, 4, price="120.00")
     body = {"items": [{"product_prop_id": first, "quantity": 5}]}
     sheet = await world.client.post(f"/api/v1/products/{product_id}/stock-out-order/export",
@@ -89,8 +89,12 @@ async def test_the_order_exports_as_excel_and_pdf_named_after_the_product(world)
     book = load_workbook(io.BytesIO(sheet.content)).active
     rows = [row for row in book.iter_rows(values_only=True)]
     assert rows[0][0] == "تحرير الطلبية (للصرف)"
-    table = [row for row in rows if row and row[4] in (3, 2)]
-    assert [(row[4], row[5]) for row in table] == [(3, 100.0), (2, 120.0)]
+    header = next(row for row in rows if row and row[0] == "#")
+    assert list(header) == ["#", "الصورة", "المنتج", "النوع", "كود التاجر", "FN SKU", "الكمية", "تاريخ الاستلام"]  # no prices
+    table = [row for row in rows if row and row[6] in (3, 2) and row[0] != "#"]
+    assert [row[6] for row in table] == [3, 2] and table[0][2] == "جالاكسي S26" and table[1][3] == "(تكملة)"
+    assert not any(isinstance(cell, float) for row in rows for cell in row)  # no unit price or total anywhere
+    assert rows[-3][6] == 5 or any(row and row[2] == "الإجمالي" and row[6] == 5 for row in rows)  # the total quantity
     # The variant's photo, once (not on the split's second row), small: at most 56 px.
     assert len(book._images) == 1 and max(book._images[0].width, book._images[0].height) <= 56
     assert any(row and row[0] and "الأقدم" in str(row[0]) for row in rows)  # the split is explained
@@ -99,3 +103,109 @@ async def test_the_order_exports_as_excel_and_pdf_named_after_the_product(world)
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF") and pdf.headers["content-type"] == "application/pdf"
     assert b"/Subtype /Image" in pdf.content  # the variant's photo
     assert unquote(pdf.headers["content-disposition"].split("''")[-1]) == f"Order {tag}.pdf"
+
+
+@needs_db
+async def test_variants_of_several_products_make_one_order_and_one_stock_out(world):
+    """Reports & tools: variants selected on Product inventory may come from several products."""
+    first_product, (_first, second), tag = await _product(world)
+    other = await _post(world, _payload(_variant(world.noon.id, f"ORD-C-{tag}", quantity=6, price="50.00", style="Slim",
+                                                 size="XL", fn_sku=f"X00{tag}"), name=f"Other {tag}", fn_sku="X00PRODUCT"))
+    assert other.status_code == 201, other.text
+    other_product = other.json()["product"]
+    third = other_product["product_props"][0]["id"]
+    assert other_product["fn_sku"] == "X00PRODUCT"
+    assert (other_product["product_props"][0]["style"], other_product["product_props"][0]["size"]) == ("Slim", "XL")
+    body = {"items": [{"product_prop_id": second, "quantity": 2}, {"product_prop_id": third, "quantity": 4}],
+            "merchant_id": str(world.amazon.id)}
+    plan = (await world.client.post("/api/v1/stock-out-orders/plan", json=body)).json()
+    assert plan["product_count"] == 2 and plan["product_name"] is None
+    assert [line["product_name"] for line in plan["lines"]] == [f"Order {tag}", f"Other {tag}"]
+    assert plan["lines"][1]["variant"] == "أسود · Slim · XL" and plan["lines"][1]["fn_sku"] == f"X00{tag}"
+    assert plan["lines"][0]["fn_sku"] is None  # neither the variant nor its product has one
+
+    sheet = await world.client.post("/api/v1/stock-out-orders/export", params={"format": "xlsx", "lang": "en"}, json=body)
+    assert sheet.status_code == 200, sheet.text
+    assert unquote(sheet.headers["content-disposition"].split("''")[-1]).startswith("Stock-out order ")
+    rows = [row for row in load_workbook(io.BytesIO(sheet.content)).active.iter_rows(values_only=True)]
+    assert ("Products: 2",) == rows[1][:1]
+    assert [(row[2], row[5], row[6]) for row in rows if row and row[0] in (1, 2)] == [(f"Order {tag}", "—", 2), (f"Other {tag}", f"X00{tag}", 4)]
+    pdf = await world.client.post("/api/v1/stock-out-orders/export", params={"format": "pdf", "lang": "ar"}, json=body)
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+
+    done = await world.client.post("/api/v1/stock-out-orders", json=body)
+    assert done.status_code == 201, done.text
+    result = done.json()
+    assert {product["id"] for product in result["products"]} == {first_product, other_product["id"]}
+    left = {prop["id"]: prop["unassigned_quantity"] for product in result["products"] for prop in product["product_props"]}
+    assert (left[second], left[third]) == (3, 2)
+    foreign = await world.client.post(f"/api/v1/products/{first_product}/stock-out-order/plan", json=body)
+    assert foreign.status_code == 404  # the per-product address still refuses another product's variant
+
+
+@needs_db
+async def test_style_size_and_fn_sku_are_optional_and_editable(world):
+    product_id, (first, _second), _tag = await _product(world)
+    edited = await world.client.patch(f"/api/v1/products/{product_id}/props/{first}", json={"style": "  Round  neck ", "size": "M", "fn_sku": "X001"})
+    assert edited.status_code == 200, edited.text
+    prop = edited.json()["product_prop"]
+    assert (prop["style"], prop["size"], prop["fn_sku"]) == ("Round neck", "M", "X001")
+    cleared = (await world.client.patch(f"/api/v1/products/{product_id}/props/{first}", json={"style": "", "size": None})).json()["product_prop"]
+    assert (cleared["style"], cleared["size"], cleared["fn_sku"]) == (None, None, "X001")  # FN SKU left out: unchanged
+    product = (await world.client.patch(f"/api/v1/products/{product_id}", json={"fn_sku": " X00P "})).json()["product"]
+    assert product["fn_sku"] == "X00P"
+    assert (await world.client.patch(f"/api/v1/products/{product_id}", json={"fn_sku": ""})).json()["product"]["fn_sku"] is None
+
+
+@needs_db
+async def test_barcode_labels_are_a_printable_pdf_with_each_variants_barcode_and_photo(world):
+    tag = uuid4().hex[:6]
+    created = await _post(world, _payload(_variant(world.noon.id, f"LBL-A-{tag}"), _variant(world.noon.id, f"LBL-B-{tag}", color_name="Red", color_hex="#ff0000"),
+                                          name=f"Labels {tag}"), variant_photos=[_jpeg((20, 20, 20)), _jpeg((220, 30, 30))])
+    assert created.status_code == 201, created.text
+    first, second = (prop["id"] for prop in created.json()["product"]["product_props"])
+    labels = await world.client.post("/api/v1/barcode-labels", params={"lang": "ar"}, json={"product_prop_ids": [first, second]})
+    assert labels.status_code == 200, labels.text
+    assert labels.headers["content-type"] == "application/pdf" and labels.content.startswith(b"%PDF")
+    assert labels.content.count(b"/Subtype /Image") == 2  # each variant's main photo, beside its barcode
+    assert unquote(labels.headers["content-disposition"].split("''")[-1]).startswith("باركود ")
+    missing = await world.client.post("/api/v1/barcode-labels", json={"product_prop_ids": [str(uuid4())]})
+    assert missing.status_code == 404
+    assert (await world.client.post("/api/v1/barcode-labels", json={"product_prop_ids": []})).status_code == 422
+
+
+@needs_db
+async def test_style_and_size_name_the_variant_in_every_list_and_survive_a_restock(world):
+    """With sizes, a colour alone no longer tells variants apart: the lists give the style and size too."""
+    tag = uuid4().hex[:6]
+    created = await _post(world, _payload(_variant(world.noon.id, f"STY-{tag}", quantity=4, price="50.00", style="Slim", size="XL", fn_sku=f"X0{tag}", set_of=2),
+                                          name=f"Styled {tag}"))
+    assert created.status_code == 201, created.text
+    product = created.json()["product"]
+    prop_id = product["product_props"][0]["id"]
+    variants = (await world.client.get("/api/v1/admin/variants", params={"search": f"Styled {tag}"})).json()["items"]
+    assert [(row["style"], row["size"]) for row in variants] == [("Slim", "XL")]
+    receipts = (await world.client.get("/api/v1/admin/receipts", params={"product_prop_id": prop_id})).json()["items"]
+    assert {(row["style"], row["size"]) for row in receipts} == {("Slim", "XL")}
+    withdrawn = await world.client.post(f"/api/v1/products/{product['id']}/props/{prop_id}/withdraw", json={"merchant_id": str(world.noon.id), "quantity": 1})
+    assert withdrawn.status_code == 201, withdrawn.text
+    withdrawals = (await world.client.get("/api/v1/admin/withdrawals", params={"search": f"Styled {tag}"})).json()["items"]
+    assert [(row["style"], row["size"]) for row in withdrawals] == [("Slim", "XL")]
+    copied = await world.client.post(f"/api/v1/products/{product['id']}/props/copy", json={"items": [{"source_product_prop_id": prop_id, "quantity": 3, "price": "55.00"}]})
+    assert copied.status_code == 201, copied.text
+    copy = next(prop for prop in copied.json()["product"]["product_props"] if prop["id"] != prop_id)
+    assert (copy["style"], copy["size"], copy["fn_sku"], copy["set_of"]) == ("Slim", "XL", f"X0{tag}", 2)  # the same variant restocked
+
+
+@needs_db
+async def test_the_products_page_gives_admin_and_dev_what_reports_and_tools_need(world):
+    """The Products page's rows carry each variant's units available and merchant SKUs for Admin / Dev (Reports & tools),
+    and not for read-only accounts."""
+    _product_id, (first, _second), tag = await _product(world)
+    await world.client.post(f"/api/v1/products/{_product_id}/props/{first}/withdraw", json={"merchant_id": str(world.noon.id), "quantity": 1})
+    rows = {row["id"]: row for row in (await world.client.get("/api/v1/admin/variants", params={"search": f"Order {tag}"})).json()["items"]}
+    assert (rows[first]["quantity"], rows[first]["unassigned_quantity"]) == (2, 2)
+    assert [entry["sku"] for entry in rows[first]["merchant_skus"]] == [f"ORD-A-{tag}"]
+    world.user.role = "normal"
+    rows = (await world.client.get("/api/v1/admin/variants", params={"search": f"Order {tag}"})).json()["items"]
+    assert rows and all("merchant_skus" not in row and "unassigned_quantity" not in row for row in rows)

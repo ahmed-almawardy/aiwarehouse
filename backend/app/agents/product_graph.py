@@ -617,10 +617,6 @@ async def load_memory(state: AgentState, runtime: Runtime[AgentContext]):
     return {"memory_context": [value for value in values if value]}
 
 
-async def route_start(state: AgentState) -> dict:
-    return {}
-
-
 async def barcode_lookup(state: AgentState):
     barcode = (state.get("barcode") or state.get("decoded_barcode") or "").strip()
     if not barcode:

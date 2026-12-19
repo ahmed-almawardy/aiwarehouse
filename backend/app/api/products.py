@@ -28,11 +28,11 @@ from app.services.catalog import (
     get_product_by_barcode, index_product_images, product_load_options, serialize_product, serialize_product_priced,
     serialize_products_priced, set_audit_actor,
 )
-from app.services.inventory import allocate_unassigned_stock, create_product_prop_batch, update_product_prop_fields
+from app.services.inventory import allocate_unassigned_stock, create_product_prop_batch, optional_text, update_product_prop_fields
 from app.services.product_aggregates import product_total_quantity
 from app.services.product_identity import DuplicateProductError, ensure_new_product_identity, find_same_product
-from app.services.media import add_media, media_dict, store_photo, store_video
-from app.services.storage import save_upload, public_media_url, copy_into_product_media
+from app.services.media import add_media, media_dict, store_photo, store_video, sync_product_cover
+from app.services.storage import save_upload, public_media_url
 from app.services.background_jobs import enqueue_job
 from app.services.field_errors import FieldValueError, value_error_detail
 from app.services.vector_search import search_image
@@ -277,16 +277,15 @@ async def _store_photo(upload: UploadFile, product_id: UUID, name: str, saved: l
 @router.post("/inventory", status_code=201)
 async def create_inventory_product(
     payload: str = Form(..., description="InventoryProductIn as JSON"),
-    product_photos: list[UploadFile] = File(...),
     variant_photos: list[UploadFile] = File(...),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_admin_or_dev),
 ):
     """Add Inventory: one product, its variants, each variant's merchant SKUs and every photo, in one transaction.
 
-    ``product_photos`` holds ``photo_count`` photos. ``variant_photos`` holds every variant's photos in order, variant
-    after variant, each variant taking its own ``photo_count`` of them. Every product and every variant needs at
-    least one photo. Videos are optional and are uploaded afterwards, one request each (``POST .../videos``), so a
+    ``variant_photos`` holds every variant's photos in order, variant after variant, each variant taking its own
+    ``photo_count`` of them; every variant needs at least one. The product has no photos of its own: its photo is the
+    first photo of its first variant (``sync_product_cover``). Videos are optional and are uploaded afterwards, one request each (``POST .../videos``), so a
     request never grows past the proxy's body limit. Variant quantities stay unassigned (no merchant balance) until a
     stock action allocates them, like every other creation path; every variant gets its own barcode.
     """
@@ -294,8 +293,6 @@ async def create_inventory_product(
         data = InventoryProductIn.model_validate_json(payload)
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=exc.errors(include_url=False, include_context=False)) from exc
-    if len(product_photos) != data.photo_count:
-        raise HTTPException(status_code=422, detail="The product needs at least one photo.")
     if len(variant_photos) != sum(variant.photo_count for variant in data.variants):
         raise HTTPException(status_code=422, detail="Every variant needs at least one photo.")
     await _reject_duplicate(db, data.name, data.brand)
@@ -307,7 +304,7 @@ async def create_inventory_product(
 
     await set_audit_actor(db, str(user.id))
     product = Product(
-        name=data.name, name_ar=data.name_ar, brand=data.brand, category=category,
+        name=data.name, name_ar=data.name_ar, brand=data.brand, category=category, fn_sku=optional_text(data.fn_sku),
         description_ar=data.description_ar, description_en=data.description_en,
         status=initial_product_status(sum(variant.quantity for variant in data.variants)),
     )
@@ -316,13 +313,20 @@ async def create_inventory_product(
     created_props: list[ProductProp] = []
     try:
         await db.flush()
-        for number, photo in enumerate(product_photos, start=1):  # the first one is the product's main photo
-            name = "original.jpg" if number == 1 else f"photo-{uuid4().hex}.jpg"
-            stored = await _store_photo(photo, product.id, name, saved)
-            db.add(ProductImage(
-                product_id=product.id, image_path=str(stored), image_type="original",
-                variant="original" if number == 1 else f"photo-{number:02d}",
-            ))
+        # Every variant photo is checked and re-encoded first, several at a time (in worker threads), in order; then the
+        # variants are created with their photos.
+        owners = [index for index, variant in enumerate(data.variants, start=1) for _ in range(variant.photo_count)]
+        limiter = asyncio.Semaphore(4)
+
+        async def keep(upload: UploadFile, index: int) -> Path:
+            async with limiter:
+                return await _store_photo(upload, product.id, f"variant-{index}-{uuid4().hex}.jpg", saved)
+
+        outcomes = await asyncio.gather(*(keep(upload, index) for upload, index in zip(variant_photos, owners)), return_exceptions=True)
+        failed = next((outcome for outcome in outcomes if isinstance(outcome, BaseException)), None)
+        if failed is not None:
+            raise failed
+        stored_photos = iter(outcomes)
         offset = 0
         for index, variant in enumerate(data.variants, start=1):
             prop = await create_product_prop_batch(
@@ -330,14 +334,15 @@ async def create_inventory_product(
                 color_name=variant.color_name, color_hex=variant.color_hex, currency=variant.currency,
                 description_ar=variant.description_ar, description_en=variant.description_en,
                 merchant_skus=[(entry.merchant_id, entry.sku) for entry in variant.merchant_skus],
+                set_of=variant.set_of, style=variant.style, size=variant.size, fn_sku=variant.fn_sku,
                 actor_user_id=str(user.id), movement_type="initial_batch",
                 note=f"Variant {index} created from the Add Inventory form.",
             )
-            for photo in variant_photos[offset:offset + variant.photo_count]:
-                stored = await _store_photo(photo, product.id, f"variant-{index}-{uuid4().hex}.jpg", saved)
-                await add_media(db, product.id, prop, kind="photo", path=stored, actor_user_id=user.id)
+            for _ in range(variant.photo_count):
+                await add_media(db, product.id, prop, kind="photo", path=next(stored_photos), actor_user_id=user.id)
             offset += variant.photo_count
             created_props.append(prop)
+        await sync_product_cover(db, product.id)  # the product's photo: the first variant's first photo
         await _assign_primary_barcode(db, product, None, None)
         await db.commit()
     except Exception as exc:
@@ -434,6 +439,8 @@ async def update_product(
     for field, value in changes.items():
         if field == "category":
             product.category = value
+        if field == "fn_sku":
+            product.fn_sku = optional_text(value)
         if field in {"name", "name_ar", "brand", "description_ar", "description_en", "status"}:
             if field in {"brand", "name_ar", "description_ar", "description_en"} and isinstance(value, str):
                 value = value.strip() or None
@@ -562,6 +569,7 @@ async def add_product_prop(
             movement_type="batch_created",
             description_ar=payload.description_ar, description_en=payload.description_en,
             merchant_skus=[(entry.merchant_id, entry.sku) for entry in payload.merchant_skus],
+            set_of=payload.set_of, style=payload.style, size=payload.size, fn_sku=payload.fn_sku,
         )
         await db.commit()
         await db.refresh(prop)
@@ -779,6 +787,7 @@ async def add_product_prop_image(
     try:
         destination = await _store_photo(file, product.id, f"batch-{prop.id}-{uuid4().hex}.jpg", saved)
         media = await add_media(db, product.id, prop, kind="photo", path=destination, actor_user_id=user.id)
+        cover_id = await sync_product_cover(db, product.id)  # a first photo of the first variant becomes the product's
         await set_audit_actor(db, str(user.id))
         await db.commit()
     except Exception as exc:
@@ -786,6 +795,8 @@ async def add_product_prop_image(
         for item in saved:
             item.unlink(missing_ok=True)
         raise _upload_error(exc) from exc
+    if cover_id:
+        await index_product_images(db, await _load_product(db, product_id), image_ids=[cover_id], actor_user_id=user.id)
     return {
         "product_id": str(product.id),
         "product_prop_id": str(prop.id),
@@ -830,14 +841,15 @@ async def delete_product_media_item(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_admin_or_dev),
 ):
-    """Remove one video of a product or one photo/video of a variant. A variant's last photo cannot be removed."""
+    """Remove one video of a product or one photo/video of a variant. A variant's last own photo cannot be removed
+    (AI-generated ones can); removing the product's photo moves it to the next photo of the first variant."""
     row = await db.scalar(select(ProductMedia).where(ProductMedia.id == media_id, ProductMedia.product_id == product_id))
     if row is None:
         raise HTTPException(status_code=404, detail="Media not found")
     prop = await db.get(ProductProp, row.product_prop_id) if row.product_prop_id else None
-    if row.kind == "photo":
+    if row.kind == "photo" and not row.is_generated:
         photos = (await db.scalars(select(ProductMedia).where(
-            ProductMedia.product_prop_id == row.product_prop_id, ProductMedia.kind == "photo",
+            ProductMedia.product_prop_id == row.product_prop_id, ProductMedia.kind == "photo", ProductMedia.is_generated.is_(False),
         ).order_by(ProductMedia.position, ProductMedia.created_at))).all()
         if len(photos) <= 1:
             raise HTTPException(status_code=422, detail=value_error_detail(FieldValueError(
@@ -848,9 +860,13 @@ async def delete_product_media_item(
     path = Path(row.file_path)
     await set_audit_actor(db, str(user.id))
     await db.delete(row)
+    await db.flush()
+    cover_id = await sync_product_cover(db, product_id)
     await db.commit()
     if _inside_product_media(path, product_id):
         path.unlink(missing_ok=True)
+    if cover_id:
+        await index_product_images(db, await _load_product(db, str(product_id)), image_ids=[cover_id], actor_user_id=user.id)
     return None
 
 

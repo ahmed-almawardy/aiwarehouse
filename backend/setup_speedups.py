@@ -16,7 +16,7 @@ from pathlib import Path
 from setuptools import Command, setup
 
 ROOT = Path(__file__).resolve().parent
-KERNELS = ["app/speedups/stock_aggregation.py", "app/speedups/text.py", "app/speedups/accounting.py"]
+KERNELS = ["app/speedups/stock_aggregation.py", "app/speedups/text.py", "app/speedups/accounting.py", "app/speedups/store_pages.py"]
 
 
 class CleanSpeedups(Command):

@@ -21,6 +21,10 @@ class ProductPropCreate(BaseModel):
     description_ar: str | None = Field(default=None, max_length=5000)
     description_en: str | None = Field(default=None, max_length=5000)
     merchant_skus: list[MerchantSkuIn] = Field(default_factory=list, max_length=50)
+    set_of: int | None = Field(default=None, gt=0, le=1_000_000)  # optional "Set of" (pieces per unit)
+    style: str | None = Field(default=None, max_length=80)  # optional, beside the colour
+    size: str | None = Field(default=None, max_length=40)
+    fn_sku: str | None = Field(default=None, max_length=40)  # Amazon's fulfilment code
 
 
 class ProductPropUpdate(BaseModel):
@@ -35,6 +39,11 @@ class ProductPropUpdate(BaseModel):
     description_en: str | None = Field(default=None, min_length=1, max_length=5000)
     # When given, replaces the variant's merchant SKU codes.
     merchant_skus: list[MerchantSkuIn] | None = Field(default=None, max_length=50)
+    # Sent: the new "Set of"; sent as null: cleared. The same for style, size and FN SKU (empty clears too).
+    set_of: int | None = Field(default=None, gt=0, le=1_000_000)
+    style: str | None = Field(default=None, max_length=80)  # optional, beside the colour
+    size: str | None = Field(default=None, max_length=40)
+    fn_sku: str | None = Field(default=None, max_length=40)  # Amazon's fulfilment code
 
 
 class ProductBatchCreate(BaseModel):
@@ -77,8 +86,9 @@ class StockInRequest(BaseModel):
     """Add stock to one variant, received from one of the variant's merchants."""
     merchant_id: UUID
     quantity: int = Field(gt=0, le=2_147_483_647)
-    # Omitted: the variant price. The variant keeps its own price and colour either way.
-    unit_price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    # Omitted: the variant price. The variant keeps its own price and colour either way. The only price that may be
+    # negative (a credit from the merchant).
+    unit_price: Decimal | None = Field(default=None, max_digits=12, decimal_places=2)
     note: str | None = Field(default=None, max_length=1000)
 
 
@@ -97,10 +107,6 @@ class ProductPropReadBase(BaseModel):
     photo_path: str | None
     created_at: datetime
     updated_at: datetime
-
-
-class ProductPropReadInlined(ProductPropReadBase):
-    ...
 
 
 class ProductPropReadFull(ProductPropReadBase):

@@ -26,7 +26,6 @@ export interface CalcSettings {
   fees: string | null
   date: string | null
 }
-export const CALC_ROLES = ['quantity', 'revenue', 'cost', 'fees', 'date'] as const
 
 /** A column being written: `key` is a local id until the template is saved (then the column id). */
 export interface DraftColumn {

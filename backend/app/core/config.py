@@ -9,17 +9,12 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
 
     app_env: str = "development"
-    api_host: str = "0.0.0.0"
-    api_port: int = 8000
     frontend_origins: str = "http://localhost:8080,http://127.0.0.1:8080"
-    # Legacy Pollinations environment values are accepted for compatibility only;
-    # no active image-generation factory route uses the Pollinations adapter.
     dev_auth_bypass: bool = False
     dev_user_email: str = "developer@aiwarehouse.cod"
     jwt_secret: str = "change-me-before-production"
     admin_session_secret: str = ""
     jwt_algorithm: str = "HS256"
-    jwt_expire_hours: int = 168  # account-wide JWT lifetime: exactly seven days
     session_encryption_key: str = ""
     cookie_secure: bool = False
     cookie_samesite: str = "lax"
@@ -120,7 +115,6 @@ class Settings(BaseSettings):
     # The SQL URI must use a synchronous SQLAlchemy driver (psycopg for PostgreSQL).
     sql_agent_database_url: str = ""
     sql_agent_allowed_tables: str = "products,product_props,product_barcodes,product_images,merchants,product_merchant_stocks,stock_movements"
-    sql_agent_excluded_tables: str = "users,conversations,chat_messages,user_memory_settings"
     sql_agent_max_rows: int = 100
     sql_agent_statement_timeout_ms: int = 10000
     sql_agent_max_iterations: int = 8

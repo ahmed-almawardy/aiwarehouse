@@ -9,6 +9,7 @@ import { ChevronDown, ImageOff, LoaderCircle, PackageMinus, PackageOpen } from '
 import MiniPager from './common/MiniPager.vue'
 import { useAdminApi, type MerchantReceipt } from '~/composables/useAdminApi'
 import { useAppPreferences } from '~/composables/useAppPreferences'
+import { variantLabel } from '~/utils/variantLabel'
 
 const props = defineProps<{
   rows: MerchantReceipt[]; total: number; page: number; pages: number; loading: boolean
@@ -59,7 +60,7 @@ function money(value: string | number, currency = 'EGP') {
             </span>
             <span class="sh-product">
               <strong dir="auto">{{ row.product_name }}</strong>
-              <small><span class="so-color"><i :style="{ backgroundColor: row.color_hex || 'transparent' }" /><bdi>{{ row.color_name || '—' }}</bdi></span><template v-if="row.brand"> · <bdi>{{ row.brand }}</bdi></template></small>
+              <small><span class="so-color"><i :style="{ backgroundColor: row.color_hex || 'transparent' }" /><bdi>{{ variantLabel(row) || '—' }}</bdi></span><template v-if="row.brand"> · <bdi>{{ row.brand }}</bdi></template></small>
             </span>
             <span class="si-stock-date"><time :datetime="row.received_at || undefined">{{ date(row.received_at) }}</time><small v-if="row.received_by" dir="ltr">{{ row.received_by }}</small></span>
             <small class="si-type" :class="row.receipt_type">{{ t(typeLabel[row.receipt_type]) }}</small>

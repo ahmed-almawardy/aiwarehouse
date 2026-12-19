@@ -4,14 +4,21 @@
  * its product and colour, price (with the average price of its stock-ins), quantity, when it was added and who
  * added it. View only, for every role; read-only accounts do not see who added a variant. Products are added and
  * managed on /admin/productInventory.
+ * Admin / Dev tick variants here (a box on each row, one in the header for the whole page; kept while searching and paging)
+ * for Reports & tools (التقارير والأدوات): Prepare to stock-out (StockOutOrderDialog) and Download barcodes (a PDF to print).
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, ImageOff, LoaderCircle, PackageSearch, RefreshCw, Search } from '@lucide/vue'
 import AdminShell from '~/components/AdminShell.vue'
 import LedgerDetailModal, { type LedgerFact } from '~/components/LedgerDetailModal.vue'
-import { useAdminApi, type VariantRow, type VariantsResponse } from '~/composables/useAdminApi'
+import ReportsToolsMenu from '~/components/ReportsToolsMenu.vue'
+import StockOutOrderDialog from '~/components/StockOutOrderDialog.vue'
+import { useAdminApi, type SelectedVariant, type VariantRow, type VariantsResponse } from '~/composables/useAdminApi'
 import { useAppPreferences } from '~/composables/useAppPreferences'
 import { useAutosave } from '~/composables/useAutosave'
+import { useCurrentUser } from '~/composables/useCurrentUser'
+import { canManageInventory } from '~/utils/access'
+import { variantLabel } from '~/utils/variantLabel'
 
 useSeoMeta({
   title: 'Products — AI Warehouse',
@@ -20,6 +27,9 @@ useSeoMeta({
 
 const api = useAdminApi()
 const { t, intlLocale, locale } = useAppPreferences()
+const currentUser = useCurrentUser()
+/** Reports & tools are Admin / Dev only (the API checks it too). */
+const canManage = computed(() => canManageInventory(currentUser.role.value))
 const pageSize = 25
 
 const data = ref<VariantsResponse | null>(null)
@@ -56,10 +66,69 @@ function variantFacts(item: VariantRow): LedgerFact[] {
     { label: t('product'), value: variantTitle(item) },
     { label: t('invBarcode'), value: item.barcode || '—', ltr: true },
     { label: t('color'), value: item.color_name || '—', color: item.color_hex },
+    ...(item.style ? [{ label: t('invStyle'), value: item.style }] : []), ...(item.size ? [{ label: t('invSize'), value: item.size }] : []),
     { label: t('variantQuantity'), value: formatNumber(item.quantity) },
     { label: t('variantPrice'), value: formatMoney(item.price, item.currency) },
     { label: t('variantAvgPrice'), value: item.avg_price ? formatMoney(item.avg_price, item.currency) : '—' },
   ]
+}
+
+/* ------------------------------------------------------------- Reports & tools: the ticked variants */
+const selection = ref(new Map<string, SelectedVariant>())
+const selectedIds = computed(() => [...selection.value.keys()])
+/** What the order dialog needs of a row: the variant (its units available and merchant SKUs) and its product. */
+const selectedOf = (item: VariantRow): SelectedVariant => ({
+  product: { id: item.product_id, name: item.product_name, name_ar: item.product_name_ar },
+  variant: {
+    id: item.id, color_name: item.color_name, color_hex: item.color_hex, style: item.style, size: item.size, quantity: item.quantity,
+    unassigned_quantity: item.unassigned_quantity, photo_url: item.photo_url, merchant_skus: item.merchant_skus,
+  },
+})
+function tick(rows: VariantRow[], on: boolean) {
+  const next = new Map(selection.value)
+  for (const item of rows) {
+    if (on) next.set(item.id, selectedOf(item))
+    else next.delete(item.id)
+  }
+  selection.value = next
+}
+/** The header box: all of this page's rows ticked, some (a dash) or none. */
+const pageTicked = computed(() => {
+  const count = items.value.filter(item => selection.value.has(item.id)).length
+  return !count ? 'none' : count === items.value.length ? 'all' : 'some'
+})
+/** A reload brings fresh rows: the ticked ones follow (their quantities may have changed). */
+watch(items, rows => {
+  if (!selection.value.size) return
+  const next = new Map(selection.value)
+  for (const item of rows) if (next.has(item.id)) next.set(item.id, selectedOf(item))
+  selection.value = next
+})
+const ordering = ref<SelectedVariant[] | null>(null)
+const downloading = ref(false)
+const toolsError = ref('')
+function onOrdered() {
+  ordering.value = null
+  selection.value = new Map() // stocked out: the next order starts from a clean selection
+  void load(true)
+}
+/** Download barcodes: a PDF to print, one strip per ticked variant (barcode on the left, photo on the right). */
+async function downloadBarcodes() {
+  if (!selection.value.size || downloading.value) return
+  downloading.value = true
+  toolsError.value = ''
+  try {
+    const { blob, filename } = await api.downloadBarcodeLabels(selectedIds.value, locale.value === 'ar' ? 'ar' : 'en')
+    const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: filename })
+    document.body.append(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(link.href), 10_000)
+  } catch (cause) {
+    toolsError.value = cause instanceof Error ? cause.message : t('toolsBarcodesFailed')
+  } finally {
+    downloading.value = false
+  }
 }
 
 async function load(quiet = false) {
@@ -95,6 +164,7 @@ const handleProductsChanged = () => { void load(true) }
 
 onMounted(async () => {
   window.addEventListener('aiwarehouse:products-changed', handleProductsChanged)
+  currentUser.load().catch(() => undefined)
   await filtersDraft.ready
   draftReady = true
   await load()
@@ -113,17 +183,28 @@ onBeforeUnmount(() => {
         <input v-model="search" type="search" :placeholder="t('searchVariants')" :aria-label="t('searchVariants')" maxlength="160">
       </label>
       <button type="button" class="wd-icon-button" :title="t('refresh')" :aria-label="t('refresh')" @click="load()"><RefreshCw :size="16" /></button>
+      <ReportsToolsMenu
+        v-if="canManage" :count="selection.size" :downloading="downloading"
+        @prepare="ordering = [...selection.values()]" @barcodes="downloadBarcodes" @clear="selection = new Map()"
+      />
     </section>
 
     <p v-if="error" class="wd-error" role="alert">{{ error }}</p>
+    <p v-if="toolsError" class="wd-error" role="alert">{{ toolsError }}</p>
 
     <section class="wd-card">
-      <div class="wd-head wd-grid" aria-hidden="true">
-        <span>{{ t('variantName') }}</span>
-        <span>{{ t('variantPrice') }}</span>
-        <span>{{ t('variantQuantity') }}</span>
-        <span>{{ t('dateAdded') }}</span>
-        <span>{{ t('variantAddedBy') }}</span>
+      <div class="wd-head wd-grid">
+        <span class="vr-head-name">
+          <input
+            v-if="canManage && items.length" type="checkbox" class="vr-check" :aria-label="t('selectPageVariants')" :title="t('selectPageVariants')"
+            :checked="pageTicked === 'all'" :indeterminate.prop="pageTicked === 'some'" @change="tick(items, pageTicked !== 'all')"
+          >
+          <span aria-hidden="true">{{ t('variantName') }}</span>
+        </span>
+        <span aria-hidden="true">{{ t('variantPrice') }}</span>
+        <span aria-hidden="true">{{ t('variantQuantity') }}</span>
+        <span aria-hidden="true">{{ t('dateAdded') }}</span>
+        <span aria-hidden="true">{{ t('variantAddedBy') }}</span>
       </div>
 
       <div v-if="loading" class="wd-state"><LoaderCircle class="spin" :size="20" />{{ t('loading') }}</div>
@@ -132,23 +213,29 @@ onBeforeUnmount(() => {
         <article
           v-for="item in items"
           :key="item.id"
-          class="wd-row wd-grid wd-clickable"
+          :class="['wd-row', 'wd-grid', 'wd-clickable', { 'vr-ticked': selection.has(item.id) }]"
           role="button"
           tabindex="0"
-          :aria-label="`${t('variantDetails')}: ${variantTitle(item)} ${item.color_name}`"
+          :aria-label="`${t('variantDetails')}: ${variantTitle(item)} ${variantLabel(item)}`"
           :title="t('rowDetailsHint')"
           @click="detail = item"
           @keydown.enter.self.prevent="detail = item"
           @keydown.space.self.prevent="detail = item"
         >
           <span class="wd-product">
+            <!-- Ticking a row (for Reports & tools) does not open its info window. -->
+            <input
+              v-if="canManage" type="checkbox" class="vr-check" :checked="selection.has(item.id)"
+              :aria-label="`${t('selectVariant')}: ${variantTitle(item)} · ${variantLabel(item)}`"
+              @click.stop @keydown.stop @change="tick([item], !selection.has(item.id))"
+            >
             <span class="wd-thumb">
               <img v-if="item.photo_url" v-lightbox :title="t('lightboxHint')" :src="api.apiUrl(item.photo_url)" :alt="`${variantTitle(item)} ${item.color_name}`" loading="lazy">
               <ImageOff v-else :size="15" />
             </span>
             <span class="wd-title">
               <strong dir="auto">{{ variantTitle(item) }}</strong>
-              <small class="vr-color"><i :style="{ backgroundColor: item.color_hex || 'var(--muted-2)' }" /><bdi>{{ item.color_name || '—' }}</bdi></small>
+              <small class="vr-color"><i :style="{ backgroundColor: item.color_hex || 'var(--muted-2)' }" /><bdi>{{ variantLabel(item) || '—' }}</bdi></small>
             </span>
           </span>
           <span class="wd-cell wd-money" :data-label="t('variantPrice')">
@@ -174,12 +261,13 @@ onBeforeUnmount(() => {
     <LedgerDetailModal
       v-if="detail"
       :title="t('variantDetails')"
-      :subtitle="`${variantTitle(detail)} · ${detail.color_name}`"
+      :subtitle="`${variantTitle(detail)} · ${variantLabel(detail)}`"
       :photo="detail.photo_url ? api.apiUrl(detail.photo_url) : null"
       :alt="`${variantTitle(detail)} ${detail.color_name}`"
       :facts="variantFacts(detail)"
       @close="detail = null"
     />
+    <StockOutOrderDialog v-if="canManage && ordering" :lines="ordering" @close="ordering = null" @done="onOrdered" />
   </AdminShell>
 </template>
 
@@ -193,4 +281,9 @@ onBeforeUnmount(() => {
 .wd-qty .sold-out-badge { margin-inline-start: 0; }
 .vr-color { display: inline-flex; align-items: center; gap: 6px; }
 .vr-color i { width: 10px; height: 10px; flex: none; border-radius: 50%; border: 1px solid var(--line); }
+.vr-head-name { display: inline-flex; align-items: center; gap: 10px; }
+.vr-check { width: 18px; height: 18px; flex: none; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.vr-ticked { background: color-mix(in srgb, var(--accent-soft) 70%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+[dir='rtl'] .vr-ticked { box-shadow: inset -3px 0 0 var(--accent); }
+.wd-toolbar { flex-wrap: wrap; }
 </style>

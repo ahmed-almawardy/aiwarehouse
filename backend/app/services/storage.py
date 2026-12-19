@@ -1,3 +1,4 @@
+import asyncio
 import io
 import uuid
 from pathlib import Path
@@ -7,14 +8,17 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.core.config import settings
 
-ALLOWED_MIME = {"image/jpeg", "image/png", "image/webp"}
-
-
 async def save_upload(file: UploadFile, *, private: bool = True) -> Path:
     max_bytes = settings.max_upload_mb * 1024 * 1024
     data = await file.read(max_bytes + 1)
     if len(data) > max_bytes:
         raise HTTPException(status_code=413, detail=f"Image exceeds {settings.max_upload_mb} MB")
+    # Decoding and re-encoding run in a worker thread: the server keeps answering, and several photos of one save are
+    # encoded at the same time (Pillow works outside Python's global lock).
+    return await asyncio.to_thread(_encode_jpeg, data, private)
+
+
+def _encode_jpeg(data: bytes, private: bool) -> Path:
     try:
         with Image.open(io.BytesIO(data)) as image:
             image.verify()

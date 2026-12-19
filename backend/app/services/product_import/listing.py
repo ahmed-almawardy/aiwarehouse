@@ -1,8 +1,11 @@
 """What a store page gave us: the product and its variants. Any field a store does not show stays empty (skipped)."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from decimal import Decimal
+
+from app.speedups.store_pages import unique_values
 
 MAX_VARIANTS = 50
 MAX_PHOTOS = 20
@@ -30,6 +33,8 @@ class Listing:
     name: str | None = None
     name_ar: str | None = None
     brand: str | None = None
+    #: The store's category (its most specific breadcrumb), for the product's Category.
+    category: str | None = None
     description_en: str | None = None
     description_ar: str | None = None
     #: Colour of a product without colour choices (from its specifications).
@@ -43,14 +48,40 @@ class Listing:
 
 
 def unique(values, limit: int | None = None) -> list[str]:
-    """Non-empty values in order, without repeats, at most ``limit``."""
-    seen: list[str] = []
-    for value in values:
-        if value and value not in seen:
-            seen.append(value)
-            if limit is not None and len(seen) >= limit:
-                break
-    return seen
+    """Non-empty values in order, without repeats, at most ``limit`` (compiled: app/speedups/store_pages)."""
+    return unique_values(values, -1 if limit is None else limit)
+
+
+_AMAZON_PHOTO = re.compile(r"media-amazon\.com/images/[A-Z]/([^./?#]+)")
+_JUMIA_PHOTO = re.compile(r"jumia\.is/.*?(/product/[^?#]+)")
+_PHOTO_SIZE = re.compile(r"(?:_[SU][LXYS]|fit-in/)(\d{2,4})")
+
+
+def photo_key(url: str) -> str:
+    """The store's photo behind an address. One photo has many addresses, one per size: Amazon's
+    ``…/I/71abc._AC_SL1500_.jpg`` and ``…/I/71abc._AC_.jpg`` (its id), Jumia's ``…/fit-in/500x500/…/product/50/1/1.jpg``
+    (its product path); otherwise the address without its query."""
+    if found := _AMAZON_PHOTO.search(url):
+        return f"amazon:{found.group(1)}"
+    if found := _JUMIA_PHOTO.search(url):
+        return f"jumia:{found.group(1)}"
+    return url.split("#", 1)[0].split("?", 1)[0]
+
+
+def _photo_size(url: str) -> int:
+    return max((int(size) for size in _PHOTO_SIZE.findall(url)), default=0)
+
+
+def unique_photos(urls, limit: int | None = MAX_PHOTOS) -> list[str]:
+    """Each photo once, where it first appears, at the largest size listed for it (the same photo at another size is a
+    repeat, not another photo)."""
+    best: dict[str, str] = {}
+    for url in urls:
+        if url:
+            key = photo_key(url)
+            if key not in best or _photo_size(url) > _photo_size(best[key]):
+                best[key] = url  # replacing a value keeps the key's place
+    return list(best.values())[:limit]
 
 
 def describe(bullets: list[str], body: str | None) -> str | None:

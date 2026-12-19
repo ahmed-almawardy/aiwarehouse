@@ -112,6 +112,15 @@ export interface ProductPropBatch {
   id: string
   price: string
   quantity: number
+  /** Optional "Set of": how many pieces one unit holds. */
+  set_of?: number | null
+  /** Optional, shown beside the colour: style (الشكل) and size (المقاس); and the variant's own FN SKU. */
+  style?: string | null
+  size?: string | null
+  fn_sku?: string | null
+  /** Made by the AI assistant for this variant (kept apart from its own photos and videos). */
+  generated_photos?: AdminMedia[]
+  generated_videos?: AdminMedia[]
   color_name: string
   color_hex: string
   description_ar?: string | null
@@ -160,6 +169,12 @@ export interface AdminProduct {
   brand: string | null
   /** Required; products from before categories existed are under "Other". */
   category?: string
+  /** Optional: Amazon's fulfilment code of the product (a variant can have its own). */
+  fn_sku?: string | null
+  /** The product's photo: the first photo of its first variant (an older product without one: its own photo). */
+  cover_url?: string | null
+  /** How many photos its variants have (the product has none of its own). */
+  photo_count?: number
   /** The English title; name_ar is the Arabic one. */
   name: string
   name_ar?: string | null
@@ -215,6 +230,9 @@ export interface BatchWithdrawal {
   currency: string
   color_name: string | null
   color_hex: string | null
+  /** The variant's style and size (beside its colour), when it has them. */
+  style?: string | null
+  size?: string | null
   batch_quantity_before: number
   batch_quantity_after: number
   product_quantity_before: number
@@ -263,6 +281,9 @@ export interface MerchantReceipt {
   currency: string
   color_name: string | null
   color_hex: string | null
+  /** The variant's style and size (beside its colour), when it has them. */
+  style?: string | null
+  size?: string | null
   description_ar: string | null
   description_en: string | null
   /** What is still in stock from this row (0 once withdrawn or sold: hidden on Stock In / Stock Out). */
@@ -286,13 +307,24 @@ export interface MerchantReceiptsResponse {
 }
 /** A stock-out order (Prepare to stock-out): each variant's quantity, from its oldest stock first, each stock at its price. */
 export interface StockOutOrderItem { product_prop_id: string; quantity: number }
+/** A variant ticked on the Products page for Reports & tools: what the order dialog needs of it and of its product. */
+export interface OrderVariant {
+  id: string; color_name: string; color_hex: string | null; style?: string | null; size?: string | null; quantity: number
+  unassigned_quantity?: number; photo_url?: string | null; photos?: AdminMedia[]; merchant_skus?: MerchantSku[]
+}
+export interface SelectedVariant { product: { id: string; name: string; name_ar?: string | null }; variant: OrderVariant }
 export interface StockOutPart { receipt_id: string | null; received_at: string | null; quantity: number; unit_price: string; total: string }
 export interface StockOutPlanLine {
-  product_prop_id: string; color_name: string; color_hex: string; sku: string | null; quantity: number; available: number
+  product_id: string; product_name: string; product_name_ar: string | null
+  product_prop_id: string; color_name: string; color_hex: string; style: string | null; size: string | null
+  /** "Black · Classic · XL": the colour, then the style and size when the variant has them. */
+  variant: string; fn_sku: string | null; sku: string | null; quantity: number; available: number
   currency: string; parts: StockOutPart[]; split: boolean; total: string
 }
+/** product_id / product_name: the product when every variant is from one product, else null (product_count says how many). */
 export interface StockOutPlan {
-  product_id: string; product_name: string; product_name_ar: string | null; merchant_id: string | null; merchant_name: string | null
+  product_id: string | null; product_name: string | null; product_name_ar: string | null; product_count: number
+  merchant_id: string | null; merchant_name: string | null
   lines: StockOutPlanLine[]; totals: Array<{ currency: string; quantity: number; amount: string }>
 }
 /** A product read from an Amazon, Noon or Jumia link (POST /api/v1/product-import). Empty fields were not found on the
@@ -304,6 +336,8 @@ export interface ImportedVariantData {
 export interface ImportedListing {
   source: 'amazon' | 'noon' | 'jumia'; merchant_name: string; url: string; merchant: AdminMerchant
   name: string | null; name_ar: string | null; brand: string | null; description_en: string | null; description_ar: string | null
+  /** The store's category (its most specific breadcrumb), or null. */
+  category?: string | null
   photos: string[]; videos: string[]; variants: ImportedVariantData[]; skipped: string[]; notes: string[]
 }
 
@@ -357,6 +391,12 @@ export interface InventoryVariantPayload {
   description_ar: string
   description_en: string
   merchant_skus: Array<{ merchant_id: string; sku: string }>
+  /** Optional "Set of" (pieces in one unit); null: none (on edit: clears it). */
+  set_of?: number | null
+  /** Optional texts; null: none (on edit: clears it). */
+  style?: string | null
+  size?: string | null
+  fn_sku?: string | null
   /** Add Inventory only: how many of the uploaded variant photos belong to this variant. */
   photo_count?: number
 }
@@ -365,10 +405,11 @@ export interface InventoryProductPayload {
   name_ar: string
   brand: string | null
   category: string
+  fn_sku: string | null
   description_ar: string
   description_en: string
   variants: InventoryVariantPayload[]
-  /** How many product photos are uploaded (at least one). */
+  /** Always 0: the product's photo is its first variant's first photo. */
   photo_count: number
 }
 
@@ -381,6 +422,9 @@ export interface VariantRow {
   brand: string | null
   color_name: string
   color_hex: string
+  /** The variant's style and size (beside its colour), when it has them. */
+  style?: string | null
+  size?: string | null
   price: string
   avg_price: string | null
   currency: string
@@ -391,6 +435,9 @@ export interface VariantRow {
   created_at: string | null
   /** The e-mail of the user who added it (hidden from read-only accounts). */
   added_by: string | null
+  /** Admin / Dev only (Reports & tools): units not held by a merchant, and the variant's merchant SKUs. */
+  unassigned_quantity?: number
+  merchant_skus?: MerchantSku[]
 }
 export interface VariantsResponse { items: VariantRow[]; total: number | null; limit: number; offset: number; has_more: boolean }
 
@@ -573,10 +620,10 @@ export function useAdminApi() {
     return null
   }
 
-  function createInventoryProduct(payload: InventoryProductPayload, productPhotos: File[], variantPhotos: File[]) {
+  /** The product's photo is its first variant's first photo: only the variants' photos are sent. */
+  function createInventoryProduct(payload: InventoryProductPayload, variantPhotos: File[]) {
     const form = new FormData()
     form.append('payload', JSON.stringify(payload))
-    for (const photo of productPhotos) form.append('product_photos', photo)
     for (const photo of variantPhotos) form.append('variant_photos', photo)
     return request<{ product: AdminProduct; created_batch_ids: string[] }>('/api/v1/products/inventory', { method: 'POST', body: form })
   }
@@ -591,7 +638,7 @@ export function useAdminApi() {
     return request<{ items: Array<{ name: string; products: number }> }>('/api/v1/products/categories')
   }
 
-  function updateProduct(productId: string, payload: { name?: string; name_ar?: string; brand?: string | null; category?: string; description_ar?: string; description_en?: string; color_name?: string; color_hex?: string; price?: string; currency?: string; product_prop_id?: string; status?: string; merchant_id?: string | null; }) {
+  function updateProduct(productId: string, payload: { name?: string; name_ar?: string; brand?: string | null; category?: string; fn_sku?: string | null; description_ar?: string; description_en?: string; color_name?: string; color_hex?: string; price?: string; currency?: string; product_prop_id?: string; status?: string; merchant_id?: string | null; }) {
     return realtimeRequest<{ product: AdminProduct }>('products.update', { product_id: productId, ...payload })
   }
 
@@ -623,11 +670,11 @@ export function useAdminApi() {
     return realtimeRequest<{ movement: Record<string, unknown>; product: AdminProduct }>('products.receive_stock', { product_id: productId, ...payload })
   }
 
-  function createProductProp(productId: string, payload: { price: string; quantity: number; color_name?: string; color_hex?: string; currency?: string; note?: string; description_ar?: string; description_en?: string; merchant_skus?: Array<{ merchant_id: string; sku: string }> }) {
+  function createProductProp(productId: string, payload: { price: string; quantity: number; color_name?: string; color_hex?: string; currency?: string; note?: string; description_ar?: string; description_en?: string; merchant_skus?: Array<{ merchant_id: string; sku: string }>; set_of?: number | null; style?: string | null; size?: string | null; fn_sku?: string | null }) {
     return realtimeRequest<{ product_prop: ProductPropBatch; product: AdminProduct }>('products.create_batch', { product_id: productId, ...payload })
   }
 
-  function updateProductProp(productId: string, propId: string, payload: { price?: string; color_name?: string; color_hex?: string; currency?: string; quantity?: number; description_ar?: string; description_en?: string; merchant_skus?: Array<{ merchant_id: string; sku: string }> }) {
+  function updateProductProp(productId: string, propId: string, payload: { price?: string; color_name?: string; color_hex?: string; currency?: string; quantity?: number; set_of?: number | null; style?: string | null; size?: string | null; fn_sku?: string | null; description_ar?: string; description_en?: string; merchant_skus?: Array<{ merchant_id: string; sku: string }> }) {
     return realtimeRequest<{ product_prop: ProductPropBatch; product: AdminProduct }>('products.update_batch', { product_id: productId, product_prop_id: propId, ...payload })
   }
 
@@ -640,16 +687,24 @@ export function useAdminApi() {
     return realtimeRequest<{ withdrawal: BatchWithdrawal; product: AdminProduct }>('products.withdraw_batch', { product_id: productId, product_prop_id: propId, ...payload })
   }
 
-  /** Prepare to stock-out: the plan (nothing changes), the file (PDF / Excel, named after the product) and the stock-out. */
-  const orderPath = (productId: string) => `/api/v1/products/${encodeURIComponent(productId)}/stock-out-order`
-  function planStockOutOrder(productId: string, body: { items: StockOutOrderItem[]; merchant_id?: string | null }, signal?: AbortSignal) {
-    return request<StockOutPlan>(`${orderPath(productId)}/plan`, { method: 'POST', body: JSON.stringify(body), signal })
+  /** Reports & tools of the selected variants (of one product or several). Prepare to stock-out: the plan (nothing
+   *  changes), the file (PDF / Excel, without prices) and the stock-out. */
+  function planStockOutOrder(body: { items: StockOutOrderItem[]; merchant_id?: string | null }, signal?: AbortSignal) {
+    return request<StockOutPlan>('/api/v1/stock-out-orders/plan', { method: 'POST', body: JSON.stringify(body), signal })
   }
-  function stockOutOrder(productId: string, body: { items: StockOutOrderItem[]; merchant_id: string }) {
-    return request<{ plan: StockOutPlan; withdrawals: BatchWithdrawal[]; product: AdminProduct }>(orderPath(productId), { method: 'POST', body: JSON.stringify(body) })
+  function stockOutOrder(body: { items: StockOutOrderItem[]; merchant_id: string }) {
+    return request<{ plan: StockOutPlan; withdrawals: BatchWithdrawal[]; products: AdminProduct[] }>('/api/v1/stock-out-orders', { method: 'POST', body: JSON.stringify(body) })
   }
-  async function exportStockOutOrder(productId: string, body: { items: StockOutOrderItem[]; merchant_id?: string | null }, format: 'pdf' | 'xlsx', lang: 'ar' | 'en') {
-    const url = apiUrl(`${orderPath(productId)}/export?${new URLSearchParams({ format, lang })}`)
+  function exportStockOutOrder(body: { items: StockOutOrderItem[]; merchant_id?: string | null }, format: 'pdf' | 'xlsx', lang: 'ar' | 'en') {
+    return downloadPost(`/api/v1/stock-out-orders/export?${new URLSearchParams({ format, lang })}`, body, `order.${format}`)
+  }
+  /** Download barcodes: a printable PDF, one strip per variant (its barcode on the left, its main photo on the right). */
+  function downloadBarcodeLabels(productPropIds: string[], lang: 'ar' | 'en') {
+    return downloadPost(`/api/v1/barcode-labels?${new URLSearchParams({ lang })}`, { product_prop_ids: productPropIds }, 'barcodes.pdf')
+  }
+  /** A POST that answers with a file: its contents and the name the server gave it. */
+  async function downloadPost(path: string, body: unknown, fallback: string) {
+    const url = apiUrl(path)
     let response: Response
     try {
       response = await fetch(url, { method: 'POST', credentials: 'include', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
@@ -661,7 +716,7 @@ export function useAdminApi() {
       throw new ApiError(friendlyError(response.status, errorText(data, `HTTP ${response.status}`)), { status: response.status, detail: data.detail })
     }
     const named = /filename\*=UTF-8''([^;]+)/i.exec(response.headers.get('content-disposition') ?? '')?.[1]
-    return { blob: await response.blob(), filename: named ? decodeURIComponent(named) : `order.${format}` }
+    return { blob: await response.blob(), filename: named ? decodeURIComponent(named) : fallback }
   }
 
   /** Stock In: add units to one variant from one of its merchants (price defaults to the variant price). */
@@ -746,5 +801,5 @@ export function useAdminApi() {
     }
   }
 
-  return { apiUrl, request, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getDashboardSummary, getProducts, createProduct, createInventoryProduct, importProduct, importFromPages, importMedia, sendProductToWebsite, findProductIdentity, getProductCategories, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, copyBatches, withdrawBatch, stockInVariant, planStockOutOrder, stockOutOrder, exportStockOutOrder, getWithdrawals, getReceipts, uploadProductImage, uploadProductBatchImage, uploadProductVideo, uploadProductBatchVideo, deleteProductImage, deleteProductMedia, getVariants, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
+  return { apiUrl, request, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getDashboardSummary, getProducts, createProduct, createInventoryProduct, importProduct, importFromPages, importMedia, sendProductToWebsite, findProductIdentity, getProductCategories, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, copyBatches, withdrawBatch, stockInVariant, planStockOutOrder, stockOutOrder, exportStockOutOrder, downloadBarcodeLabels, getWithdrawals, getReceipts, uploadProductImage, uploadProductBatchImage, uploadProductVideo, uploadProductBatchVideo, deleteProductImage, deleteProductMedia, getVariants, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
 }

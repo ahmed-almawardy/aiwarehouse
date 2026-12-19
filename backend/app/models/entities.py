@@ -198,11 +198,6 @@ class Product(Base):
     brand: Mapped[str | None] = mapped_column(String(160), nullable=True, index=True)
     description_ar: Mapped[str | None] = mapped_column(Text, nullable=True)
     description_en: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # color_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
-    # color_hex: Mapped[str | None] = mapped_column(String(7), nullable=True)
-    # No application defaults: all product creation paths must supply both values.
-    # price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    # quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     # Set by hand in Edit product: draft | in_stock | out_of_stock (PRODUCT_STATUSES). New products start
     # as in_stock / out_of_stock from their quantity (initial_product_status).
     status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
@@ -211,6 +206,8 @@ class Product(Base):
         String(80), CheckConstraint("trim(category) <> ''", name="ck_products_category_not_blank"),
         nullable=False, default="Other", server_default="Other", index=True,
     )
+    # Optional: Amazon's fulfilment code (FN SKU) of the product; each variant can have its own too.
+    fn_sku: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     barcodes: Mapped[list["ProductBarcode"]] = relationship(back_populates="product", cascade="all, delete-orphan")
@@ -264,6 +261,14 @@ class ProductProp(Base):
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="EGP", server_default="EGP")
     description_ar: Mapped[str | None] = mapped_column(Text, nullable=True)
     description_en: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Optional: how many pieces one unit holds ("Set of 6"); a positive whole number, or empty.
+    set_of: Mapped[int | None] = mapped_column(
+        Integer, CheckConstraint("set_of IS NULL OR set_of > 0", name="ck_product_props_set_of_positive"), nullable=True,
+    )
+    # Optional, shown beside the colour: the variant's style (الشكل) and size (المقاس), and its FN SKU.
+    style: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    size: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    fn_sku: Mapped[str | None] = mapped_column(String(40), nullable=True)
     # The cover photo (the variant's first photo); every photo and video is a ProductMedia row.
     photo_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Who added the variant (the Products page lists variants with this user).
@@ -419,7 +424,7 @@ class StockReceipt(Base):
         CheckConstraint("quantity <> 0", name="ck_stock_receipts_nonzero_quantity"),
         CheckConstraint("remaining_quantity >= 0 AND (remaining_quantity = 0 OR remaining_quantity <= quantity)", name="ck_stock_receipts_remaining_range"),
         Index("ix_stock_receipts_open", "product_prop_id", "created_at", postgresql_where=text("remaining_quantity > 0")),
-        CheckConstraint("unit_price >= 0", name="ck_stock_receipts_price_nonnegative"),
+        # The unit price may be negative (a stock-in credit): revision 20261215_0027.
         CheckConstraint("receipt_type IN ('initial', 'stock_in', 'adjustment')", name="ck_stock_receipts_type_allowed"),
         Index("ix_stock_receipts_created_id", "created_at", "id"),
         Index("ix_stock_receipts_prop_created", "product_prop_id", "created_at"),
@@ -513,6 +518,8 @@ class ProductImage(Base):
 class ProductMedia(Base):
     """A photo or a video of a variant (``product_prop_id`` set) or a video of a product (``product_prop_id`` empty).
 
+    ``is_generated``: made by the AI assistant; AI-generated photos and videos belong to variants.
+
     A product's photos stay in ``product_images``; a variant's photos live here, and its first one is also kept in
     ``ProductProp.photo_path`` (the cover shown by the withdrawals and receipts ledgers).
     """
@@ -530,6 +537,8 @@ class ProductMedia(Base):
     content_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
     size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # Made by the AI assistant (shown apart from the variant's own photos and videos; never its cover).
+    is_generated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     actor_user_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False)
     product: Mapped[Product] = relationship(back_populates="media")

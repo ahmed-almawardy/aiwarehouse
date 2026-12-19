@@ -37,6 +37,8 @@ async def copy_batches(
             price=item["price"], quantity=item["quantity"],
             color_name=source.color_name, color_hex=source.color_hex,
             currency=source.currency, description_ar=source.description_ar, description_en=source.description_en,
+            # The same variant restocked: it keeps what tells it apart (style, size, FN SKU, "Set of").
+            set_of=source.set_of, style=source.style, size=source.size, fn_sku=source.fn_sku,
             actor_user_id=actor_user_id, movement_type="batch_created",
             note=f"Restocked from batch {source.id}.",
         )

@@ -7,6 +7,7 @@ import { useAdminApi, type AdminCurrentUser, type AdminMerchant, type BatchWithd
 import { useCurrentUser } from '../../composables/useCurrentUser'
 import { useAppPreferences } from '../../composables/useAppPreferences'
 import { useAutosave } from '../../composables/useAutosave'
+import { variantLabel } from '../../utils/variantLabel'
 
 useSeoMeta({ title: 'Withdrawals · AI Warehouse', description: 'Every product batch withdrawn from inventory to a merchant.' })
 
@@ -44,6 +45,7 @@ function withdrawalFacts(item: BatchWithdrawal): LedgerFact[] {
     { label: t('product'), value: item.product_name },
     { label: t('sku'), value: item.product_sku || '—', ltr: true },
     { label: t('color'), value: item.color_name || '—', color: item.color_hex },
+    ...(item.style ? [{ label: t('invStyle'), value: item.style }] : []), ...(item.size ? [{ label: t('invSize'), value: item.size }] : []),
     { label: t('merchant'), value: item.merchant_name || '—' },
     { label: t('quantity'), value: formatNumber(item.quantity) },
     { label: t('stockInPrice'), value: formatMoney(item.unit_price, item.currency) },
@@ -168,7 +170,7 @@ onBeforeUnmount(() => {
             </span>
             <span class="wd-title"><strong dir="auto">{{ item.product_name }}</strong><small v-if="item.product_sku" dir="ltr">{{ item.product_sku }}</small></span>
           </span>
-          <span class="wd-cell wd-color" :data-label="t('color')"><i :style="{ backgroundColor: item.color_hex || 'var(--muted-2)' }" /><bdi>{{ item.color_name || '—' }}</bdi></span>
+          <span class="wd-cell wd-color" :data-label="t('color')"><i :style="{ backgroundColor: item.color_hex || 'var(--muted-2)' }" /><bdi>{{ variantLabel(item) || '—' }}</bdi></span>
           <span class="wd-cell wd-strong" :data-label="t('quantity')">{{ formatNumber(item.quantity) }}</span>
           <span class="wd-cell wd-money" :data-label="t('totalValue')"><b>{{ formatMoney(item.total, item.currency) }}</b><small>{{ formatNumber(item.quantity) }} × {{ formatMoney(item.unit_price, item.currency) }}</small></span>
           <span class="wd-cell" :data-label="t('merchant')"><span class="wd-chip">{{ item.merchant_name || '—' }}</span></span>

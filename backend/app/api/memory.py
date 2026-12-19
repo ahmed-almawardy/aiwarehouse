@@ -1,7 +1,6 @@
 from fastapi import APIRouter, Depends, Request, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-# from app.api.dependencies import get_current_user
 from app.api.dependencies import require_chatbot_access
 
 from app.db.session import get_db

@@ -5,6 +5,7 @@ import AdminShell from '../../components/AdminShell.vue'
 import AnimatedNumber from '../../components/AnimatedNumber.vue'
 import MiniPager from '../../components/common/MiniPager.vue'
 import StockSearchResults from '../../components/StockSearchResults.vue'
+import VariantStocksModal from '../../components/VariantStocksModal.vue'
 import { prefetchOnIdle } from '../../utils/prefetchOnIdle'
 import type { EntityAutocompleteItem } from '~/types/catalog'
 import { useAdminApi, type AdminCurrentUser, type AdminMerchant, type AdminProduct, type MerchantReceipt, type ProductPropBatch } from '../../composables/useAdminApi'
@@ -16,6 +17,7 @@ import { useCurrentUser } from '../../composables/useCurrentUser'
 import { useAppPreferences } from '../../composables/useAppPreferences'
 import { useAutosave } from '../../composables/useAutosave'
 import { descriptionBoth, descriptionFor } from '../../utils/descriptions'
+import { variantLabel } from '../../utils/variantLabel'
 
 useSeoMeta({ title: 'Stock Out · AI Warehouse', description: 'Open product batches and withdraw them to merchants.' })
 
@@ -39,14 +41,22 @@ const error = ref('')
 const actionToast = useActionToast()
 const expandedId = ref<string | null>(null)
 const merchants = ref<AdminMerchant[]>([])
-const detail = ref<BatchRef | null>(null)
+/** The variant whose stocks pop-up is open (a tab per stock that still holds units, oldest first). */
+const stocksOf = ref<BatchRef | null>(null)
+const stocksModal = ref<InstanceType<typeof VariantStocksModal> | null>(null)
+/** The pop-up follows the freshly loaded variant (its quantities change with every withdrawal). */
+const stocksView = computed<BatchRef | null>(() => {
+  if (!stocksOf.value) return null
+  const product = products.value.find(item => item.id === stocksOf.value!.product.id)
+  const batch = product?.product_props.find(item => item.id === stocksOf.value!.batch.id)
+  return product && batch ? { product, batch } : stocksOf.value
+})
 const target = ref<WithdrawRef | null>(null)
-/** Each variant's stock rows that still hold units, paged (a row withdrawn to 0 is no longer listed); variants are paged too.
- *  Stock Out lists everything by created_at, oldest first (products, variants and stock rows). */
-const stock = useStockRows({ order: 'asc' })
+/** The product's variants, paged, and how many open stock rows each shown one has (none: it is withdrawn as a whole).
+ *  The stock rows are in the variant's pop-up. Stock Out lists everything by created_at, oldest first. */
+const stock = useStockRows({ order: 'asc', counts: true })
 /** The stock rows matching the search, shown as standalone results (found without opening a product and its variant). */
 const hits = useStockSearch({ order: 'asc' })
-const typeLabel = { initial: 'receiptInitial', stock_in: 'receiptStockIn', adjustment: 'receiptAdjustment' } as const
 const form = ref({ merchantName: '', merchantId: null as string | null, quantity: '' })
 const formError = ref('')
 const saving = ref(false)
@@ -63,7 +73,6 @@ const merchantOptions = computed<EntityAutocompleteItem[]>(() => merchants.value
 /* ----------------------------------------------------------------- display helpers */
 /** The variant's price: the unit price of its newest stock row, 0 while it has no stock row. */
 const unitPrice = (batch: ProductPropBatch) => batch.stock_price ?? '0.00'
-const totalValue = (batch: ProductPropBatch) => batch.batch_total_value ?? '0.00'
 const available = (batch: ProductPropBatch) => Math.max(0, batch.unassigned_quantity ?? batch.quantity)
 const allocated = (batch: ProductPropBatch) => Math.max(0, batch.allocated_quantity ?? batch.quantity - available(batch))
 /** What can be withdrawn now: from a stock row, at most what it holds (and what the variant has available). */
@@ -88,7 +97,8 @@ async function createMerchant(name: string): Promise<EntityAutocompleteItem> {
 }
 const sourceMerchant = (product: AdminProduct, batch?: ProductPropBatch) => batch?.merchant_from || product.merchant_from || ''
 const media = (url?: string | null) => (url ? api.apiUrl(url) : '')
-const productImage = (product: AdminProduct) => media((product.images.find(image => image.image_type === 'original') || product.images[0])?.url || product.image)
+/** The product's photo: its first variant's first photo. */
+const productImage = (product: AdminProduct) => media(product.cover_url || (product.images.find(image => image.image_type === 'original') || product.images[0])?.url || product.image)
 const batchImage = (product: AdminProduct, batch: ProductPropBatch) => media(batch.photo_url) || productImage(product)
 const formatNumber = (value: number) => value.toLocaleString(intlLocale.value)
 /** Whole numbers while a count tweens to its new value. */
@@ -195,7 +205,8 @@ async function confirmWithdraw() {
     if (index >= 0 && result.product) products.value.splice(index, 1, result.product)
     actionToast.done('withdrawn', { name: product.name, count: formatNumber(quantity), merchant: merchant.name })
     target.value = null
-    await Promise.all([stock.load(batch.id), hits.reload()]) // a row withdrawn to 0 leaves the lists
+    // A stock withdrawn to 0 leaves the lists (and its tab in the variant's pop-up).
+    await Promise.all([stock.load(batch.id), stocksOf.value?.batch.id === batch.id ? stocksModal.value?.reload() : null, hits.reload()])
   } catch (cause) {
     formError.value = cause instanceof Error ? cause.message : t('withdrawFailed')
   } finally {
@@ -210,12 +221,13 @@ function closeWithdraw() {
 function closeModals(event: KeyboardEvent) {
   if (event.key !== 'Escape') return
   if (target.value) closeWithdraw()
-  else detail.value = null
+  else stocksOf.value = null
 }
 
 const handleProductsChanged = () => {
   if (saving.value) return
   void loadProducts(true).then(() => { const product = expandedProduct(); if (product) void stock.loadVisible(product) })
+  void stocksModal.value?.reload()
   void hits.reload()
 }
 const handleMerchantsChanged = () => { void loadMerchants() }
@@ -311,10 +323,11 @@ onBeforeUnmount(() => {
               class="so-batch so-batch-grid"
               role="button"
               tabindex="0"
-              :aria-label="`${t('batchDetails')}: ${batch.color_name}`"
-              @click="detail = { product, batch }"
-              @keydown.enter.self.prevent="detail = { product, batch }"
-              @keydown.space.self.prevent="detail = { product, batch }"
+              :aria-label="`${t('showVariantStocks')}: ${variantLabel(batch)}`"
+              :aria-haspopup="'dialog'"
+              @click="stocksOf = { product, batch }"
+              @keydown.enter.self.prevent="stocksOf = { product, batch }"
+              @keydown.space.self.prevent="stocksOf = { product, batch }"
             >
               <span class="so-thumb small" :class="{ fallback: !batch.photo_url }">
                 <img v-if="batchImage(product, batch)" v-lightbox="`product-${product.id}`" :title="t('lightboxHint')" :src="batchImage(product, batch)" :alt="batch.color_name" loading="lazy">
@@ -322,47 +335,15 @@ onBeforeUnmount(() => {
               </span>
               <span class="so-cell" :data-label="t('quantity')"><b><AnimatedNumber :value="batch.quantity" :format="formatCount" :from-zero="false" /></b><UBadge v-if="batch.quantity <= 0" :label="t('soldOut')" color="error" variant="subtle" size="sm" class="sold-out-badge" /><small v-if="allocated(batch)"> · {{ formatNumber(available(batch)) }} {{ t('available') }}</small></span>
               <span class="so-cell" :data-label="t('price')">{{ formatMoney(unitPrice(batch), batch.currency) }}<small class="so-avg" :title="t('avgPriceHint')"> · {{ t('avgPrice') }}: {{ batch.avg_price ? formatMoney(batch.avg_price, batch.currency) : '—' }}</small></span>
-              <span class="so-cell so-color" :data-label="t('color')"><i :style="{ backgroundColor: batch.color_hex }" /><bdi>{{ batch.color_name }}</bdi></span>
+              <span class="so-cell so-color" :data-label="t('color')"><i :style="{ backgroundColor: batch.color_hex }" /><bdi>{{ variantLabel(batch) }}</bdi></span>
               <span class="so-cell so-muted so-desc" :data-label="t('description')" :title="descriptionBoth(batch)"><bdi>{{ shortText(descriptionFor(batch, locale)) }}</bdi></span>
               <span class="so-cell" :data-label="t('merchantFrom')">{{ sourceMerchant(product, batch) }}</span>
               <span class="so-action">
-                <!-- Withdrawals are made from a stock row below; a variant without stock rows (older stock) as a whole. -->
-                <button v-if="rowsOf(batch) && !rowsOf(batch)!.loading && !rowsOf(batch)!.total" type="button" class="so-withdraw" :disabled="available(batch) === 0" :title="available(batch) === 0 ? t('nothingToWithdraw') : t('withdrawBatch')" @click.stop="openWithdraw(product, batch)">
+                <!-- Withdrawals are made from a stock in the variant's pop-up; a variant without stock rows (older stock) as a whole. -->
+                <button v-if="rowsOf(batch) && !rowsOf(batch)!.loading && !rowsOf(batch)!.failed && !rowsOf(batch)!.total" type="button" class="so-withdraw" :disabled="available(batch) === 0" :title="available(batch) === 0 ? t('nothingToWithdraw') : t('withdrawBatch')" @click.stop="openWithdraw(product, batch)">
                   <PackageMinus :size="15" />{{ t('withdraw') }}
                 </button>
               </span>
-            </div>
-            <!-- This variant's stock rows that still hold units: withdraw from one; a row withdrawn to 0 is no longer listed. -->
-            <div v-if="!rowsOf(batch) || rowsOf(batch)!.total || rowsOf(batch)!.loading" class="si-stocks" :class="{ folded: stock.collapsed[batch.id] }" :aria-label="`${t('stockRecords')}: ${batch.color_name}`">
-              <p class="si-stocks-title">
-                <button type="button" class="si-toggle" :aria-expanded="!stock.collapsed[batch.id]" :aria-controls="`stocks-${batch.id}`" :title="t('toggleStockRecords')" @click.stop="stock.toggleCollapsed(batch.id)">
-                  <ChevronDown class="si-chevron" :class="{ up: !stock.collapsed[batch.id] }" :size="14" />
-                  <strong>{{ t('stockRecords') }} ({{ formatNumber(rowsOf(batch)?.total ?? 0) }})</strong>
-                </button>
-                <span v-if="rowsOf(batch)?.total">{{ t('rowsInStock') }}: <AnimatedNumber :value="rowsOf(batch)!.remaining" :format="formatCount" :from-zero="false" /></span>
-                <MiniPager v-if="!stock.collapsed[batch.id]" class="so-pager-inline" :page="rowsOf(batch)?.page ?? 0" :pages="stock.pages(batch.id)" :label="t('stockRecords')" @update:page="stock.load(batch.id, $event)" />
-              </p>
-              <CollapseTransition>
-              <div v-show="!stock.collapsed[batch.id]" :id="`stocks-${batch.id}`" class="si-collapse-inner">
-              <p v-if="!rowsOf(batch) || (rowsOf(batch)!.loading && !rowsOf(batch)!.items.length)" class="so-muted si-stock-empty"><LoaderCircle class="spin" :size="13" /> {{ t('loading') }}</p>
-              <Transition v-else :name="`page-${rowsOf(batch)!.direction}`" mode="out-in">
-              <TransitionGroup :key="rowsOf(batch)!.page" tag="ol" name="stock-row" :class="{ busy: rowsOf(batch)!.loading }">
-                <li v-for="row in rowsOf(batch)!.items" :key="row.id" class="si-stock">
-                  <span class="si-stock-date"><time :datetime="row.received_at || undefined">{{ formatDate(row.received_at) }}</time><small v-if="row.received_by" dir="ltr">{{ row.received_by }}</small></span>
-                  <small class="si-type" :class="row.receipt_type">{{ t(typeLabel[row.receipt_type]) }}</small>
-                  <span class="si-stock-merchant"><bdi>{{ row.merchant_name || '—' }}</bdi><code v-if="row.sku" dir="ltr">{{ row.sku }}</code></span>
-                  <span class="si-qty"><b :class="{ tick: rowsOf(batch)!.changed.includes(row.id) }">{{ formatNumber(row.remaining_quantity) }}</b><small v-if="row.remaining_quantity < row.quantity">{{ t('rowOfReceived').replace('{count}', formatNumber(row.quantity)) }}</small></span>
-                  <span>× {{ formatMoney(row.unit_price, row.currency) }}</span>
-                  <span class="so-action">
-                    <button type="button" class="so-withdraw small" :disabled="withdrawable({ product, batch, row }) === 0" :title="withdrawable({ product, batch, row }) === 0 ? t('nothingToWithdraw') : t('withdrawRow')" @click.stop="openWithdraw(product, batch, row)">
-                      <PackageMinus :size="14" />{{ t('withdraw') }}
-                    </button>
-                  </span>
-                </li>
-              </TransitionGroup>
-              </Transition>
-              </div>
-              </CollapseTransition>
             </div>
             </template>
             </div>
@@ -383,38 +364,11 @@ onBeforeUnmount(() => {
     </section>
 
     <Teleport to="body">
-      <!-- Read-only batch details -->
-      <div v-if="detail" class="so-backdrop" @click.self="detail = null">
-        <section class="so-modal so-detail" role="dialog" aria-modal="true" aria-labelledby="so-detail-title">
-          <header>
-            <div><p>{{ detail.product.name }}</p><h2 id="so-detail-title">{{ t('batchDetails') }}</h2></div>
-            <button type="button" class="so-icon-button" :aria-label="t('cancel')" @click="detail = null"><X :size="18" /></button>
-          </header>
-          <div class="so-detail-body">
-            <figure class="so-detail-image">
-              <img v-if="batchImage(detail.product, detail.batch)" v-lightbox :title="t('lightboxHint')" :src="batchImage(detail.product, detail.batch)" :alt="detail.batch.color_name">
-              <ImageOff v-else :size="30" />
-            </figure>
-            <dl class="so-facts">
-              <div><dt>{{ t('product') }}</dt><dd>{{ detail.product.name }}</dd></div>
-              <div><dt>{{ t('color') }}</dt><dd class="so-color"><i :style="{ backgroundColor: detail.batch.color_hex }" />{{ detail.batch.color_name }} <code>{{ detail.batch.color_hex }}</code></dd></div>
-              <div><dt>{{ t('quantity') }}</dt><dd>{{ formatNumber(detail.batch.quantity) }} {{ t('units') }}</dd></div>
-              <div><dt>{{ t('available') }}</dt><dd>{{ formatNumber(available(detail.batch)) }}</dd></div>
-              <div><dt>{{ t('heldByMerchants') }}</dt><dd>{{ formatNumber(allocated(detail.batch)) }}</dd></div>
-              <div><dt>{{ t('price') }}</dt><dd>{{ formatMoney(unitPrice(detail.batch), detail.batch.currency) }}</dd></div>
-              <div><dt>{{ t('avgPrice') }}</dt><dd>{{ detail.batch.avg_price ? formatMoney(detail.batch.avg_price, detail.batch.currency) : '—' }}</dd></div>
-              <div><dt>{{ t('batchTotalValue') }}</dt><dd>{{ totalValue(detail.batch) ? formatMoney(totalValue(detail.batch)!, detail.batch.currency) : '—' }}</dd></div>
-              <div><dt>{{ t('merchantFrom') }}</dt><dd>{{ sourceMerchant(detail.product, detail.batch) || '—' }}</dd></div>
-              <div><dt>{{ t('createdAt') }}</dt><dd>{{ formatDate(detail.batch.created_at) }}</dd></div>
-              <div class="wide"><dt>{{ t('description') }}</dt><dd class="so-pre" dir="auto">{{ descriptionBoth(detail.batch) || '—' }}</dd></div>
-              <div v-if="detail.batch.merchant_stocks.length" class="wide">
-                <dt>{{ t('merchantInventory') }}</dt>
-                <dd><span v-for="stock in detail.batch.merchant_stocks" :key="stock.merchant_id" class="so-chip">{{ stock.merchant_name || '—' }} · {{ formatNumber(stock.quantity) }}</span></dd>
-              </div>
-            </dl>
-          </div>
-        </section>
-      </div>
+      <!-- The variant's stocks: a tab per stock, oldest first; "Withdraw from this stock" opens the form below on top of it -->
+      <VariantStocksModal
+        v-if="stocksView" ref="stocksModal" mode="out" :product="stocksView.product" :batch="stocksView.batch"
+        @close="stocksOf = null" @act="openWithdraw(stocksView!.product, stocksView!.batch, $event)"
+      />
 
       <!-- Withdraw form -->
       <div v-if="target" class="so-backdrop" @click.self="closeWithdraw">
@@ -425,7 +379,7 @@ onBeforeUnmount(() => {
           </header>
           <form @submit.prevent="confirmWithdraw">
             <p class="so-summary">
-              <span class="so-color"><i :style="{ backgroundColor: target.batch.color_hex }" />{{ target.batch.color_name }}</span>
+              <span class="so-color"><i :style="{ backgroundColor: target.batch.color_hex }" /><bdi>{{ variantLabel(target.batch) }}</bdi></span>
               <span>{{ formatMoney(unitPrice(target.batch), target.batch.currency) }}</span>
               <span>{{ formatNumber(withdrawable(target)) }} {{ t('available') }}</span>
             </p>
@@ -458,5 +412,4 @@ onBeforeUnmount(() => {
 <style scoped src="../../assets/css/stock-browser.css"></style>
 <style scoped>
 .so-row-summary { margin: -4px 0 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--panel-2); color: var(--muted); font-size: 12.5px; }
-.si-stock .so-action { justify-self: end; }
 </style>

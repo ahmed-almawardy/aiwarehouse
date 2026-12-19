@@ -27,13 +27,32 @@ export interface MediaPlan { product: MediaUrls; variants: MediaUrls[] }
 export interface MediaFiles { product: { photos: File[]; videos: File[] }; variants: Array<{ photos: File[]; videos: File[] }> }
 
 /** What each tab gets, within the form's limits. The product's videos are not repeated on its variants. */
+/** The store's photo behind an address: one photo has an address per size (Amazon's ``…/I/71abc._AC_SL1500_.jpg`` and
+ *  ``…/I/71abc._AC_.jpg``, Jumia's ``…/fit-in/500x500/…/product/50/1/1.jpg``), as the API's ``photo_key``. */
+export function photoKey(url: string) {
+  const amazon = /media-amazon\.com\/images\/[A-Z]\/([^./?#]+)/.exec(url)
+  if (amazon) return `amazon:${amazon[1]}`
+  const jumia = /jumia\.is\/.*?(\/product\/[^?#]+)/.exec(url)
+  if (jumia) return `jumia:${jumia[1]}`
+  return url.split('#')[0]!.split('?')[0]!
+}
+/** Each photo once, where it first appears: the variant's photo and the same photo at another size from the product's
+ *  gallery are one photo. */
+function oncePerPhoto(urls: string[]) {
+  const seen = new Set<string>()
+  return urls.filter(url => !seen.has(photoKey(url)) && Boolean(seen.add(photoKey(url))))
+}
+
+/** What to download for each variant: its own photos and videos only. The store's product photos are the linked
+ *  page's colour, not necessarily the first tab's: they are never added to another variant (the API gives a variant
+ *  without photos those of its colour, when it has them). */
 export function mediaPlan(listing: ImportedListing): MediaPlan {
-  const productVideos = listing.videos.slice(0, MAX_VIDEOS)
+  const once = (urls: string[]) => [...new Set(urls)]
   return {
-    product: { photos: listing.photos.slice(0, MAX_PHOTOS), videos: productVideos },
+    product: { photos: [], videos: [] },
     variants: listing.variants.slice(0, MAX_VARIANTS).map(variant => ({
-      photos: variant.photos.slice(0, MAX_PHOTOS),
-      videos: variant.videos.filter(url => !productVideos.includes(url)).slice(0, MAX_VIDEOS),
+      photos: oncePerPhoto(variant.photos.length || listing.variants.length > 1 ? variant.photos : listing.photos).slice(0, MAX_PHOTOS),
+      videos: once(variant.videos.length || listing.variants.length > 1 ? variant.videos : listing.videos).slice(0, MAX_VIDEOS),
     })),
   }
 }
@@ -75,19 +94,22 @@ export function importedDraft(listing: ImportedListing, files: MediaFiles): Draf
     const colorName = importedColorName(item)
     return {
       key, allocated: 0, price: item.price ?? '', quantity: item.quantity === null ? '' : String(item.quantity),
+      setOf: '', // stores do not say how many pieces a unit holds
+      style: '', size: '', fnSku: '', // the store's other choices (a size…) stay in the colour name, as before
       colorHex: item.color_hex && HEX.test(item.color_hex) ? item.color_hex.toUpperCase() : '', colorName,
       // The store's colour name is kept when the user picks another swatch (it is still editable).
       colorNameEdited: Boolean(colorName),
       descriptionAr, descriptionEn,
-      ...emptyMedia(), photos: files.variants[index]?.photos ?? [], videos: files.variants[index]?.videos ?? [],
+      ...emptyMedia(), photos: files.variants[index]?.photos ?? [], videos: files.variants[index]?.videos ?? [], // see mediaPlan
       skus: [{ key: key * 100, sku: item.sku, merchantId: String(listing.merchant.id), merchantName: listing.merchant.name }],
       pending: null,
     }
   })
   return {
     product: {
-      name: listing.name ?? '', nameAr: listing.name_ar ?? '', brand: listing.brand ?? '', category: '', descriptionAr, descriptionEn,
-      ...emptyMedia(), photos: files.product.photos, videos: files.product.videos,
+      // The store's category (its breadcrumb): an existing category in other letter case keeps its spelling on save.
+      name: listing.name ?? '', nameAr: listing.name_ar ?? '', brand: listing.brand ?? '', category: listing.category ?? '', descriptionAr, descriptionEn,
+      fnSku: '', ...emptyMedia(),
     },
     variants, active: 'product', nextKey: variants.length * 100 + 1,
   }

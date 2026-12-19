@@ -54,10 +54,6 @@ MUTATION_REQUEST_RE = re.compile(
 )
 
 
-class DevAssistantPolicyError(RuntimeError):
-    pass
-
-
 def provider_is_allowed_for_environment(
     app_env: str, chat_provider: str, chat_model: str | None = None
 ) -> bool:

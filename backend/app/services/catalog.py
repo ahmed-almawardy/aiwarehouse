@@ -13,7 +13,7 @@ from app.core.permissions import can_manage_stock, can_write_products
 from app.models.entities import (
     Product, ProductBarcode, ProductImage, ProductMerchantStock, ProductProp, ProductPropsMerchantsSku,
 )
-from app.services.media import media_list
+from app.services.media import media_list, cover_path
 from app.services.product_aggregates import first_sku, serialize_merchant_skus
 from app.services.product_descriptions import split_bilingual_description
 
@@ -92,10 +92,17 @@ def _serialize_prop(prop: ProductProp, product: Product) -> tuple[dict, int, int
         "color_hex": prop.color_hex,
         "description_ar": prop.description_ar,
         "description_en": prop.description_en,
+        "set_of": prop.set_of,
+        "style": prop.style,
+        "size": prop.size,
+        "fn_sku": prop.fn_sku,
         "photo_url": media_url(prop.photo_path) if prop.photo_path and Path(prop.photo_path).is_file() else None,
         # Every photo and video of the variant (the cover photo is the first photo), and the variant's own barcode.
         "photos": media_list(media, "photo"),
         "videos": media_list(media, "video"),
+        # Made by the AI assistant for this variant (kept apart from its own photos and videos).
+        "generated_photos": media_list(media, "photo", generated=True),
+        "generated_videos": media_list(media, "video", generated=True),
         "barcode": barcode.value if barcode else None,
         "barcode_image": f"/api/v1/products/{product.id}/props/{prop.id}/barcode.svg" if barcode else None,
         "created_by_user_id": str(getattr(prop, "created_by_user_id", None) or "") or None,
@@ -141,6 +148,7 @@ def serialize_product(product: Product, confidence: float | None = None) -> dict
         "name_ar": product.name_ar,
         "brand": product.brand,
         "category": product.category,
+        "fn_sku": product.fn_sku,
         "description_ar": product.description_ar,
         "description_en": product.description_en,
         # Summaries of the newest variant (kept for older clients and the chat assistant).
@@ -169,8 +177,13 @@ def serialize_product(product: Product, confidence: float | None = None) -> dict
         "inventory_value_currency": single_currency["currency"] if single_currency else None,
         "inventory_value_by_currency": value_rows,
     }
-    if original_image:
-        result["image"] = original_image["url"]
+    # The product's photo is its first variant's first photo (an older product without one keeps its own photo).
+    cover = cover_path(props)
+    cover_url = media_url(cover) if cover else (original_image["url"] if original_image else None)
+    result["cover_url"] = cover_url
+    result["photo_count"] = sum(len(item["photos"]) for item in serialized_props)
+    if cover_url:
+        result["image"] = cover_url
     if confidence is not None:
         result["confidence"] = confidence
         result["similarity_score"] = confidence
@@ -453,7 +466,7 @@ async def create_draft_product(
     db.add(product)
     await db.flush()
     from app.services.inventory import create_product_prop_batch
-    await create_product_prop_batch(
+    variant = await create_product_prop_batch(
         db, product, price=price_value, quantity=quantity_value,
         color_name=color_name, color_hex=color_hex,
         currency=currency or settings.product_currency.upper(),
@@ -482,20 +495,16 @@ async def create_draft_product(
         variant="original",
     ))
 
-    for variant in generated:
-        source_path = Path(variant["path"])
-        destination = copy_into_product_media(
-            source_path, str(product.id), f"{variant['variant']}.png"
-        )
-        image_records.append(ProductImage(
-            product_id=product.id,
-            image_path=str(destination),
-            image_type="generated",
-            variant=variant["variant"],
-        ))
-
     db.add_all(image_records)
     await db.flush()
+    # The photo is the variant's own (so it is the product's photo: its first variant's first photo, the same file);
+    # the AI-generated images belong to the variant too, shown apart from its own photos.
+    from app.services.media import add_media
+    await add_media(db, product.id, variant, kind="photo", path=Path(original_dest), actor_user_id=actor_user_id)
+    for item in generated:
+        destination = copy_into_product_media(Path(item["path"]), str(product.id), f"{item['variant']}.png")
+        await add_media(db, product.id, variant, kind="photo", path=Path(destination), content_type="image/png",
+                        actor_user_id=actor_user_id, generated=True)
     if commit:
         await db.commit()
     product_result = await get_product(db, str(product.id))

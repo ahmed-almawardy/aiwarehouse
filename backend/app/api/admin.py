@@ -520,6 +520,7 @@ async def admin_list_variants(
     return await list_variants(
         db, search=search, stock_status=stock_status, limit=limit, offset=offset,
         with_total=not read_only, show_actor=not read_only,
+        with_stock=actor.role in {"admin", "dev"},  # Reports & tools: units available and merchant SKUs
     )
 
 

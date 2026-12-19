@@ -84,8 +84,9 @@ test('a store that refuses the server is imported through the person’s browser
   await expect(dialog).toBeVisible({ timeout: 60_000 })
   await expect(dialog.getByLabel('Title (English) *')).toHaveValue('Lingerie Storage Box with 24 Compartments')
   await expect(dialog.getByLabel('Title (Arabic) *')).toHaveValue('صندوق تخزين الملابس الداخلية ٢٤ جيب')
+  await expect(dialog.getByLabel('Category *')).toHaveValue('Lingerie Organisers') // the store's breadcrumb
   await expect(dialog.locator('.inv-imported')).toContainText('Imported from Amazon.')
-  await expect(dialog.locator('.inv-grid .mp-item').first()).toBeVisible() // photos came straight from the store's image host
+  await expect(dialog.getByRole('tab', { name: 'Variant 1' }).locator('img')).toBeVisible() // photos came straight from the store's image host
   await dialog.getByRole('tab', { name: 'Variant 2' }).click()
   await expect(dialog.getByLabel(/^Price/)).toHaveValue('349.50')
   await expect(store.getByRole('status')).toHaveText('Done! Go back to the AI Warehouse tab — the product is waiting for you there.')

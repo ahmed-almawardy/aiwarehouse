@@ -47,6 +47,7 @@ class ProductUpdate(BaseModel):
     name_ar: str | None = Field(default=None, min_length=1, max_length=255)
     brand: str | None = Field(default=None, max_length=160)
     category: str | None = Field(default=None, min_length=1, max_length=80)  # when sent, never blank
+    fn_sku: str | None = Field(default=None, max_length=40)  # optional; empty or null clears it
     # The Arabic and English descriptions; one alone changes only that one.
     description_ar: str | None = Field(default=None, min_length=1, max_length=10000)
     description_en: str | None = Field(default=None, min_length=1, max_length=10000)
@@ -77,6 +78,10 @@ class InventoryVariantIn(BaseModel):
     description_ar: str = Field(min_length=1, max_length=5000)
     description_en: str = Field(min_length=1, max_length=5000)
     merchant_skus: list[MerchantSkuIn] = Field(min_length=1, max_length=50)
+    set_of: int | None = Field(default=None, gt=0, le=1_000_000)  # optional "Set of" (pieces per unit)
+    style: str | None = Field(default=None, max_length=80)  # optional, beside the colour
+    size: str | None = Field(default=None, max_length=40)
+    fn_sku: str | None = Field(default=None, max_length=40)  # Amazon's fulfilment code
     # How many of the uploaded ``variant_photos`` (taken in order, variant after variant) belong to this variant.
     photo_count: int = Field(ge=1, le=20)
 
@@ -89,11 +94,12 @@ class InventoryProductIn(BaseModel):
     name_ar: str = Field(min_length=1, max_length=255)
     brand: str | None = Field(default=None, max_length=160)  # optional
     category: str = Field(min_length=1, max_length=80)  # required
+    fn_sku: str | None = Field(default=None, max_length=40)  # optional: Amazon's fulfilment code
     description_ar: str = Field(min_length=1, max_length=10000)
     description_en: str = Field(min_length=1, max_length=10000)
     variants: list[InventoryVariantIn] = Field(min_length=1, max_length=50)
-    # How many ``product_photos`` are uploaded (at least one: the photo is required; videos are sent afterwards).
-    photo_count: int = Field(ge=1, le=20)
+    # No longer used: the product's photo is its first variant's first photo (any ``product_photos`` are ignored).
+    photo_count: int = Field(default=0, ge=0, le=20)
 
     @model_validator(mode="after")
     def _strip_and_check(self):

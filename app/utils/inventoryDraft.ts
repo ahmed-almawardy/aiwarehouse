@@ -28,7 +28,8 @@ export const emptyMedia = (): MediaOwner => ({ photos: [], videos: [], savedPhot
 export interface SkuRow { key: number; sku: string; merchantId: string; merchantName: string }
 export interface PendingSku { sku: string; merchantText: string; merchantId: string | null }
 export interface VariantValues {
-  price: string; quantity: string; colorHex: string; colorName: string; descriptionAr: string; descriptionEn: string; skus: string
+  price: string; quantity: string; setOf: string; style: string; size: string; fnSku: string; colorHex: string; colorName: string
+  descriptionAr: string; descriptionEn: string; skus: string
 }
 export interface Variant extends MediaOwner {
   key: number
@@ -39,6 +40,12 @@ export interface Variant extends MediaOwner {
   original?: VariantValues
   price: string
   quantity: string
+  /** Optional "Set of": how many pieces one unit holds (empty, or a positive whole number). */
+  setOf: string
+  /** Optional, beside the colour: the style (الشكل) and size (المقاس); and the variant's own FN SKU. */
+  style: string
+  size: string
+  fnSku: string
   colorHex: string
   colorName: string
   /** The colour name was typed by the user: picking another colour keeps it instead of re-naming the colour. */
@@ -54,6 +61,8 @@ export type ProductStatus = typeof PRODUCT_STATUSES[number]
 /** name is the English title and nameAr the Arabic one; the brand is optional; the category is required. */
 export interface ProductFields extends MediaOwner {
   name: string; nameAr: string; brand: string; category: string; descriptionAr: string; descriptionEn: string; status?: ProductStatus
+  /** Optional: Amazon's fulfilment code of the product. */
+  fnSku: string
 }
 /** The default category, for products from before categories existed (shown as "أخرى" in Arabic). */
 export const OTHER_CATEGORY = 'Other'
@@ -68,9 +77,13 @@ export type Scope = 'product' | number
 export const emptyPending = (): PendingSku => ({ sku: '', merchantText: '', merchantId: null })
 export const normalizeSku = (value: string) => value.split(/\s+/).filter(Boolean).join(' ')
 export const skuSignature = (rows: SkuRow[]) => rows.map(row => `${row.merchantId}|${row.sku}`).sort().join(',')
+/** The "Set of" as typed (a draft saved before the field existed has none). */
+export const setOfText = (v: Pick<Variant, 'setOf'>) => String(v.setOf ?? '').trim()
+/** An optional text as saved: spaces tidied, '' for none (a draft saved before the field existed has none). */
+export const optionalText = (value: string | null | undefined) => String(value ?? '').split(/\s+/).filter(Boolean).join(' ')
 export const variantValues = (v: Variant): VariantValues => ({
-  price: v.price, quantity: v.quantity, colorHex: v.colorHex, colorName: v.colorName, descriptionAr: v.descriptionAr,
-  descriptionEn: v.descriptionEn, skus: skuSignature(v.skus),
+  price: v.price, quantity: v.quantity, setOf: setOfText(v), style: optionalText(v.style), size: optionalText(v.size), fnSku: optionalText(v.fnSku),
+  colorHex: v.colorHex, colorName: v.colorName, descriptionAr: v.descriptionAr, descriptionEn: v.descriptionEn, skus: skuSignature(v.skus),
 })
 
 /** The same file as a new File object: previews are tracked per File, so two variants must not share one. */
@@ -78,13 +91,14 @@ const copyFile = (file: File) => new File([file], file.name, { type: file.type, 
 
 /**
  * A new variant. Without a previous variant it starts with the product's descriptions (and follows them while they are
- * not edited there). After a previous variant it starts as a copy of it: price, quantity, descriptions and the photos and
- * videos still waiting to be saved. The colour and the merchants (SKUs) are left empty: each variant has its own.
+ * not edited there). After a previous variant it starts as a copy of it: price, quantity, "Set of", descriptions and the photos and
+ * videos still waiting to be saved. The colour, style, size, FN SKU and the merchants (SKUs) are left empty: each variant has its own.
  * Media already saved on the server belongs to the previous variant and is not copied.
  */
 export function newVariant(key: number, product?: Pick<ProductFields, DescriptionField>, previous?: Variant | null): Variant {
   return {
-    key, allocated: 0, price: previous?.price ?? '', quantity: previous?.quantity ?? '', colorHex: '', colorName: '',
+    key, allocated: 0, price: previous?.price ?? '', quantity: previous?.quantity ?? '', setOf: previous ? setOfText(previous) : '',
+    style: '', size: '', fnSku: '', colorHex: '', colorName: '',
     descriptionAr: previous?.descriptionAr ?? product?.descriptionAr ?? '', descriptionEn: previous?.descriptionEn ?? product?.descriptionEn ?? '',
     ...emptyMedia(), photos: previous?.photos.map(copyFile) ?? [], videos: previous?.videos.map(copyFile) ?? [],
     skus: [], pending: emptyPending(),
@@ -114,6 +128,10 @@ function variantFromProp(prop: ProductPropBatch, key: number): Variant {
     allocated: Math.max(0, Number(prop.allocated_quantity) || 0),
     price: Number(prop.price).toFixed(2),
     quantity: String(prop.quantity ?? 0),
+    setOf: prop.set_of ? String(prop.set_of) : '',
+    style: prop.style || '',
+    size: prop.size || '',
+    fnSku: prop.fn_sku || '',
     colorHex: (prop.color_hex || '').toUpperCase(),
     colorName: prop.color_name || '',
     descriptionAr: descriptionsOf(prop).ar,
@@ -136,19 +154,19 @@ function variantFromProp(prop: ProductPropBatch, key: number): Variant {
 export function initialDraft(product: AdminProduct | null): Draft {
   if (!product) {
     return {
-      product: { name: '', nameAr: '', brand: '', category: '', descriptionAr: '', descriptionEn: '', ...emptyMedia() },
+      product: { name: '', nameAr: '', brand: '', category: '', fnSku: '', descriptionAr: '', descriptionEn: '', ...emptyMedia() },
       variants: [], active: 'product', nextKey: 1,
     }
   }
   const variants = [...(product.product_props || [])]
     .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))
     .map((prop, index) => variantFromProp(prop, index + 1))
-  const originals = product.images.filter(image => image.image_type === 'original')
   return {
     product: {
       name: product.name, nameAr: product.name_ar || '', brand: product.brand || '', category: product.category || OTHER_CATEGORY,
+      fnSku: product.fn_sku || '',
       descriptionAr: descriptionsOf(product).ar, descriptionEn: descriptionsOf(product).en,
-      photos: [], videos: [], savedPhotos: toSaved(originals), savedVideos: toSaved(product.videos),
+      ...emptyMedia(), // the product's photo is its first variant's first photo; its media are the variants'
       status: (PRODUCT_STATUSES as readonly string[]).includes(product.status) ? product.status as ProductStatus : undefined,
     },
     variants,
@@ -201,7 +219,7 @@ export function productErrors(product: ProductFields): FieldErrors {
   if (!categoryOf(product)) errors.category = 'invCategoryRequired'
   if (!product.descriptionAr.trim()) errors.descriptionAr = 'invRequired'
   if (!product.descriptionEn.trim()) errors.descriptionEn = 'invRequired'
-  if (!hasPhoto(product)) errors.photo = 'invPhotoRequired'
+  // No photo of its own: the product's photo is its first variant's first photo.
   return errors
 }
 
@@ -216,6 +234,8 @@ export function variantErrors(variant: Variant): FieldErrors {
   if (variant.quantity.trim() === '') errors.quantity = 'invRequired'
   else if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > 2_147_483_647) errors.quantity = 'invQuantityInvalid'
   else if (quantity < variant.allocated) errors.quantity = 'invQuantityAllocated'
+  const setOf = setOfText(variant) // optional: empty, or a positive whole number
+  if (setOf && (!/^\d{1,7}$/.test(setOf) || Number(setOf) < 1 || Number(setOf) > 1_000_000)) errors.setOf = 'invSetOfInvalid'
   // The colour is chosen with the colour picker first; its name (editable) is saved with it.
   if (!variant.colorName.trim() || !/^#[0-9A-F]{6}$/i.test(variant.colorHex)) errors.color = 'invColorRequired'
   if (!variant.descriptionAr.trim()) errors.descriptionAr = 'invRequired'
@@ -228,6 +248,10 @@ export function variantPayload(v: Variant): InventoryVariantPayload {
   return {
     price: Number(v.price).toFixed(2),
     quantity: Number(v.quantity),
+    set_of: setOfText(v) ? Number(setOfText(v)) : null,
+    style: optionalText(v.style) || null,
+    size: optionalText(v.size) || null,
+    fn_sku: optionalText(v.fnSku) || null,
     color_name: v.colorName.trim(),
     color_hex: v.colorHex.toUpperCase(),
     currency: CURRENCY,
@@ -243,10 +267,11 @@ export function createPayload(draft: Draft): InventoryProductPayload {
     name_ar: draft.product.nameAr.trim(),
     brand: draft.product.brand.trim() || null,
     category: categoryOf(draft.product),
+    fn_sku: optionalText(draft.product.fnSku) || null,
     description_ar: draft.product.descriptionAr.trim(),
     description_en: draft.product.descriptionEn.trim(),
     variants: draft.variants.map(v => ({ ...variantPayload(v), photo_count: v.photos.length })),
-    photo_count: draft.product.photos.length,
+    photo_count: 0, // the product's photo is its first variant's first photo
   }
 }
 
@@ -258,6 +283,10 @@ export function variantChanges(v: Variant): Partial<InventoryVariantPayload> {
   const changes: Partial<InventoryVariantPayload> = {}
   if (Number(v.price) !== Number(before.price)) changes.price = data.price
   if (v.quantity !== before.quantity) changes.quantity = data.quantity
+  if (setOfText(v) !== (before.setOf ?? '')) changes.set_of = data.set_of // null clears it
+  if (optionalText(v.style) !== (before.style ?? '')) changes.style = data.style // null clears it
+  if (optionalText(v.size) !== (before.size ?? '')) changes.size = data.size
+  if (optionalText(v.fnSku) !== (before.fnSku ?? '')) changes.fn_sku = data.fn_sku
   if (v.colorHex !== before.colorHex || v.colorName !== before.colorName) {
     changes.color_name = data.color_name
     changes.color_hex = data.color_hex
@@ -287,8 +316,7 @@ export function cloneDraft(draft: Draft): Draft {
 /** After a product was created: its photos are saved, so they now count as saved media and the variants know their ids
  *  (a failed video upload then resumes as an edit instead of creating the product twice). */
 export function markCreated(draft: Draft, product: AdminProduct, batchIds: string[]) {
-  draft.product.photos = []
-  draft.product.savedPhotos = toSaved(product.images.filter(image => image.image_type === 'original'))
+  Object.assign(draft.product, { photos: [], savedPhotos: [] }) // the product's photo is its first variant's first photo
   draft.variants.forEach((variant, index) => {
     variant.id = batchIds[index]
     variant.photos = []
@@ -306,14 +334,14 @@ export function fieldValue(draft: Draft, scope: Scope, field: string): string {
   if (scope === 'product') {
     const product = draft.product
     if (field === 'photo' || field === 'video') return mediaSignature(product, field)
-    return String(product[field as 'name' | 'nameAr' | 'brand' | 'category' | DescriptionField | 'status'] ?? '')
+    return String(product[field as 'name' | 'nameAr' | 'brand' | 'category' | 'fnSku' | DescriptionField | 'status'] ?? '')
   }
   const v = draft.variants.find(item => item.key === scope)
   if (!v) return ''
   if (field === 'photo' || field === 'video') return mediaSignature(v, field)
   if (field === 'color') return `${v.colorHex}|${v.colorName}`
   if (field === 'skus') return `${skuSignature(v.skus)}|${v.pending?.sku ?? ''}|${v.pending?.merchantId ?? ''}`
-  return String(v[field as 'price' | 'quantity' | DescriptionField] ?? '')
+  return String(v[field as 'price' | 'quantity' | 'style' | 'size' | 'fnSku' | DescriptionField] ?? '')
 }
 
 /** What the API said about a failed save (ApiError fields, or just a message for a network failure). */
@@ -330,17 +358,17 @@ export interface PlacedError { scope: Scope; field: string; text: string; key?: 
 /** The server's reason codes (FieldValueError.reason) -> i18n keys; {values} and {count} are filled in when shown. */
 export const REASON_KEYS: Record<string, string> = {
   sku_taken: 'invSkuTaken', sku_repeated: 'invSkuRepeated', sku_length: 'invSkuTooLong', merchant_inactive: 'invMerchantInactive',
-  quantity_below_allocated: 'invQuantityAllocated', quantity_invalid: 'invQuantityInvalid', price_invalid: 'invPriceInvalid',
+  quantity_below_allocated: 'invQuantityAllocated', quantity_invalid: 'invQuantityInvalid', price_invalid: 'invPriceInvalid', set_of_invalid: 'invSetOfInvalid',
   photo_type: 'invPhotoType', photo_size: 'invPhotoSize', photo_required: 'invPhotoRequired', video_type: 'invVideoType', video_size: 'invVideoSize',
 }
 
 /** API field names -> the draft input that shows the message. */
 const PRODUCT_INPUTS: Record<string, string> = {
-  name: 'name', name_ar: 'nameAr', brand: 'brand', category: 'category', description: 'descriptionEn', description_ar: 'descriptionAr', description_en: 'descriptionEn',
+  name: 'name', name_ar: 'nameAr', brand: 'brand', category: 'category', fn_sku: 'fnSku', description: 'descriptionEn', description_ar: 'descriptionAr', description_en: 'descriptionEn',
   product_photo: 'photo', product_photos: 'photo', photo: 'photo', video: 'video', status: 'status',
 }
 const VARIANT_INPUTS: Record<string, string> = {
-  price: 'price', currency: 'price', quantity: 'quantity', color_name: 'color', color_hex: 'color',
+  price: 'price', currency: 'price', quantity: 'quantity', set_of: 'setOf', style: 'style', size: 'size', fn_sku: 'fnSku', color_name: 'color', color_hex: 'color',
   description: 'descriptionEn', description_ar: 'descriptionAr', description_en: 'descriptionEn',
   merchant_skus: 'skus', skus: 'skus', sku: 'skus', merchant: 'skus', merchant_id: 'skus', photo: 'photo', variant_photos: 'photo', video: 'video',
 }

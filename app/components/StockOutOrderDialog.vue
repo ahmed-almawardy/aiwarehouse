@@ -1,22 +1,25 @@
 <script setup lang="ts">
 /**
- * Prepare to stock-out (تحرير الطلبية للصرف): pick several variants of one product, a quantity for each, then export the
- * order (PDF / Excel, named after the product) or stock it out to one merchant.
- * Only variants with units available are listed. A quantity is typed, then saved with ✓ or Enter into a label that can be
- * edited again (like the merchant codes in Add product). Prices come from the API's plan: each variant's oldest stock
- * first, at that stock's price; when it is not enough the rest comes from the next stock, and the dialog says so.
+ * Prepare to stock-out (تحرير الطلبية للصرف), from Reports & tools: the variants ticked on the Products page (of one
+ * product or several), a quantity for each, then export the order (PDF / Excel without prices, named after the product
+ * when there is one) or stock it out to one merchant in one go.
+ * Only selected variants with units available are listed, ticked, each waiting for its quantity. A quantity is typed, then
+ * saved with ✓ or Enter into a label that can be edited again (like the merchant codes in Add product). Prices come from
+ * the API's plan: each variant's oldest stock first, at that stock's price; when it is not enough the rest comes from the
+ * next stock, and the dialog says so.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { Check, ChevronDown, Download, FileSpreadsheet, FileText, LoaderCircle, PackageMinus, Pencil, Tag, TriangleAlert, X } from '@lucide/vue'
 import EntityAutocomplete from '~/components/common/EntityAutocomplete.vue'
-import { useAdminApi, type AdminProduct, type ProductPropBatch, type StockOutPart, type StockOutPlan } from '~/composables/useAdminApi'
+import { useAdminApi, type AdminProduct, type OrderVariant, type SelectedVariant, type StockOutPart, type StockOutPlan } from '~/composables/useAdminApi'
 import { useActionToast } from '~/composables/useActionToast'
 import { useAppPreferences } from '~/composables/useAppPreferences'
 import { useConfirm } from '~/composables/useConfirm'
 import { useMerchantsStore } from '~/stores/merchants'
+import { variantLabel } from '~/utils/variantLabel'
 
-const props = defineProps<{ product: AdminProduct }>()
-const emit = defineEmits<{ close: []; done: [product: AdminProduct] }>()
+const props = defineProps<{ lines: SelectedVariant[] }>()
+const emit = defineEmits<{ close: []; done: [products: AdminProduct[]] }>()
 const api = useAdminApi()
 const { t, locale, intlLocale } = useAppPreferences()
 const { confirm } = useConfirm()
@@ -25,9 +28,14 @@ const merchants = useMerchantsStore()
 
 interface Pick { text: string | number; quantity: number | null; editing: boolean; error: string }
 /** Units that can leave now: what is not held by a merchant balance (same rule as Stock Out). */
-const available = (variant: ProductPropBatch) => Math.max(0, variant.unassigned_quantity ?? variant.quantity)
-const variants = computed(() => props.product.product_props.filter(variant => available(variant) > 0))
-const picks = reactive(new Map<string, Pick>())
+const available = (variant: OrderVariant) => Math.max(0, variant.unassigned_quantity ?? variant.quantity)
+const stocked = computed(() => props.lines.filter(line => available(line.variant) > 0))
+const variants = computed(() => stocked.value.map(line => line.variant))
+const productOf = (variant: OrderVariant) => props.lines.find(line => line.variant.id === variant.id)!.product
+const products = computed(() => [...new Map(props.lines.map(line => [line.product.id, line.product])).values()])
+/** Selected variants with nothing to stock out are left out of the list (and counted). */
+const leftOut = computed(() => props.lines.length - stocked.value.length)
+const picks = reactive(new Map<string, Pick>(stocked.value.map(line => [line.variant.id, { text: '', quantity: null, editing: true, error: '' }])))
 const merchantText = ref('')
 const merchantId = ref<string | null>(null)
 const plan = ref<StockOutPlan | null>(null)
@@ -35,7 +43,9 @@ const planning = ref(false)
 const working = ref<'' | 'pdf' | 'xlsx' | 'stockOut'>('')
 const error = ref('')
 const menuOpen = ref(false)
-const name = computed(() => (locale.value === 'ar' && props.product.name_ar?.trim()) || props.product.name)
+const productName = (product: SelectedVariant['product']) => (locale.value === 'ar' && product.name_ar?.trim()) || product.name
+/** The product's name, or "3 products" when the variants come from several. */
+const name = computed(() => products.value.length === 1 ? productName(products.value[0]!) : fill('orderProducts', { count: count(products.value.length) }))
 const merchantItems = computed(() => merchants.items.map(item => ({ id: item.id, label: item.name })).sort((a, b) => a.label.localeCompare(b.label)))
 /** Saved quantities, in the order of the variants. */
 const items = computed(() => variants.value.flatMap(variant => {
@@ -49,13 +59,17 @@ const date = (value: string) => new Intl.DateTimeFormat(intlLocale.value, { date
 const count = (value: number) => new Intl.NumberFormat(intlLocale.value).format(value)
 const fill = (key: string, values: Record<string, string | number>) => Object.entries(values).reduce((text, [k, v]) => text.replaceAll(`{${k}}`, String(v)), t(key))
 const brokenPhotos = reactive(new Set<string>())
-const photo = (variant: ProductPropBatch) => (brokenPhotos.has(variant.id) ? null : variant.photos?.[0]?.url || variant.photo_url || null)
-const skuOf = (variant: ProductPropBatch) => (variant.merchant_skus?.find(item => item.merchant_id === merchantId.value) ?? variant.merchant_skus?.[0])?.sku ?? null
+/** The variant's main photo, from the API's address (as the catalogue shows it); its colour when it has none or it fails. */
+const photo = (variant: OrderVariant) => {
+  const url = brokenPhotos.has(variant.id) ? null : variant.photos?.[0]?.url || variant.photo_url
+  return url ? api.apiUrl(url) : null
+}
+const skuOf = (variant: OrderVariant) => (variant.merchant_skus?.find(item => item.merchant_id === merchantId.value) ?? variant.merchant_skus?.[0])?.sku ?? null
 const partText = (part: StockOutPart, currency: string) => fill(part.received_at ? 'orderPart' : 'orderPartEarlier', {
   count: count(part.quantity), price: money(part.unit_price, currency), date: part.received_at ? date(part.received_at) : '',
 })
 
-function toggle(variant: ProductPropBatch) {
+function toggle(variant: OrderVariant) {
   if (picks.has(variant.id)) {
     picks.delete(variant.id)
     return
@@ -63,7 +77,7 @@ function toggle(variant: ProductPropBatch) {
   picks.set(variant.id, { text: '', quantity: null, editing: true, error: '' })
   void nextTick(() => document.getElementById(`sod-qty-${variant.id}`)?.focus())
 }
-function save(variant: ProductPropBatch) {
+function save(variant: OrderVariant) {
   const pick = picks.get(variant.id)
   if (!pick) return
   const raw = String(pick.text ?? '').trim() // a number input's v-model gives a number
@@ -75,13 +89,13 @@ function save(variant: ProductPropBatch) {
   }
   Object.assign(pick, { quantity: value, editing: false, error: '' })
 }
-function edit(variant: ProductPropBatch) {
+function edit(variant: OrderVariant) {
   const pick = picks.get(variant.id)
   if (!pick) return
   Object.assign(pick, { text: String(pick.quantity ?? ''), editing: true })
   void nextTick(() => (document.getElementById(`sod-qty-${variant.id}`) as HTMLInputElement | null)?.select())
 }
-function cancel(variant: ProductPropBatch) {
+function cancel(variant: OrderVariant) {
   const pick = picks.get(variant.id)
   if (!pick?.quantity) picks.delete(variant.id) // never saved: unpick
   else Object.assign(pick, { editing: false, error: '' })
@@ -98,7 +112,7 @@ watch([items, merchantId], () => {
   planTimer = setTimeout(async () => {
     const controller = planController = new AbortController()
     try {
-      plan.value = await api.planStockOutOrder(props.product.id, { items: items.value, merchant_id: merchantId.value }, controller.signal)
+      plan.value = await api.planStockOutOrder({ items: items.value, merchant_id: merchantId.value }, controller.signal)
       error.value = ''
     } catch (cause) {
       if (!controller.signal.aborted) error.value = cause instanceof Error ? cause.message : t('orderPlanFailed')
@@ -119,7 +133,7 @@ async function exportAs(format: 'pdf' | 'xlsx') {
   if (working.value || !ready(false)) return
   working.value = format
   try {
-    const { blob, filename } = await api.exportStockOutOrder(props.product.id, { items: items.value, merchant_id: merchantId.value }, format, locale.value === 'ar' ? 'ar' : 'en')
+    const { blob, filename } = await api.exportStockOutOrder({ items: items.value, merchant_id: merchantId.value }, format, locale.value === 'ar' ? 'ar' : 'en')
     const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: filename })
     document.body.append(link)
     link.click()
@@ -139,9 +153,9 @@ async function stockOut() {
   if (!merchant || !await confirm({ title: t('orderConfirmTitle'), message: fill('orderConfirmMessage', { count: count(units), name: name.value, merchant: merchant.name }), confirmLabel: t('orderStockOut') })) return
   working.value = 'stockOut'
   try {
-    const result = await api.stockOutOrder(props.product.id, { items: items.value, merchant_id: merchant.id })
+    const result = await api.stockOutOrder({ items: items.value, merchant_id: merchant.id })
     actionToast.done('withdrawn', { name: name.value, count: count(units), merchant: merchant.name })
-    emit('done', result.product)
+    emit('done', result.products)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : t('orderFailed')
   } finally {
@@ -162,6 +176,7 @@ function onPointer(event: PointerEvent) {
 }
 onMounted(() => {
   void merchants.load()
+  void nextTick(() => variants.value[0] && document.getElementById(`sod-qty-${variants.value[0].id}`)?.focus())
   window.addEventListener('keydown', onKey)
   window.addEventListener('pointerdown', onPointer)
 })
@@ -193,16 +208,18 @@ onBeforeUnmount(() => {
         </label>
 
         <h3>{{ t('orderVariants') }}</h3>
-        <p v-if="!variants.length" class="sod-empty">{{ t('orderNoVariants') }}</p>
+        <p v-if="!variants.length" class="sod-empty">{{ t('toolsNoStock') }}</p>
+        <p v-else-if="leftOut" class="sod-note">{{ fill('orderLeftOut', { count: count(leftOut) }) }}</p>
         <ul v-else class="sod-variants">
           <li v-for="variant in variants" :key="variant.id" :class="{ picked: picks.has(variant.id) }">
             <div class="sod-row">
               <label class="sod-pick">
-                <input type="checkbox" :checked="picks.has(variant.id)" :aria-label="variant.color_name" @change="toggle(variant)">
+                <input type="checkbox" :checked="picks.has(variant.id)" :aria-label="`${productName(productOf(variant))} · ${variantLabel(variant)}`" @change="toggle(variant)">
                 <img v-if="photo(variant)" :src="photo(variant)!" alt="" class="sod-photo" @error="brokenPhotos.add(variant.id)">
-                <span v-else class="sod-photo" :style="{ background: variant.color_hex }" />
+                <span v-else class="sod-photo" :style="{ background: variant.color_hex || undefined }" />
                 <span class="sod-name">
-                  <strong><bdi>{{ variant.color_name }}</bdi></strong>
+                  <strong><bdi>{{ variantLabel(variant) }}</bdi></strong>
+                  <small v-if="products.length > 1" class="sod-product"><bdi>{{ productName(productOf(variant)) }}</bdi></small>
                   <small><code v-if="skuOf(variant)" dir="ltr">{{ skuOf(variant) }}</code> · {{ fill('orderAvailable', { count: count(available(variant)) }) }}</small>
                 </span>
               </label>
@@ -290,6 +307,8 @@ onBeforeUnmount(() => {
 .sod-field small { color: var(--muted); font-size: 12px; }
 .sod-field input { height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--text); font: inherit; }
 .sod-field input[aria-invalid='true'] { border-color: var(--danger); }
+.sod-note { margin: 0; color: var(--muted); font-size: 12.5px; }
+.sod-name .sod-product { color: var(--text); font-weight: 650; }
 .sod-empty { margin: 0; padding: 14px; border: 1px dashed var(--line-strong); border-radius: var(--radius-md); color: var(--muted); font-size: 13px; }
 .sod-variants { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .sod-variants > li { display: grid; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel-2); box-shadow: 0 1px 2px rgb(0 0 0 / .06); transition: border-color var(--dur-fast), box-shadow var(--dur-fast); }

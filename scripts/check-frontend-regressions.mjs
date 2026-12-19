@@ -82,7 +82,7 @@ assert.match(read('nuxt.config.ts'), /modules: \[[^\]]*'@pinia\/nuxt'/, 'Pinia i
 assert.match(draftStore, /defineStore\('productDraft'/)
 assert.match(draftStore, /const draft = reactive<Draft>\(initialDraft\(null\)\)/, 'the draft is reactive state in the store')
 assert.match(draftStore, /variant\.colorName = arabicColorName\(hex\)/, 'the picked colour is saved with its Arabic name')
-assert.match(draftStore, /api\.createInventoryProduct\(createPayload\(draft\), draft\.product\.photos, draft\.variants\.flatMap\(v => v\.photos\)\)/, 'every photo is sent, variant after variant')
+assert.match(draftStore, /api\.createInventoryProduct\(createPayload\(draft\), draft\.variants\.flatMap\(v => v\.photos\)\)/, 'every variant photo is sent, variant after variant (the product has no photos of its own)')
 assert.match(draftStore, /problem\.code === 'duplicate_product'/, 'a product added twice is reported as such')
 assert.match(inventoryModal, /useProductDraftStore\(\)/)
 assert.doesNotMatch(inventoryModal, /\{\{ store\.ui\.(skuErrors|photoErrors)[^}]*\|\|/, 'store error keys are translated before they are shown')
@@ -115,18 +115,15 @@ const pageSource = read('app/pages/admin/productInventory.vue')
 assert.match(pageSource, /closePanel\(\)\s*\n\s*inventory\.track\(job\)\s*\n\s*try \{\s*\n\s*const \{ product, created \} = await productDraft\.runSave\(job\)/, 'the dialog closes before the save')
 assert.match(pageSource, /inventory\.fail\(job, cause\)/)
 assert.match(read('app/stores/inventory.ts'), /useProductDraftStore\(\)\.resume\(next\.job, next\.cause\)/)
-// Motion: a withdrawn stock row leaves through a TransitionGroup; pages slide the way the pager went.
-for (const page of ['stock-in', 'stock-out']) {
-  assert.match(read(`app/pages/admin/${page}.vue`), /<TransitionGroup :key="rowsOf\(batch\)!\.page" tag="ol" name="stock-row"/)
-}
+// Motion: a row that leaves a list (Accounting columns) slides out through the shared stock-row TransitionGroup.
 assert.match(read('app/assets/css/premium.css'), /\.stock-row-leave-active \{ position: absolute;/)
 assert.match(read('app/composables/useCurrentUser.ts'), /useState<AdminCurrentUser \| null>\('aiwarehouse:current-user'/, 'the signed-in user is shared through useState')
 
 const draftLogic = await import('../app/utils/inventoryDraft.ts')
 const fresh = draftLogic.initialDraft(null)
 assert.deepEqual(draftLogic.productErrors(fresh.product), {
-  name: 'invRequired', nameAr: 'invRequired', category: 'invCategoryRequired', descriptionAr: 'invRequired', descriptionEn: 'invRequired', photo: 'invPhotoRequired',
-}, 'the brand is optional; the category and the photo are required')
+  name: 'invRequired', nameAr: 'invRequired', category: 'invCategoryRequired', descriptionAr: 'invRequired', descriptionEn: 'invRequired',
+}, 'the brand is optional; the category is required; the product has no photo of its own (its first variant\'s first photo)')
 // The category: required, never blank; a draft saved before categories existed has none; an old product is under "Other".
 assert.equal(draftLogic.productErrors({ ...fresh.product, category: '   ' }).category, 'invCategoryRequired')
 assert.equal(draftLogic.productErrors({ ...fresh.product, category: undefined }).category, 'invCategoryRequired')
@@ -147,10 +144,24 @@ assert.equal(draftLogic.skuProblem(fresh, { sku: ' s26-blk ', merchantText: 'Noo
 assert.equal(draftLogic.skuProblem(fresh, { sku: 'NEW-1', merchantText: 'No', merchantId: null }, false), 'invMerchantRequired')
 assert.equal(draftLogic.skuProblem(fresh, { sku: 'NEW  1', merchantText: 'Noon', merchantId: 'm1' }, true), '')
 assert.deepEqual(draftLogic.createPayload({ ...fresh, product: { ...fresh.product, name: ' Galaxy ', nameAr: ' جالاكسي ', brand: ' ', category: ' Phones ', descriptionAr: 'موبايل', descriptionEn: 'Phone' } }), {
-  name: 'Galaxy', name_ar: 'جالاكسي', brand: null, category: 'Phones', description_ar: 'موبايل', description_en: 'Phone',
-  variants: [{ price: '1499.50', quantity: 3, color_name: 'أسود', color_hex: '#000000', currency: 'EGP', description_ar: '١٢٨ جيجا', description_en: '128 GB', merchant_skus: [{ merchant_id: 'm1', sku: 'S26-BLK' }], photo_count: 0 }],
+  name: 'Galaxy', name_ar: 'جالاكسي', brand: null, category: 'Phones', fn_sku: null, description_ar: 'موبايل', description_en: 'Phone',
+  variants: [{ price: '1499.50', quantity: 3, color_name: 'أسود', color_hex: '#000000', currency: 'EGP', description_ar: '١٢٨ جيجا', description_en: '128 GB', merchant_skus: [{ merchant_id: 'm1', sku: 'S26-BLK' }], set_of: null, style: null, size: null, fn_sku: null, photo_count: 0 }],
   photo_count: 0,
 })
+// Style, size and FN SKU: optional texts, spaces tidied, null when empty; on edit only what changed (null clears it).
+const styled = draftLogic.variantPayload({ ...variant, style: '  Round   neck ', size: 'XL', fnSku: ' X00ABC ' })
+assert.deepEqual([styled.style, styled.size, styled.fn_sku], ['Round neck', 'XL', 'X00ABC'])
+const saved = { ...variant, id: 'v1', style: 'Slim', size: 'M', fnSku: '' }
+saved.original = draftLogic.variantValues(saved)
+assert.deepEqual(draftLogic.variantChanges({ ...saved, style: '', fnSku: 'X1' }), { style: null, fn_sku: 'X1' })
+assert.deepEqual(draftLogic.variantChanges({ ...saved, size: 'M' }), {}, 'nothing changed: nothing sent')
+assert.equal(draftLogic.createPayload({ ...fresh, product: { ...fresh.product, fnSku: ' X00P ' } }).fn_sku, 'X00P')
+// "Set of": optional; empty or a positive whole number; sent as a number, cleared on edit with null.
+assert.equal(draftLogic.variantErrors({ ...variant, setOf: '' }).setOf, undefined)
+for (const wrong of ['0', '-3', '2.5', 'six']) assert.equal(draftLogic.variantErrors({ ...variant, setOf: wrong }).setOf, 'invSetOfInvalid', wrong)
+assert.equal(draftLogic.variantPayload({ ...variant, setOf: ' 6 ' }).set_of, 6)
+assert.equal(draftLogic.variantPayload({ ...variant, setOf: undefined }).set_of, null) // a draft saved before the field existed
+assert.deepEqual(draftLogic.variantChanges({ ...variant, setOf: '', original: { ...draftLogic.variantValues(variant), setOf: '4' } }), { set_of: null })
 // The product description is copied, as it is typed, to variants still showing it; a variant's own text stays.
 {
   const sync = draftLogic.initialDraft(null)
@@ -225,16 +236,32 @@ assert.match(dashboardPage, /api\.getDashboardSummary\(/)
 assert.match(dashboardPage, /analyticsStartDate\.value = monthBefore\(initialAnalyticsEnd\)/)
 assert.doesNotMatch(dashboardPage, /new_last_30_days|getDashboardSnapshot\(\)/, 'no unfiltered statistic left')
 // Stock Out lists products, variants and stock rows by created_at, oldest first.
-assert.match(read('app/pages/admin/stock-out.vue'), /useStockRows\(\{ order: 'asc' \}\)/)
+assert.match(read('app/pages/admin/stock-out.vue'), /useStockRows\(\{ order: 'asc', counts: true \}\)/)
 assert.match(read('app/pages/admin/stock-out.vue'), /api\.getProducts\(\{[^}]*order: 'asc'/)
-// Stock In / Stock Out: matching stock rows are standalone results, and every stock rows block can be folded.
-for (const page of ['stock-in', 'stock-out']) {
+// Stock In / Stock Out: matching stock rows are standalone results; a variant's stocks open in its pop-up (a tab per stock),
+// never listed under the variant row.
+for (const [page, mode] of [['stock-in', 'in'], ['stock-out', 'out']]) {
   const source = read(`app/pages/admin/${page}.vue`)
   assert.match(source, /<StockSearchResults[\s\S]*hits\.rows\.value\.length/, `${page}: search results list the matching stock rows`)
   assert.match(source, /hits\.load\(search\.value\)/, `${page}: the search also looks up stock rows`)
-  assert.match(source, /stock\.toggleCollapsed\(batch\.id\)/, `${page}: a variant's stock rows can be folded`)
-  assert.match(source, /<CollapseTransition>\s*<div v-show="!stock\.collapsed\[batch\.id\]"/, `${page}: the folded block is hidden by the shared collapse motion`)
-  assert.ok(!/class="si-collapse"/.test(source), `${page}: the old CSS collapse is gone`)
+  assert.match(source, /@click="stocksOf = \{ product, batch \}"/, `${page}: clicking a variant opens its stocks`)
+  assert.match(source, new RegExp(`<VariantStocksModal[^>]*mode="${mode}"`), `${page}: the stocks pop-up`)
+  assert.ok(!/si-stocks|stock\.collapsed|so-detail/.test(source), `${page}: no inline stock list or old details window`)
+  assert.match(source, /else stocksOf\.value = null/, `${page}: Escape closes the form first, then the pop-up`)
+}
+{
+  const modal = read('app/components/VariantStocksModal.vue')
+  assert.match(modal, /role="tablist"[\s\S]*v-for="\(row, index\) in rows"[\s\S]*role="tab"/, 'one tab per stock')
+  assert.match(modal, /:aria-selected="row\.id === activeId"/)
+  assert.match(modal, /role="tabpanel"/)
+  assert.match(modal, /openOnly: true, order: props\.mode === 'out' \? 'asc' : 'desc'/, 'Stock out: oldest first; Stock In: newest first')
+  assert.match(modal, /while \(found\.length < count\)/, 'every open stock gets a tab, not only the first page')
+  assert.match(modal, /emit\('act', active\)/, 'withdraw from the chosen stock')
+  assert.match(modal, /v-if="mode === 'out'" type="button" class="so-withdraw" :disabled="!available" @click="emit\('act', null\)"/, 'older stock without rows is withdrawn whole')
+  assert.match(modal, /ArrowRight: rtl \? -1 : 1/, 'arrow keys follow the reading direction')
+  assert.match(modal, /if \(id !== loadId\) return/, 'a slower, older load never replaces a newer one')
+  assert.match(modal, /onMounted\(\(\) => \{ dialogEl\.value\?\.focus\(\)/, 'focus moves into the pop-up')
+  assert.match(modal, /opener\?\.isConnected\) opener\.focus\(\)/, 'and back to the variant row when it closes')
 }
 assert.match(read('app/composables/useStockSearch.ts'), /openOnly: true/, 'only stock rows that still hold units are found')
 // Numbers and dates are English digits in every language: Intl formats use en-US, the browser's own date and number inputs
@@ -346,17 +373,15 @@ assert.match(read('app/components/accounting/MerchantPickerModal.vue'), /missing
   assert.equal(draftLogic.videoProblem(file('a.avi', 'video/x-msvideo')), 'invVideoType')
   assert.equal(draftLogic.videoProblem(file('big.mp4', 'video/mp4', 101 * 1024 * 1024)), 'invVideoSize')
   const media = draftLogic.initialDraft(null)
-  media.product.videos.push(file('clip.mp4', 'video/mp4'))
-  assert.equal(draftLogic.productErrors(media.product).photo, 'invPhotoRequired', 'a video alone does not replace the required photo')
-  media.product.photos.push(file('a.png', 'image/png'), file('b.png', 'image/png'))
-  assert.equal(draftLogic.productErrors(media.product).photo, undefined, 'one or more photos satisfy the required photo')
+  assert.equal(draftLogic.productErrors(media.product).photo, undefined, 'the product needs no photo: its first variant\'s first photo is its photo')
   const second = draftLogic.newVariant(1)
+  assert.equal(draftLogic.variantErrors(second).photo, 'invPhotoRequired', 'every variant needs a photo of its own')
   second.photos.push(file('v1.png', 'image/png'), file('v2.png', 'image/png'), file('v3.png', 'image/png'))
   second.savedPhotos.push({ id: 's1', url: '/media/s1.jpg' })
   assert.equal(draftLogic.variantErrors(second).photo, undefined)
   const withMedia = { ...media, variants: [{ ...second, id: undefined }] }
   const payload = draftLogic.createPayload(withMedia)
-  assert.equal(payload.photo_count, 2, 'the server is told how many product photos are sent')
+  assert.equal(payload.photo_count, 0, 'no product photos are sent')
   assert.equal(payload.variants[0].photo_count, 3, 'and how many photos each variant owns, in order')
   assert.equal(draftLogic.variantPayload(second).photo_count, undefined, 'adding a variant to a saved product sends no photo count')
   // An older saved draft (one photo per owner) is not restored into the new shape.
@@ -364,12 +389,12 @@ assert.match(read('app/components/accounting/MerchantPickerModal.vue'), /missing
   assert.equal(draftLogic.isDraft(media), true)
   // A job keeps its own copy of the files; sending one removes it from the copy only.
   const copy = draftLogic.cloneDraft(withMedia)
-  copy.product.photos.shift()
-  assert.equal(withMedia.product.photos.length, 2)
+  copy.variants[0].photos.shift()
+  assert.equal(withMedia.variants[0].photos.length, 3)
   // After a product is created its photos count as saved and the variants know their ids.
   const created = { images: [{ id: 'i1', url: '/media/a.jpg', image_type: 'original' }, { id: 'g1', url: '/media/g.jpg', image_type: 'generated' }], product_props: [{ id: 'b1', photos: [{ id: 'm1', url: '/media/v.jpg' }] }] }
   draftLogic.markCreated(copy, created, ['b1'])
-  assert.deepEqual(copy.product.savedPhotos, [{ id: 'i1', url: '/media/a.jpg' }])
+  assert.deepEqual(copy.product.savedPhotos, [], 'the product keeps no photos of its own')
   assert.equal(copy.variants[0].id, 'b1')
   assert.deepEqual(copy.variants[0].photos, [])
   assert.equal(draftLogic.productErrors(copy.product).photo, undefined, 'a retry after a failed video upload still has its photos')
@@ -403,8 +428,39 @@ for (const [file, call] of [
   ['app/pages/assistant.vue', /await confirm\(\{ message: t\('confirmDeleteConversation'\)[\s\S]*?await deleteConversation/],
   ['app/pages/admin/accounting/[id].vue', /confirm\(\{ message: t\('confirmDeleteRow'\) \}\)[\s\S]*?api\.deleteRows/],
   ['app/components/MediaPicker.vue', /confirm\(\{ message: t\(photo \? 'confirmDeletePhoto' : 'confirmDeleteVideo'\) \}\)[\s\S]*?store\.deleteSaved/],
-  ['app/components/ProductInventoryModal.vue', /confirm\(\{ message: t\('confirmDeleteVariant'\) \}\)[\s\S]*?store\.removeVariant/],
+  ['app/components/ProductInventoryModal.vue', /if \(!await confirm\(\{[^\n]*message: t\('confirmDeleteVariant'\)[^\n]*\}\)\) return[\s\S]*?store\.removeVariant/],
 ]) assert.match(read(file), call, `${file}: the object is deleted only after the user confirms`)
+assert.match(read('app/components/ProductInventoryModal.vue'), /class="inv-chip-delete"[\s\S]{0,200}@click="removeVariant\(variant\)"/,
+  'a new variant\'s tab has a delete icon that asks before deleting')
+assert.match(read('app/components/ProductInventoryModal.vue'), /\.inv-chip-delete \{\s*position: absolute; top: -6px; left: -6px;/,
+  'the variant tab\'s delete icon sits on its left corner in Arabic and English')
+// Reports & tools live on the Products page: variants ticked in its rows (Admin / Dev), the menu next to the search.
+const toolsPage = read('app/pages/admin/products.vue')
+assert.match(toolsPage, /<ReportsToolsMenu\s+v-if="canManage"[\s\S]*@prepare="ordering = \[\.\.\.selection\.values\(\)\]" @barcodes="downloadBarcodes"/, 'the menu is on the Products page')
+assert.match(toolsPage, /@click\.stop @keydown\.stop @change="tick\(\[item\], !selection\.has\(item\.id\)\)"/, 'a row box ticks the row without opening it')
+assert.match(read('app/components/ReportsToolsMenu.vue'), /choose\('prepare'\)[\s\S]*choose\('barcodes'\)/, 'Prepare to stock-out first, then Download barcodes')
+assert.doesNotMatch(read('app/pages/admin/productInventory.vue'), /ReportsToolsMenu|StockOutOrderDialog|selection/, 'no longer on Product inventory')
+const orderDialog = read('app/components/StockOutOrderDialog.vue')
+assert.match(orderDialog, /defineProps<\{ lines: SelectedVariant\[\] \}>/, 'the order holds the selected variants')
+assert.match(orderDialog, /return url \? api\.apiUrl\(url\) : null/, 'the order shows each variant photo from the API address')
+// The product description and a variant's descriptions are folded until opened (a variant's opens on an error).
+assert.match(read('app/components/ProductCatalogList.vue'), /:aria-expanded="descriptionExpanded"/)
+const foldSource = read('app/components/FoldSection.vue')
+assert.match(foldSource, /const shown = computed\(\(\) => open\.value \|\| Boolean\(props\.invalid\)\)/, 'a folded group with a field to fix opens by itself')
+const modalSource = read('app/components/ProductInventoryModal.vue')
+for (const group of ["'product:details'", "'product:descriptions'", '`${variant.key}:pricing`', '`${variant.key}:look`', '`${variant.key}:descriptions`, false']) {
+  assert.ok(modalSource.includes(`foldOpen(${group})`), `the ${group} group folds`)
+}
+// Amazon's FN SKU only for a variant with an Amazon merchant SKU (or one it already has).
+assert.match(modalSource, /<label v-if="showFnSku\(variant\)"/)
+assert.match(modalSource, /const showFnSku = \(variant: Variant\) => variant\.skus\.some\(isAmazon\) \|\| Boolean\(optionalText\(variant\.fnSku\)\)/)
+// Descriptions are not shouted: regular weight, 14 px (Arabic 15 px).
+assert.match(modalSource, /\.inv-field textarea \{ resize: vertical; line-height: 1\.7; font-size: 14px; font-weight: 500;/)
+// With sizes, a colour alone does not tell variants apart: every page names a variant "Colour · Style · Size".
+for (const file of ['app/pages/admin/stock-in.vue', 'app/pages/admin/stock-out.vue', 'app/pages/admin/products.vue', 'app/pages/admin/receivedFromMerchants.vue',
+  'app/pages/admin/withdrawals.vue', 'app/components/StockSearchResults.vue', 'app/components/StockOutOrderDialog.vue']) {
+  assert.match(read(file), /variantLabel\(/, `${file} names variants with variantLabel`)
+}
 // Menu: Products and Product inventory are two plain links, not a group.
 const shell = read('app/components/AdminShell.vue')
 assert.doesNotMatch(shell, /group\('catalog'/, 'Products is not grouped with Product inventory')
@@ -430,10 +486,16 @@ assert.match(read('app/i18n/messages.ts'), /localeIntlTags: Record<AppLocale, st
 }
 // Albums: one photo stays a plain image; several are grouped; a click opens the album, a photo opens in the lightbox, outside closes it.
 const catalogue = read('app/components/ProductCatalogList.vue')
-assert.match(catalogue, /productPhotoItems\(product\)\.length > 1/, 'several product photos form an album')
 assert.match(catalogue, /batchPhotoItems\(product, batch\)\.length > 1/, 'several variant photos form an album')
-assert.match(catalogue, /kind="video" :items="productVideoItems\(product\)"/, 'product videos are an album')
 assert.match(catalogue, /kind="video" :items="batchVideoItems\(product, batch\)"/, 'variant videos are an album')
+// The product has no photos, videos or AI images of its own: its photo is the first photo of its first variant, and the
+// AI-generated photos and videos are listed per variant. The variants open as a drop-down from the first one.
+assert.match(catalogue, /productCover\(product\)/, 'the product photo is its cover (first variant, first photo)')
+assert.doesNotMatch(catalogue, /productPhotoItems|productVideoItems|generatedImages\(product\)|detail-media-grid/, 'no product-level media sections')
+assert.match(catalogue, /aiPhotoItems\(product, batch\)/, 'AI photos per variant')
+assert.match(catalogue, /aiVideoItems\(product, batch\)/, 'AI videos per variant')
+assert.match(catalogue, /'aria-expanded': !!variantsOpen\[product\.id\]/, 'the first variant opens and closes the others')
+assert.doesNotMatch(catalogue, /MiniPager/, 'variants are a drop-down, not pages')
 assert.match(catalogue, /v-else-if="batch\.photo_url"[\s\S]*?v-lightbox/, 'a single variant photo is shown as before')
 const album = read('app/components/MediaAlbum.vue')
 assert.match(album, /lightbox\.open\(props\.items\.map/, 'a photo opened from the album uses the normal lightbox')
@@ -482,12 +544,24 @@ assert.equal(descriptions.descriptionBoth({}), '')
     ],
   }
   const plan = imports.mediaPlan(listing)
-  assert.deepEqual(plan.variants.map(item => item.videos), [[], ['v2']], "the product's videos are not repeated on its variants")
-  assert.deepEqual(imports.mediaJobs(plan).map(job => `${job.kind}:${job.url}`), ['photo:p1', 'photo:p2', 'video:v1', 'photo:p3', 'video:v2'], 'each address is downloaded once')
+  // Each variant gets its own photos and videos only: the store's product photos are the linked page's colour, which is
+  // not always the first tab's (an Amazon Brown link put Brown photos on the Black first tab).
+  assert.deepEqual(plan.product, { photos: [], videos: [] })
+  assert.deepEqual(plan.variants.map(item => item.photos), [['p1'], ['p3']])
+  assert.deepEqual(plan.variants.map(item => item.videos), [['v1'], ['v2']])
+  assert.deepEqual(imports.mediaJobs(plan).map(job => `${job.kind}:${job.url}`), ['photo:p1', 'video:v1', 'photo:p3', 'video:v2'], 'each address is downloaded once')
+  const single = imports.mediaPlan({ ...listing, variants: [{ ...listing.variants[0], photos: [], videos: [] }] })
+  assert.deepEqual(single.variants[0], { photos: ['p1', 'p2'], videos: ['v1'] }, 'a single variant without its own media takes the product\'s')
+  // One store photo at two sizes is one photo.
+  const img = id => size => `https://m.media-amazon.com/images/I/${id}._AC_${size}_.jpg`
+  const sized = imports.mediaPlan({ ...listing, variants: [{ ...listing.variants[0], photos: [img('71a')('SX679'), img('92c')('SL1500'), img('71a')('SL1500')] }] })
+  assert.deepEqual(sized.variants[0].photos, [img('71a')('SX679'), img('92c')('SL1500')])
+  assert.equal(imports.photoKey('https://eg.jumia.is/unsafe/fit-in/680x680/filters:fill(white)/product/50/1/1.jpg?42'), 'jumia:/product/50/1/1.jpg')
   assert.equal(imports.mediaName('amazon', 'B0H8/QV?', 1, 'image/jpeg'), 'amazon-B0H8QV-2.jpg')
   const file = name => new File(['x'], name, { type: 'image/jpeg' })
   const draft = imports.importedDraft(listing, { product: { photos: [file('a.jpg')], videos: [] }, variants: [{ photos: [file('b.jpg')], videos: [] }, { photos: [], videos: [] }] })
   assert.equal(draft.product.name, 'Box'); assert.equal(draft.product.nameAr, ''); assert.equal(draft.product.brand, 'Homely')
+  assert.deepEqual(draft.product.photos, [], 'the product keeps no photos: they are on its first variant')
   const [beige, blue] = draft.variants
   assert.equal(beige.colorName, 'بيج / Large', 'the Arabic colour name when the store has one, then the other choices')
   assert.equal(beige.colorHex, '#D9C3A0'); assert.equal(beige.price, '299.00'); assert.equal(beige.quantity, '3')

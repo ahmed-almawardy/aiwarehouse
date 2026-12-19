@@ -1,6 +1,7 @@
 """Import from a store link (Amazon, Noon, Jumia): the readers on sample pages shaped like the stores' real ones, the
 host allow-list, skipped fields, the media proxy and the dealer merchant. The stores are never contacted: every
 request is answered by an httpx.MockTransport."""
+import asyncio
 import gzip
 import io
 import json
@@ -18,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.base import Base
+from app.services.product_import.listing import photo_key
 from app.models.entities import Merchant
 from app.services import product_import
 from app.services.product_import import colors, web
@@ -28,10 +30,14 @@ needs_db = pytest.mark.skipif(not DB_URL, reason="TEST_DATABASE_URL (PostgreSQL)
 IMG = "https://m.media-amazon.com/images/I/"
 
 
-def _photo(color=(30, 90, 200), size=(40, 40), fmt="JPEG") -> bytes:
-    image = Image.new("RGB", size, (255, 255, 255))
-    for x in range(10, 30):
-        for y in range(10, 30):
+def _photo(color=(30, 90, 200), size=(40, 40), fmt="JPEG", spot: int | None = None) -> bytes:
+    """A product on white. ``spot`` n (0–35) draws a different photo for each n: the product sits elsewhere."""
+    if spot is None:
+        image, left, top, side = Image.new("RGB", size, (255, 255, 255)), 10, 10, 20
+    else:
+        image, left, top, side = Image.new("RGB", (80, 80), (255, 255, 255)), spot % 6 * 10, spot // 6 % 6 * 10, 25
+    for x in range(left, left + side):
+        for y in range(top, top + side):
             image.putpixel((x, y), color)
     buffer = io.BytesIO()
     image.save(buffer, format=fmt)
@@ -44,6 +50,10 @@ def _amazon_page(asin, *, title, price, availability, gallery, lang="en", twiste
     about = "حول هذا المنتج" if lang == "ar" else "About this item"
     bullets = ["٢٤ جيب للتخزين", "قابل للطي"] if lang == "ar" else ["24 compartments for bras and socks", "Foldable fabric, saves space"]
     return f"""<html><head><title>Amazon.eg</title></head><body>
+<div id="wayfinding-breadcrumbs_feature_div"><ul class="a-unordered-list a-horizontal a-size-small">
+<li><span class="a-list-item"><a class="a-link-normal a-color-tertiary" href="/home"> Home &amp; Kitchen </a></span></li><li class="a-breadcrumb-divider"><span class="a-list-item">›</span></li>
+<li><span class="a-list-item"><a class="a-link-normal a-color-tertiary" href="/storage"> Storage &amp; Organisation </a></span></li><li class="a-breadcrumb-divider"><span class="a-list-item">›</span></li>
+<li><span class="a-list-item"><a class="a-link-normal a-color-tertiary" href="/lingerie"> Lingerie Organisers </a></span></li></ul></div>
 <div id="centerCol"><h1 id="title"><span id="productTitle" class="a-size-large product-title-word-break">   {title}   </span></h1>
 <a id="bylineInfo" class="a-link-normal" href="/stores/Homely">Visit the Homely Store</a>
 <div id="corePriceDisplay_desktop_feature_div"><span class="a-price priceToPay"><span class="a-offscreen">EGP{price}</span></span></div>
@@ -80,6 +90,7 @@ NOON_PRODUCT = {
         {"name": "Black", "sku": "N70386261V", "url": "iphone-17-black/N70386261V/p/"},
     ]}],
     "specifications": [{"code": "colour_name", "name": "Colour", "value": "Mist Blue"}],
+    "breadcrumbs": [{"name": "Electronics & Mobiles"}, {"name": "Mobiles & Accessories"}, {"name": "Mobile Phones"}],
 }
 NOON_BLACK = {**NOON_PRODUCT, "sku": "N70386261V", "image_keys": ["pzsku/BLACK/1"],
               "variants": [{"sku": "N70386261V-1", "variant": "256 GB", "offers": [{"price": 80000, "stock": 4}]},
@@ -89,6 +100,7 @@ NOON_AR = {**NOON_PRODUCT, "product_title": "ابل ايفون 17 ازرق ضب�
                {"name": "أزرق ضبابي", "sku": "N70386260V"}, {"name": "أسود", "sku": "N70386261V"}]}]}
 
 JUMIA_EN = """<html><head><script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"24PCS Silver Christmas Tree Baubles","sku":"GE810FD2HHUR5NAFAMZ","image":["https://eg.jumia.is/unsafe/fit-in/500x500/filters:fill(white)/product/50/3188331/1.jpg?4242"],"offers":{"@type":"Offer","price":125,"priceCurrency":"EGP"}}</script></head><body>
+<div class="brcbs col16 -pts -pbm"><a class="cbs" href="/">Home</a><a class="cbs" href="/home-office/">Home &amp; Office</a><a class="cbs" href="/home-kitchen/">Home &amp; Kitchen</a><a class="cbs" href="/seasonal-decor/">Seasonal Décor</a><a class="cbs" href="/ornament-hooks/">Ornament Hooks</a><span class="cbs">24PCS Silver Christmas Tree Baubles</span></div>
 <section class="col12 -df -d-co"><div id="imgs" class="sldr _img _prod">
 <a class="itm" href="https://eg.jumia.is/unsafe/fit-in/500x500/filters:fill(white)/product/50/3188331/1.jpg?4242"><img data-src="https://eg.jumia.is/unsafe/fit-in/500x500/filters:fill(white)/product/50/3188331/1.jpg?4242"></a>
 <a class="itm" href="https://eg.jumia.is/unsafe/fit-in/500x500/filters:fill(white)/product/50/3188331/2.jpg?4242"></a></div>
@@ -108,6 +120,8 @@ JUMIA_AR = JUMIA_EN.replace("24PCS Silver Christmas Tree Baubles &amp; Ornaments
 
 
 def _handler(seen: list[str]):
+    pictures: dict[str, int] = {}  # one picture per store photo (its sizes share it), each a different one
+
     def handle(request: httpx.Request) -> httpx.Response:
         url, path = str(request.url), request.url.path
         seen.append(url)
@@ -128,7 +142,8 @@ def _handler(seen: list[str]):
                 return httpx.Response(200, content=b"\x00\x00\x00\x18ftypmp42" + b"\0" * 64, headers={"content-type": "video/mp4"})
             if "grey" in path:
                 return httpx.Response(200, content=_photo((128, 128, 128), fmt="PNG"), headers={"content-type": "image/gif"})
-            return httpx.Response(200, content=_photo(), headers={"content-type": "image/jpeg"})
+            spot = pictures.setdefault(photo_key(url), len(pictures))
+            return httpx.Response(200, content=_photo(spot=spot), headers={"content-type": "image/jpeg"})
         return httpx.Response(599)
     return handle
 
@@ -176,6 +191,7 @@ async def test_amazon_product_with_two_colours(stores):
     assert (grey["sku"], grey["color_name"], grey["color_name_ar"], grey["price"], grey["quantity"]) == ("B0H8QVNW90", "Grey", "رمادي", "349.50", None)
     assert beige["color_hex"] == colors.hex_from_name("beige") and grey["color_hex"] == colors.hex_from_name("grey")
     assert grey["photos"] == [f"{IMG}grey1._AC_SL1500_.jpg"]
+    assert data["category"] == "Lingerie Organisers"  # the most specific step of the breadcrumb
     assert data["skipped"] == ["quantity"]  # the grey one only says "In Stock"
     assert not any(variant["sku_generated"] for variant in data["variants"])
 
@@ -197,6 +213,7 @@ async def test_noon_colours_each_with_their_sizes(stores):
     assert (black_256["sku"], black_256["options"], black_256["price"], black_256["quantity"]) == ("N70386261V-1", "256 GB", "80000.00", 4)
     assert (black_512["price"], black_512["quantity"], black_512["color_name_ar"]) == ("88500.00", 0, "أسود")
     assert black_256["photos"] == ["https://f.nooncdn.com/p/pzsku/BLACK/1.jpg"]
+    assert data["category"] == "Mobile Phones"
     assert data["skipped"] == []
 
 
@@ -215,6 +232,7 @@ async def test_jumia_product(stores):
     assert (variant["sku"], variant["color_name"], variant["color_name_ar"], variant["price"], variant["quantity"]) == (
         "GE810FD2HHUR5NAFAMZ-123", "Silver", "فضي", "125.00", 4)
     assert variant["color_hex"] == "#C0C0C0" and variant["photos"] == data["photos"]
+    assert data["category"] == "Ornament Hooks"  # not "Home", not the product
     assert data["skipped"] == ["brand"]
 
 
@@ -484,3 +502,224 @@ async def test_pages_endpoint_runs_the_rounds_and_creates_only_the_dealer(api):
     assert bad.status_code == 422
     elsewhere = await api.client.post("/api/v1/product-import/pages", files={"bundle": _bundle("https://example.com/item/1")})
     assert elsewhere.status_code == 422 and elsewhere.json()["detail"]["reason"] == "unsupported_url"
+
+
+# ---------------------------------------------------------------------------------------------------- quantities
+def test_amazon_quantity_from_the_availability_line_else_the_quantity_list():
+    from app.services.product_import import amazon
+
+    assert amazon.quantity('<div id="availability"><span class="a-color-price">Only 1 left in stock - order soon.</span></div>') == 1
+    assert amazon.quantity('<div id="availability"><span>Currently unavailable.</span></div>') == 0
+    in_stock = ('<div id="availability"><span class="a-color-success">In Stock</span></div>'
+                '<select name="quantity" autocomplete="off" id="quantity" class="a-native-dropdown">'
+                + "".join(f'<option value="{n}">{n}</option>' for n in range(1, 8)) + "</select>")
+    assert amazon.quantity(in_stock) == 7  # "In Stock" only: the largest choice of Quantity
+    assert amazon.quantity('<div id="availability"><span>In Stock</span></div>') is None  # nothing says how many
+    assert amazon.quantity('<div id="availability">متبقي 3 فقط - اطلبه الآن.</div>') == 3
+
+
+def test_noon_quantity_from_the_linked_offer():
+    from app.services.product_import import noon
+
+    variant = {"offers": [{"offer_code": "aaa", "stock": 9}, {"offer_code": "fe026a2b935e413b", "stock": 1}]}
+    assert noon.stock_of(noon.offer_of(variant, "fe026a2b935e413b")) == 1  # the seller the link shows (?o=)
+    assert noon.stock_of(noon.offer_of(variant, None)) == 9
+    assert noon.stock_of({"stock": "3"}) == 3
+    assert noon.stock_of({"stock_text": "Only 2 left in stock"}) == 2
+    assert noon.stock_of({"is_buyable": False}) == 0
+    assert noon.stock_of({"price": 10}) is None
+    page = '<html><head><meta property="og:title" content="iPhone 17"></head><body><div><svg></svg><span>Only 1 left in stock</span></div></body></html>'
+    assert noon._from_meta(page)["variants"][0]["offers"][0]["stock"] == 1
+
+
+def test_jumia_quantity_even_with_an_icon_inside_the_line():
+    from app.services.product_import import jumia
+
+    assert jumia.quantity('<p class="-df -i-ctr -fs12 -fc-red"><svg viewBox="0 0 24 24"><use href="#i-alert"></use></svg>4 units left</p>') == 4
+    assert jumia.quantity('<p class="-fs12">Out of stock</p>') == 0
+    assert jumia.quantity('<div><span>متبقي 5 قطع</span></div>') == 5
+    assert jumia.quantity('<p>Free delivery to 6th of October</p>') is None
+    assert jumia.simple_stock({"stock": 6}) == 6 and jumia.simple_stock({"isBuyable": False}) == 0 and jumia.simple_stock({}) is None
+
+
+def test_amazon_variant_gallery_keeps_every_photo():
+    """Each variant's page has its own gallery: all of its photos are imported (either quote style of Amazon's data)."""
+    from app.services.product_import import amazon
+
+    names = [f"PHOTO{n}" for n in range(6)]
+    gallery = json.dumps([{"hiRes": f"{IMG}{name}._AC_SL1500_.jpg", "large": f"{IMG}{name}.jpg"} for name in names])
+    for quote in ("'", '"'):
+        page = f"<script>P.register('ImageBlockATF', function() {{ var data = {{ {quote}colorImages{quote}: {{ {quote}initial{quote}: {gallery} }} }}; }});</script>"
+        assert amazon.photos(page) == [f"{IMG}{name}._AC_SL1500_.jpg" for name in names]
+    without_hires = json.dumps([{"hiRes": None, "large": f"{IMG}{name}.jpg"} for name in names])
+    assert len(amazon.photos(f"<script>var data = {{'colorImages': {{'initial': {without_hires}}}}};</script>")) == 6
+    block = "<script>P.register('ImageBlockATF', function(){ return {" + ",".join(f'"large":"{IMG}{name}.jpg"' for name in names) + "}; });</script>"
+    assert len(amazon.photos(block)) == 6  # no gallery list: every large photo of the image block
+
+
+def test_category_skips_home_and_the_product_itself():
+    from app.services.product_import.web import category_from, json_ld_breadcrumbs
+
+    assert category_from(["Home", "Electronics", "Cable Protectors", "Cute Cable Protector"], "Cute Cable Protector") == "Cable Protectors"
+    assert category_from(["الرئيسية"], None) is None
+    page = '<script type="application/ld+json">{"@type":"BreadcrumbList","itemListElement":[{"position":2,"name":"Toys"},{"position":1,"name":"Home"}]}</script>'
+    assert json_ld_breadcrumbs(page) == ["Home", "Toys"]
+
+
+async def test_pages_and_photos_load_at_the_same_time(monkeypatch):
+    """The Arabic page loads with the English one, then with the variants' pages; every photo starts downloading as the
+    import answers, and the browser's requests (and the colour swatches) share those downloads instead of repeating them."""
+    seen: list[str] = []
+    answer, busy = _handler(seen), {"pages": 0, "most_pages": 0}
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        page = request.url.host == "www.amazon.eg"
+        busy["pages"] += page
+        busy["most_pages"] = max(busy["most_pages"], busy["pages"])
+        try:
+            await asyncio.sleep(0.05)  # a store that takes a moment: requests overlap only when they are made together
+            return answer(request)
+        finally:
+            busy["pages"] -= page
+
+    monkeypatch.setattr(web, "TRANSPORT", httpx.MockTransport(slow))
+    data = await product_import.import_listing("https://www.amazon.eg/dp/B0H8QVNW89")
+    assert busy["most_pages"] >= 2  # English and Arabic together, then the Arabic page and the variants' pages
+    assert len(data["variants"]) == 2 and data["name_ar"]
+    photos = list(dict.fromkeys(url for variant in data["variants"] for url in variant["photos"]))
+    got = await asyncio.gather(*(product_import.fetch_photo(url) for url in photos))  # what the browser asks for
+    assert all(kind == "image/jpeg" for _, kind in got)
+    assert all(seen.count(url) == 1 for url in photos)  # each photo downloaded once from the store
+    await product_import.close_media()
+
+
+def test_one_photo_at_two_sizes_is_imported_once():
+    """Amazon lists each photo under two addresses ("hiRes" …_SL1500_ and "large" …_AC_): it was imported twice. Now each
+    photo comes once, where it first appears, at its largest size; the same for Jumia's sizes."""
+    from app.services.product_import import amazon, jumia
+    from app.services.product_import.listing import photo_key, unique_photos
+
+    ids = [f"71Photo{n}" for n in range(7)]
+    pairs = ",".join(f'{{"hiRes":"{IMG}{i}._AC_SL1500_.jpg","thumb":"{IMG}{i}._AC_US40_.jpg","large":"{IMG}{i}._AC_.jpg"}}' for i in ids)
+    block = f"<script>P.when('A').register('ImageBlockATF', function(A){{ var data = {{ 'x': [{pairs}] }}; }});</script>"
+    assert amazon.photos(block) == [f"{IMG}{i}._AC_SL1500_.jpg" for i in ids]
+    gallery = json.dumps([{"hiRes": None, "large": f"{IMG}{i}._AC_.jpg"} for i in ids] + [{"hiRes": f"{IMG}{ids[0]}._AC_SL1500_.jpg"}])
+    assert amazon.photos(f"<script>var data = {{'colorImages': {{'initial': {gallery}}}}};</script>") == (
+        [f"{IMG}{ids[0]}._AC_SL1500_.jpg"] + [f"{IMG}{i}._AC_.jpg" for i in ids[1:]])  # the bigger copy, in the first place
+    assert photo_key(f"{IMG}71abc._AC_SX679_.jpg") == photo_key(f"{IMG}71abc.jpg") != photo_key(f"{IMG}81abc._AC_SX679_.jpg")
+    small, big = (f"https://eg.jumia.is/unsafe/fit-in/{size}/filters:fill(white)/product/50/1/1.jpg?4" for size in ("300x300", "680x680"))
+    assert unique_photos([small, big, "https://f.nooncdn.com/p/a.jpg?w=1", "https://f.nooncdn.com/p/a.jpg?w=2"]) == [big, "https://f.nooncdn.com/p/a.jpg?w=1"]
+    page = f'<div id="imgs"><img data-src="{small}"><img data-src="{big}"></div>'
+    assert jumia.photos(page, {}, {}) == [big]
+
+
+def _scene(seed: int, size: int = 1500, colour=(20, 20, 20), shift: int = 0, quality: int = 90) -> bytes:
+    """A store-like photo: a room and a pair of leggings; the same seed is the same photo, at any size or quality."""
+    import random
+
+    from PIL import Image, ImageDraw, ImageFilter
+
+    pick = random.Random(seed)
+    image = Image.new("RGB", (1000, 1000), (245, 243, 240))
+    draw = ImageDraw.Draw(image)
+    for _ in range(6):
+        x, y = pick.randint(0, 900), pick.randint(0, 900)
+        draw.rectangle([x, y, x + pick.randint(80, 300), y + pick.randint(80, 300)], fill=tuple(pick.randint(120, 230) for _ in range(3)))
+    draw.polygon([(380 + shift, 150), (620 + shift, 150), (600 + shift, 900), (520 + shift, 900), (500 + shift, 400),
+                  (480 + shift, 900), (400 + shift, 900)], fill=colour)
+    out = io.BytesIO()
+    image.filter(ImageFilter.GaussianBlur(2)).resize((size, size)).save(out, "JPEG", quality=quality)
+    return out.getvalue()
+
+
+async def test_one_photo_under_two_image_ids_is_imported_once(monkeypatch):
+    """Amazon lists a photo's big copy and its smaller one under different image ids (…/I/71Big._AC_SL1500_.jpg and
+    …/I/41Small._AC_.jpg): the addresses cannot tell, so the downloaded pictures are compared. A copy becomes the photo's
+    biggest copy, once, in its first place; a similar photo (the model moved) stays; and a variant's photo in another
+    colour is never merged with another variant's."""
+    from app.services.product_import.listing import ImportedVariant, Listing
+
+    photos = {
+        "71Yoga._AC_SL1500_.jpg": _scene(1), "41Yoga._AC_.jpg": _scene(1, size=500, quality=70),
+        "71Sofa._AC_SL1500_.jpg": _scene(2), "41Sofa._AC_.jpg": _scene(2, size=679, quality=80),
+        "71Moved._AC_SL1500_.jpg": _scene(2, shift=50), "71Brown._AC_SL1500_.jpg": _scene(1, colour=(110, 60, 30)),
+        "41BrownSmall._AC_.jpg": _scene(1, size=500, colour=(110, 60, 30)),
+    }
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=photos[request.url.path.rsplit("/", 1)[1]], headers={"content-type": "image/jpeg"})
+
+    monkeypatch.setattr(web, "TRANSPORT", httpx.MockTransport(serve))
+    listing = Listing(source="amazon", url="https://www.amazon.eg/dp/B0FR5B2", name="Leggings")
+    listing.photos = [IMG + "41Yoga._AC_.jpg", IMG + "71Yoga._AC_SL1500_.jpg", IMG + "71Sofa._AC_SL1500_.jpg"]  # the product's gallery
+    listing.variants = [
+        ImportedVariant(sku="B0FR5B2", color_name="Black", photos=[IMG + name for name in (
+            "41Yoga._AC_.jpg", "71Yoga._AC_SL1500_.jpg", "71Sofa._AC_SL1500_.jpg", "41Sofa._AC_.jpg", "71Moved._AC_SL1500_.jpg")]),
+        ImportedVariant(sku="B0FR4Z7", color_name="Brown", photos=[IMG + "71Brown._AC_SL1500_.jpg", IMG + "41BrownSmall._AC_.jpg"]),
+    ]
+    data = await product_import.finished(listing)
+    black, brown = data["variants"]
+    assert black["photos"] == [IMG + "71Yoga._AC_SL1500_.jpg", IMG + "71Sofa._AC_SL1500_.jpg", IMG + "71Moved._AC_SL1500_.jpg"]
+    assert brown["photos"] == [IMG + "71Brown._AC_SL1500_.jpg"]  # its own copies merged; never with the black one
+    assert data["photos"] == [IMG + "71Yoga._AC_SL1500_.jpg", IMG + "71Sofa._AC_SL1500_.jpg"]  # its own copies, once
+    await product_import.close_media()
+
+
+async def test_each_amazon_variant_keeps_its_own_colours_photos(monkeypatch):
+    """A Brown link (Amazon's variant data lists Black first; the swatches show Brown first): Brown is the first tab, every
+    variant has only its own page's photos (Brown's gallery is not added to another tab), and a variant whose page fails
+    gets no other colour's photos (it is flagged to add some)."""
+    brown, black, pink = "B0FR4Z7BRN", "B0FR5B2BLK", "B0FR5PINKX"
+    galleries = {brown: [f"brown{n}" for n in range(6)], black: [f"black{n}" for n in range(6)]}
+
+    def page(asin: str) -> str:
+        images = json.dumps([{"hiRes": f"{IMG}{name}._AC_SL1500_.jpg", "large": f"{IMG}{name}x._AC_.jpg"} for name in galleries[asin]])
+        twister = {"dimensionValuesDisplayData": {black: ["Black"], brown: ["Brown"], pink: ["Pink"]}, "dimensions": ["color_name"],
+                   "variationValues": {"color_name": ["Brown", "Black", "Pink"]}, "colorImages": {}}
+        return f"""<html><body><span id="productTitle">MIZA Women's Bubble Texture Leggings</span>
+<span class="a-price priceToPay"><span class="a-offscreen">EGP170.10</span></span>
+<div id="availability"><span>In Stock</span></div>
+<script>P.when('A').register("ImageBlockATF", function(A){{ var data = {{ 'colorImages': {{ 'initial': {images} }} }}; }});</script>
+<div id="twister_feature_div"><ul><li data-asin="{brown}">Brown</li><li data-defaultasin="{black}">Black</li><li data-asin="{pink}">Pink</li></ul></div>
+<script>P.register("twister-js-init-dpx-data", function() {{ var dataToReturn = {json.dumps(twister)}; return dataToReturn; }});</script>
+</body></html>"""
+
+    seen: list[str] = []
+    photos = _handler(seen)
+
+    def store(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.url.host == "m.media-amazon.com":
+            return photos(request)
+        code = path.rstrip("/").rsplit("/", 1)[-1]
+        if "/en/" in path and code in galleries:
+            return httpx.Response(200, text=page(code), headers={"content-type": "text/html"})
+        return httpx.Response(503)  # the Arabic pages and Pink's page fail
+
+    monkeypatch.setattr(web, "TRANSPORT", httpx.MockTransport(store))
+    data = await product_import.import_listing(f"https://www.amazon.eg/dp/{brown}")
+    assert [variant["sku"] for variant in data["variants"]] == [brown, black, pink]  # as the swatches show them
+    by_sku = {variant["sku"]: variant["photos"] for variant in data["variants"]}
+    assert by_sku[brown] == [f"{IMG}brown{n}._AC_SL1500_.jpg" for n in range(6)]
+    assert by_sku[black] == [f"{IMG}black{n}._AC_SL1500_.jpg" for n in range(6)]  # none of Brown's
+    assert by_sku[pink] == []  # its page failed: no other colour's photos
+    assert data["photos"] == by_sku[brown]  # the product's gallery is the linked colour's
+    await product_import.close_media()
+
+
+def test_a_variant_without_photos_takes_its_own_colours_only():
+    from app.services.product_import import complete
+    from app.services.product_import.listing import ImportedVariant, Listing
+
+    listing = Listing(source="noon", url="https://www.noon.com/x", photos=["https://f.nooncdn.com/p/blue1.jpg"])
+    listing.variants = [
+        ImportedVariant(sku="B-S", color_name="Blue", photos=["https://f.nooncdn.com/p/blue1.jpg"]),
+        ImportedVariant(sku="B-M", color_name="blue"),  # another size of Blue: Blue's photos
+        ImportedVariant(sku="R-S", color_name="Red"),  # another colour: nothing
+    ]
+    complete(listing)
+    assert [variant.photos for variant in listing.variants] == [["https://f.nooncdn.com/p/blue1.jpg"]] * 2 + [[]]
+    single = Listing(source="jumia", url="https://www.jumia.com.eg/x", photos=["https://eg.jumia.is/p/1.jpg"])
+    single.variants = [ImportedVariant(sku="J1", color_name="Silver")]
+    complete(single)
+    assert single.variants[0].photos == ["https://eg.jumia.is/p/1.jpg"]  # one variant: the product's photos are its own

@@ -1,8 +1,9 @@
-"""Stock-out orders ("Prepare to stock-out"): several variants of one product, sent to one merchant in one go.
+"""Stock-out orders ("Prepare to stock-out"): several variants, of one product or of several, sent to one merchant in one go.
 
 Each variant's units come out of its stock rows oldest first (FIFO, by the row's ``created_at``), each row at its own unit
 price; units that no stock row accounts for (stock from before the ledger) are priced at the variant's price. The same plan
-is exported (PDF / Excel) and stocked out, so the file and the withdrawals agree. The caller owns the transaction.
+is exported (PDF / Excel, without prices) and stocked out, so the file and the withdrawals agree. The caller owns the
+transaction.
 """
 from __future__ import annotations
 
@@ -30,15 +31,20 @@ def _uuid(value, label: str) -> UUID:
         raise ValueError(f"Invalid {label} identifier.") from exc
 
 
+def variant_label(prop) -> str:
+    """"Black · Classic · XL": the variant's colour, then its style and size when it has them."""
+    return " · ".join(part for part in (prop.color_name, prop.style, prop.size) if part)
+
+
 async def plan_order(db: AsyncSession, product_id, items: list[dict], merchant_id=None, *, lock: bool = False,
                      with_photos: bool = False) -> dict:
     """What each variant's quantity costs, stock row by stock row (oldest first).
 
+    ``product_id``: every variant must belong to this product; None: the variants may come from several products.
     ``with_photos``: each line also gets ``photo_path``, the variant's cover photo on disk (for the exported files only).
     """
-    query = select(Product).where(Product.id == _uuid(product_id, "product"))
-    product = await db.scalar(query.with_for_update() if lock else query)
-    if product is None:
+    only = _uuid(product_id, "product") if product_id is not None else None
+    if only is not None and await db.scalar(select(Product.id).where(Product.id == only)) is None:
         raise LookupError("Product not found.")
     merchant = None
     if merchant_id:
@@ -59,10 +65,16 @@ async def plan_order(db: AsyncSession, product_id, items: list[dict], merchant_i
         wanted[prop_id] = quantity
 
     ids = list(wanted)
-    query = select(ProductProp).where(ProductProp.product_id == product.id, ProductProp.id.in_(ids))
+    owners = select(ProductProp.product_id).where(ProductProp.id.in_(ids)).distinct()
+    if only is not None:
+        owners = owners.where(ProductProp.product_id == only)
+    product_ids = sorted((await db.scalars(owners)).all())
+    query = select(Product).where(Product.id.in_(product_ids)).order_by(Product.id)  # locked in one order: no deadlocks
+    products = {product.id: product for product in (await db.scalars(query.with_for_update() if lock else query)).all()}
+    query = select(ProductProp).where(ProductProp.id.in_(ids), ProductProp.product_id.in_(product_ids))
     props = {prop.id: prop for prop in (await db.scalars(query.with_for_update() if lock else query)).all()}
     if len(props) != len(ids):
-        raise LookupError("This batch does not belong to the product.")
+        raise LookupError("This batch does not belong to the product." if only else "Variant not found.")
     allocated = dict((await db.execute(
         select(ProductMerchantStock.product_prop_id, func.coalesce(func.sum(ProductMerchantStock.quantity), 0))
         .where(ProductMerchantStock.product_prop_id.in_(ids)).group_by(ProductMerchantStock.product_prop_id)
@@ -109,16 +121,23 @@ async def plan_order(db: AsyncSession, product_id, items: list[dict], merchant_i
         total = sum((part["quantity"] * part["unit_price"] for part in parts), Decimal(0))
         totals[prop.currency][0] += quantity
         totals[prop.currency][1] += total
+        product = products[prop.product_id]
         lines.append({
+            "product_id": str(product.id), "product_name": product.name, "product_name_ar": product.name_ar,
             "product_prop_id": str(prop_id), "color_name": prop.color_name, "color_hex": prop.color_hex,
+            "style": prop.style, "size": prop.size, "variant": variant_label(prop),
+            "fn_sku": prop.fn_sku or product.fn_sku,  # the variant's own FN SKU, else the product's
             "sku": sku.sku if sku else None, "quantity": quantity, "available": available, "currency": prop.currency,
             "parts": [{**part, "unit_price": format(part["unit_price"], ".2f"),
                        "total": format(part["unit_price"] * part["quantity"], ".2f")} for part in parts],
             "split": len(parts) > 1, "total": format(total, ".2f"),
             **({"photo_path": covers.get(prop_id) or prop.photo_path} if with_photos else {}),
         })
+    single = next(iter(products.values())) if len(products) == 1 else None  # one product: its names head the order
     return {
-        "product_id": str(product.id), "product_name": product.name, "product_name_ar": product.name_ar,
+        "product_id": str(single.id) if single else None,
+        "product_name": single.name if single else None, "product_name_ar": single.name_ar if single else None,
+        "product_count": len(products),
         "merchant_id": str(merchant.id) if merchant else None, "merchant_name": merchant.name if merchant else None,
         "lines": lines,
         "totals": [{"currency": currency, "quantity": quantity, "amount": format(amount, ".2f")}
@@ -136,7 +155,7 @@ async def stock_out_order(db: AsyncSession, product_id, *, merchant_id, items: l
     for line in plan["lines"]:
         for part in line["parts"]:
             withdrawals.append(await withdraw_batch(
-                db, product_id, line["product_prop_id"], merchant_id=plan["merchant_id"], quantity=part["quantity"],
+                db, line["product_id"], line["product_prop_id"], merchant_id=plan["merchant_id"], quantity=part["quantity"],
                 receipt_id=part["receipt_id"], note=note, actor_user_id=actor_user_id, unit_price=Decimal(part["unit_price"]),
             ))
     return {"plan": plan, "withdrawals": withdrawals}
@@ -144,15 +163,16 @@ async def stock_out_order(db: AsyncSession, product_id, *, merchant_id, items: l
 
 # ------------------------------------------------------------------------------------------------------------- files
 LABELS = {
-    "en": {"title": "Stock-out order", "product": "Product", "merchant": "Stock out to", "date": "Date", "number": "#", "photo": "Photo",
-           "variant": "Variant", "sku": "Merchant SKU", "quantity": "Quantity", "price": "Unit price", "total": "Total",
+    "en": {"title": "Stock-out order", "product": "Product", "products": "Products", "merchant": "Stock out to", "date": "Date",
+           "number": "#", "photo": "Photo", "variant": "Variant", "sku": "Merchant SKU", "fn_sku": "FN SKU", "quantity": "Quantity",
            "received": "Received on", "earlier": "Earlier stock", "continued": "(continued)", "grand": "Total",
            "split": "Some quantities come from more than one stock: the oldest stock first, then the next."},
-    "ar": {"title": "تحرير الطلبية (للصرف)", "product": "المنتج", "merchant": "الصرف لـ", "date": "التاريخ", "number": "#", "photo": "الصورة",
-           "variant": "النوع", "sku": "كود التاجر", "quantity": "الكمية", "price": "سعر الوحدة", "total": "الإجمالي",
+    "ar": {"title": "تحرير الطلبية (للصرف)", "product": "المنتج", "products": "المنتجات", "merchant": "الصرف لـ", "date": "التاريخ",
+           "number": "#", "photo": "الصورة", "variant": "النوع", "sku": "كود التاجر", "fn_sku": "FN SKU", "quantity": "الكمية",
            "received": "تاريخ الاستلام", "earlier": "مخزون قديم", "continued": "(تكملة)", "grand": "الإجمالي",
            "split": "فيه كميات متقسمة على أكتر من مخزون: الأقدم الأول، وبعده اللي بعده."},
 }
+COLUMNS = 8  # #, photo, product, variant, merchant SKU, FN SKU, quantity, received on (no prices: the file is for packing)
 
 
 def _thumbnail(path: str | None) -> io.BytesIO | None:
@@ -175,27 +195,42 @@ def _thumbnail(path: str | None) -> io.BytesIO | None:
         return None
 
 
-def _rows(plan: dict, lang: str) -> tuple[dict, list[list], list[str]]:
-    """The table: one row per stock row a variant's units come from (a split variant takes two rows or more).
+def _name(item: dict, lang: str) -> str:
+    """A product's name in the file's language (the English one when it has no Arabic one)."""
+    return ((item.get("product_name_ar") if lang == "ar" else None) or item.get("product_name") or "").strip()
 
-    Column 1 is the photo: the variant's ``photo_path`` on its first row, filled in by each file's renderer.
+
+def _rows(plan: dict, lang: str) -> tuple[dict, list[list]]:
+    """The table: one row per stock row a variant's units come from (a split variant takes two rows or more), then the
+    total quantity. Column 1 is the photo: the variant's ``photo_path`` on its first row, drawn by each file's renderer.
     """
     text = LABELS[lang]
-    header = [text["number"], text["photo"], text["variant"], text["sku"], text["quantity"], text["price"], text["total"], text["received"]]
+    header = [text["number"], text["photo"], text["product"], text["variant"], text["sku"], text["fn_sku"], text["quantity"], text["received"]]
     body = []
     for number, line in enumerate(plan["lines"], 1):
         for index, part in enumerate(line["parts"]):
+            first = index == 0
             received = part["received_at"][:10] if part["received_at"] else text["earlier"]
-            body.append([number if index == 0 else "", (line.get("photo_path") or None) if index == 0 else None,
-                         line["color_name"] if index == 0 else text["continued"],
-                         (line["sku"] or "—") if index == 0 else "", part["quantity"], Decimal(part["unit_price"]),
-                         Decimal(part["total"]), received])
-    footer = [["", None, text["grand"], "", total["quantity"], "", Decimal(total["amount"]), total["currency"]] for total in plan["totals"]]
-    return text, [header, *body, *footer], [line["currency"] for line in plan["lines"]]
+            body.append([number if first else "", (line.get("photo_path") or None) if first else None,
+                         _name(line, lang) if first else "", line["variant"] if first else text["continued"],
+                         (line["sku"] or "—") if first else "", (line.get("fn_sku") or "—") if first else "",
+                         part["quantity"], received])
+    footer = ["", None, text["grand"], "", "", "", sum(line["quantity"] for line in plan["lines"]), ""]
+    return text, [header, *body, footer]
 
 
 def _title(plan: dict, lang: str) -> str:
-    return (plan["product_name_ar"] if lang == "ar" and plan["product_name_ar"] else plan["product_name"]) or ""
+    return _name(plan, lang)
+
+
+def _facts(plan: dict, lang: str) -> list[tuple[str, str]]:
+    """The lines under the title: the product (or how many products), the merchant, the date."""
+    text = LABELS[lang]
+    facts = [(text["product"], _title(plan, lang)) if plan.get("product_name") else (text["products"], str(plan.get("product_count") or 0))]
+    if plan["merchant_name"]:
+        facts.append((text["merchant"], plan["merchant_name"]))
+    facts.append((text["date"], datetime.now(timezone.utc).strftime("%Y-%m-%d")))
+    return facts
 
 
 def order_xlsx(plan: dict, lang: str = "en") -> bytes:
@@ -203,7 +238,7 @@ def order_xlsx(plan: dict, lang: str = "en") -> bytes:
     from openpyxl.drawing.image import Image as SheetImage
     from openpyxl.styles import Alignment, Font, PatternFill
 
-    text, table, _ = _rows(plan, lang)
+    text, table = _rows(plan, lang)
     book = Workbook()
     sheet = book.active
     sheet.title = text["title"][:31]
@@ -211,16 +246,14 @@ def order_xlsx(plan: dict, lang: str = "en") -> bytes:
     sheet.append([text["title"]])
     sheet["A1"].font = Font(bold=True, size=14)
     # One cell each ("Product: …"): the text runs over the empty cells beside it, column A stays narrow for "#".
-    sheet.append([f"{text['product']}: {_title(plan, lang)}"])
-    if plan["merchant_name"]:
-        sheet.append([f"{text['merchant']}: {plan['merchant_name']}"])
-    sheet.append([f"{text['date']}: {datetime.now(timezone.utc).strftime('%Y-%m-%d')}"])
+    for label, value in _facts(plan, lang):
+        sheet.append([f"{label}: {value}"])
     start = sheet.max_row + 2  # a blank row, then the table (an appended empty row does not count)
     for offset, row in enumerate(table):
         number = start + offset
         photo = _thumbnail(row[1]) if offset else None
         for column, cell in enumerate(row if not offset else [row[0], None, *row[2:]], 1):
-            sheet.cell(row=number, column=column, value=float(cell) if isinstance(cell, Decimal) else cell)
+            sheet.cell(row=number, column=column, value=cell)
         if photo:  # 56 px in a 48 pt row: small-medium, like a list thumbnail
             picture = SheetImage(photo)
             scale = 56 / max(picture.width, picture.height)
@@ -230,13 +263,9 @@ def order_xlsx(plan: dict, lang: str = "en") -> bytes:
     for cell in sheet[start]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="172A45")
-    for row in sheet.iter_rows(min_row=start + 1, max_row=sheet.max_row):
-        for cell in row[5:7]:
-            cell.number_format = "#,##0.00"
-    for row in sheet.iter_rows(min_row=sheet.max_row - len(plan["totals"]) + 1, max_row=sheet.max_row):
-        for cell in row:
-            cell.font = Font(bold=True)
-    for column, width in zip("ABCDEFGH", (5, 10, 26, 22, 11, 13, 15, 20)):
+    for cell in sheet[sheet.max_row]:  # the total
+        cell.font = Font(bold=True)
+    for column, width in zip("ABCDEFGH", (5, 10, 30, 24, 20, 16, 11, 18)):
         sheet.column_dimensions[column].width = width
     for row in sheet.iter_rows(min_row=start):
         for cell in row:
@@ -277,8 +306,7 @@ def order_pdf(plan: dict, lang: str = "en") -> bytes:
     cell_style = ParagraphStyle("OrderCell", parent=body_style, fontSize=8.5, leading=11)
     head_style = ParagraphStyle("OrderHead", parent=cell_style, textColor=colors.white)
 
-    text, table, _ = _rows(plan, lang)
-    money = lambda value: f"{value:,.2f}" if isinstance(value, Decimal) else str(value)  # noqa: E731
+    text, table = _rows(plan, lang)
     data = []
     def photo(path: str | None):
         stream = _thumbnail(path)
@@ -291,12 +319,12 @@ def order_pdf(plan: dict, lang: str = "en") -> bytes:
 
     for index, row in enumerate(table):
         style = head_style if index == 0 else cell_style
-        cells = [photo(cell) if index and column == 1 else Paragraph(escape(say(money(cell if cell is not None else ""))), style)
+        cells = [photo(cell) if index and column == 1 else Paragraph(escape(say(str(cell if cell is not None else ""))), style)
                  for column, cell in enumerate(row)]
         data.append(list(reversed(cells)) if rtl else cells)
-    widths = [8 * mm, 17 * mm, 27 * mm, 37 * mm, 18 * mm, 20 * mm, 22 * mm, 25 * mm]
+    widths = [8 * mm, 17 * mm, 34 * mm, 30 * mm, 27 * mm, 24 * mm, 17 * mm, 24 * mm]  # 181 mm: the A4 text width
     grid = Table(data, colWidths=list(reversed(widths)) if rtl else widths, repeatRows=1)
-    footer_rows = len(plan["totals"])
+    footer_rows = 1
     grid.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#172A45")),
         ("ROWBACKGROUNDS", (0, 1), (-1, -1 - footer_rows), [colors.white, colors.HexColor("#F4F6FA")]),
@@ -305,10 +333,7 @@ def order_pdf(plan: dict, lang: str = "en") -> bytes:
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
     ]))
-    facts = [(text["product"], _title(plan, lang))]
-    if plan["merchant_name"]:
-        facts.append((text["merchant"], plan["merchant_name"]))
-    facts.append((text["date"], datetime.now(timezone.utc).strftime("%Y-%m-%d")))
+    facts = _facts(plan, lang)
     story = [Paragraph(escape(say(text["title"])), title_style), Spacer(1, 4 * mm)]
     story += [Paragraph(escape(f"{say(value)} :{say(label)}" if rtl else f"{label}: {say(value)}"), body_style) for label, value in facts]
     story += [Spacer(1, 5 * mm), grid]
@@ -316,5 +341,5 @@ def order_pdf(plan: dict, lang: str = "en") -> bytes:
         story += [Spacer(1, 4 * mm), Paragraph(escape(say(text["split"])), body_style)]
     stream = io.BytesIO()
     SimpleDocTemplate(stream, pagesize=A4, leftMargin=14 * mm, rightMargin=14 * mm, topMargin=16 * mm, bottomMargin=16 * mm,
-                      title=_title(plan, lang)).build(story)
+                      title=_title(plan, lang) or text["title"]).build(story)
     return stream.getvalue()

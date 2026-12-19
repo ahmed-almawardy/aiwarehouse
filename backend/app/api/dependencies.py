@@ -59,7 +59,6 @@ def require_roles(*allowed_roles: str):
 
 
 require_product_editor = require_roles("admin", "dev", "moderator")
-require_admin_panel_access = require_roles("admin", "dev", "moderator", "normal")
 require_admin_or_dev = require_roles("admin", "dev")
 require_chatbot_access = require_roles("dev", "admin", "moderator")
 
