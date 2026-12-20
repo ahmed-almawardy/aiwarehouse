@@ -316,7 +316,9 @@ function toggleVariants(id: string) {
               <button type="button" class="product-name-button" dir="auto" @click="toggleDetails(product.id)">
                 {{ product.name }}
               </button>
-              <ImportBadge :kind="importBadges.productBadge(product.id)" />
+              <small>
+                <ImportBadge :kind="importBadges.productBadge(product.id)" />
+              </small>
               <small v-if="product.brand" class="product-brand" dir="auto">{{ product.brand }}</small>
               <small class="product-id">{{ product.sku || product.id.slice(0, 8) }}</small>
             </div>
