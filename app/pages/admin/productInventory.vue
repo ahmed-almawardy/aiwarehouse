@@ -234,11 +234,11 @@ onBeforeUnmount(() => window.removeEventListener('message', onStoreMessage))
 
 .add-product-button,
 .product-edit-button {
-  height: 34px;
+  height: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 2px;
   border: 1px solid var(--accent-border);
   background: var(--panel-2);
   color: var(--accent-text);
