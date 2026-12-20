@@ -378,7 +378,7 @@ onBeforeUnmount(() => {
         </section>
     </div>
     <div id="variants-panel" v-show="activeTab === 'variants'" role="tabpanel" aria-labelledby="variants-tab">
-        <section v-if="product" ref="detail" class="record pane" tabindex="-1" :aria-label="batch ? variantTitle(batch) : title(product)">
+        <section v-if="product" ref="detail" class="record pane" :class="{ 'showing-details': view === 'info' }" tabindex="-1" :aria-label="batch ? variantTitle(batch) : title(product)">
           <template v-if="!batch">
             <div class="identity">
               <div class="intro">
@@ -553,9 +553,13 @@ onBeforeUnmount(() => {
               </div>
             </article>
           </template>
-          <section v-else class="sheet">
+          <section v-else class="sheet product-details">
+            <USeparator />
             <p class="extra-average">{{ t('avgPrice') }} · {{ averageBatchPrice(product) }}</p>
-            <h3 class="alternate-title">{{ locale === 'ar' ? product.name : product.name_ar }}</h3>
+            <template v-if="product.name_ar && product.name_ar !== product.name">
+              <h3 class="alternate-title" dir="auto">{{ locale === 'ar' ? product.name : product.name_ar }}</h3>
+              <USeparator />
+            </template>
             <dl class="facts">
               <div v-if="product.manufacturer_name"><dt>{{ t('invManufacturer') }}</dt><dd>{{ product.manufacturer_name }}</dd></div>
               <div v-if="product.subcategory_name"><dt>{{ t('invSubcategory') }}</dt><dd>{{ product.subcategory_name }}</dd></div>
@@ -572,32 +576,35 @@ onBeforeUnmount(() => {
               <div v-if="product.country_of_origin"><dt>{{ t('invOrigin') }}</dt><dd>{{ origin(product.country_of_origin) }}</dd></div>
               <div><dt>{{ t('photos') }}</dt><dd>{{ photoCount(product) }}</dd></div>
             </dl>
+            <USeparator />
             <h3>{{ t('productDescription') }}</h3>
-              <template v-if="product.description_ar || product.description_en">
-                <section v-if="product.description_ar" class="bilingual-description bilingual-description-ar" lang="ar" dir="rtl">
-                  <strong>الوصف بالعربية</strong>
-                  <p>{{ product.description_ar }}</p>
-                </section>
-                <section v-if="product.description_en" class="bilingual-description bilingual-description-en" lang="en" dir="ltr">
-                  <strong>English description</strong>
-                  <p>{{ product.description_en }}</p>
-                </section>
-              </template>
-              <p v-else dir="auto">{{ t('noDescription') }}</p>
-          <section class="barcode-section">
-            <div class="detail-block-title"><Barcode :size="15" />{{ t('barcode') }}</div>
-            <div v-if="product.barcode" class="barcode-card">
-              <div class="barcode-art"><img :src="api.barcodePreviewUrl(product.id)" :alt="`Barcode ${product.barcode}`"></div>
-              <div class="barcode-copy">
-                <strong>{{ product.barcode }}</strong>
-                <small>{{ product.barcode_format || 'Barcode' }}</small>
+            <template v-if="product.description_ar || product.description_en">
+              <section v-if="product.description_ar" class="bilingual-description bilingual-description-ar" lang="ar" dir="rtl">
+                <strong>الوصف بالعربية</strong>
+                <p>{{ product.description_ar }}</p>
+              </section>
+              <USeparator v-if="product.description_ar && product.description_en" />
+              <section v-if="product.description_en" class="bilingual-description bilingual-description-en" lang="en" dir="ltr">
+                <strong>English description</strong>
+                <p>{{ product.description_en }}</p>
+              </section>
+            </template>
+            <p v-else dir="auto">{{ t('noDescription') }}</p>
+            <USeparator />
+            <section class="barcode-section">
+              <div class="detail-block-title"><Barcode :size="15" />{{ t('barcode') }}</div>
+              <div v-if="product.barcode" class="barcode-card">
+                <div class="barcode-art"><img :src="api.barcodePreviewUrl(product.id)" :alt="`Barcode ${product.barcode}`"></div>
+                <div class="barcode-copy">
+                  <strong>{{ product.barcode }}</strong>
+                  <small>{{ product.barcode_format || 'Barcode' }}</small>
+                </div>
+                <a :href="api.barcodeDownloadUrl(product.id)" :download="`barcode-${product.barcode}.svg`">
+                  <Download :size="14" />{{ t('downloadBarcode') }}
+                </a>
               </div>
-              <a :href="api.barcodeDownloadUrl(product.id)" :download="`barcode-${product.barcode}.svg`">
-                <Download :size="14" />{{ t('downloadBarcode') }}
-              </a>
-            </div>
-            <div v-else class="no-media">{{ t('barcodeMissing') }}</div>
-          </section>
+              <div v-else class="no-media">{{ t('barcodeMissing') }}</div>
+            </section>
           </section>
         </section>
     </div>
@@ -637,7 +644,7 @@ button{appearance:none;background:transparent;border:0;color:inherit;padding:0;f
 .inventory-tabs button:enabled:hover{background:var(--panel)}
 .inventory-tabs button[aria-selected=true]{background:var(--panel);color:var(--accent-text);border-color:var(--accent-border);box-shadow:inset 0 -3px var(--accent),var(--shadow-sm)}
 .inventory-tabs [aria-selected=true] .count{background:var(--accent);color:var(--accent-contrast)}
-.catalog .scroll{max-height:max(380px,calc(100dvh - 425px));flex:auto}
+.catalog .scroll{max-height:max(72dvh,calc(100dvh - 245px));flex:auto}
 .product-columns{display:grid;grid-template-columns:minmax(0,1fr) 12% 17% 21% 22px;align-items:center;gap:14px;width:100%;text-align:start;padding:19px 24px;border-inline-start:4px solid transparent}
 .product-head{background:var(--panel-2);font-weight:700;color:var(--muted);font-size:14px;border-bottom:var(--rule)}
 .item{border-bottom:var(--rule);font-weight:650;overflow-wrap:anywhere}
@@ -723,7 +730,11 @@ div.columns{background:var(--panel-2);position:sticky;top:0;z-index:1;color:var(
 .variant-prices dd{margin:4px 0 0;font-weight:600;font-variant-numeric:tabular-nums}
 .variant-sheet .variant-download{width:fit-content;color:var(--accent);font-size:14px;min-height:42px}
 .variant-download:hover{text-decoration:underline}
-.variant-sheet :deep([data-slot="border"]){border-color:var(--line)}
+.record.showing-details{height:auto;overflow:visible}
+.showing-details .product-details{flex:none;min-height:0;overflow:visible;padding-top:16px}
+.product-details .bilingual-description p{margin-top:10px}
+.product-details .barcode-card{margin-top:10px}
+.sheet :deep([data-slot="border"]){border-color:var(--line)}
 .variant-sheet h3{font-size:17px;font-weight:600;line-height:1.45}
 .sheet>*+*{margin-top:18px}
 .sheet p{line-height:1.75;white-space:pre-line}
