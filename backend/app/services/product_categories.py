@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import Product
+from app.models.entities import Manufacturer, Product, Subcategory
+from app.services.field_errors import FieldValueError
 
 DEFAULT_CATEGORY = "Other"
 MAX_LENGTH = 80
@@ -21,6 +23,9 @@ async def resolve_category(db: AsyncSession, value) -> str:
     if clean.lower() in _OTHER:
         return DEFAULT_CATEGORY
     existing = await db.scalar(select(Product.category).where(func.lower(Product.category) == clean.lower()).limit(1))
+    if not existing:
+        # A user can create a subcategory before the first product has been saved.
+        existing = await db.scalar(select(Subcategory.category).where(func.lower(Subcategory.category) == clean.lower()).limit(1))
     return existing or clean
 
 
@@ -33,3 +38,37 @@ async def list_categories(db: AsyncSession) -> list[dict]:
     if not any(item["name"] == DEFAULT_CATEGORY for item in items):
         items.append({"name": DEFAULT_CATEGORY, "products": 0})
     return items
+
+
+async def ensure_option(db: AsyncSession, name: str, category: str | None = None) -> dict:
+    """Return the canonical spelling and ID, even if another editor concurrently added this option."""
+    model = Manufacturer if category is None else Subcategory
+    values = {"name": name}
+    query = select(model).where(func.lower(model.name) == func.lower(name))
+    if category is not None:
+        values["category"] = category
+        query = query.where(Subcategory.category == category)
+    await db.execute(insert(model).values(**values).on_conflict_do_nothing())
+    row = (await db.scalars(query)).one()
+    return {"id": str(row.id), "name": row.name, **({"category": category} if category else {})}
+
+
+async def detail_options(db: AsyncSession) -> dict:
+    manufacturers = await db.scalars(select(Manufacturer).order_by(func.lower(Manufacturer.name)))
+    subcategories = await db.scalars(select(Subcategory).order_by(func.lower(Subcategory.name)))
+    return {
+        "manufacturers": [{"id": str(row.id), "name": row.name} for row in manufacturers],
+        "subcategories": [{"id": str(row.id), "name": row.name, "category": row.category} for row in subcategories],
+    }
+
+
+async def validate_details(db: AsyncSession, category: str, details: dict) -> None:
+    manufacturer_id = details.get("manufacturer_id")
+    if manufacturer_id and not await db.get(Manufacturer, manufacturer_id):
+        raise FieldValueError("Choose an existing manufacturer.", field="manufacturer_id", reason="manufacturer_unknown")
+    subcategory_id = details.get("subcategory_id")
+    if subcategory_id:
+        subcategory = await db.get(Subcategory, subcategory_id)
+        if not subcategory or subcategory.category != category:
+            raise FieldValueError("Choose a subcategory of the selected category.",
+                                  field="subcategory_id", reason="subcategory_mismatch")

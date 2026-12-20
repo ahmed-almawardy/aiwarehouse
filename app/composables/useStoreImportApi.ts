@@ -17,6 +17,7 @@ export interface StoreImportRow {
 }
 
 export interface StoreImport {
+  group?: Array<{ id: string; dealer: string; auto_confirm: boolean }>
   id: string; status: StoreImportStatus; urls: string[]; auto_confirm: boolean; error: string | null
   created_at: string | null; finished_at: string | null; saved_at: string | null; created_by?: string | null
   merchant: { id: string; name: string | null }
@@ -68,6 +69,8 @@ export function useStoreImportApi() {
   const base = '/api/v1/store-imports'
   const json = (method: string, body?: unknown) => ({ method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
   return {
+    startBatch: (links: Array<{ url: string; dealer?: string; auto_confirm: boolean }>) =>
+      request<{ ids: string[] }>(base + '/batch', json('POST', { links })),
     create: (urls: string[], dealer: string, autoConfirm: boolean) => request<StoreImport>(base, json('POST', { urls, dealer, auto_confirm: autoConfirm })),
     get: (id: string) => request<StoreImport>(`${base}/${id}`),
     item: (id: string, itemId: string) => request<StoreImportItem>(`${base}/${id}/items/${itemId}`),

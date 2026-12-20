@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID as PyUUID, uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, JSON, UniqueConstraint, func, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, Numeric, String, Text, JSON, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -184,9 +184,33 @@ def initial_product_status(quantity: int) -> str:
     return "in_stock" if quantity > 0 else "out_of_stock"
 
 
+class Manufacturer(Base):
+    __tablename__ = "manufacturers"
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(160))
+    __table_args__ = (
+        CheckConstraint("trim(name) <> ''", name="ck_manufacturers_name"),
+        Index("uq_manufacturers_name", func.lower(name), unique=True),
+    )
+
+
+class Subcategory(Base):
+    __tablename__ = "subcategories"
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    category: Mapped[str] = mapped_column(String(80))
+    name: Mapped[str] = mapped_column(String(160))
+    __table_args__ = (
+        CheckConstraint("trim(name) <> '' AND trim(category) <> ''", name="ck_subcategories_names"),
+        UniqueConstraint("id", "category", name="uq_subcategories_id_category"),
+        Index("uq_subcategories_name", category, func.lower(name), unique=True),
+    )
+
+
 class Product(Base):
     __tablename__ = "products"
     __table_args__ = (
+        ForeignKeyConstraint(["subcategory_id", "category"], ["subcategories.id", "subcategories.category"],
+                             name="fk_products_subcategory"),
         # Product lists are ordered newest first (created_at DESC, id DESC).
         Index("ix_products_created_id", "created_at", "id"),
         CheckConstraint("status IN ('draft', 'in_stock', 'out_of_stock')", name="ck_products_status_allowed"),
@@ -206,6 +230,12 @@ class Product(Base):
         String(80), CheckConstraint("trim(category) <> ''", name="ck_products_category_not_blank"),
         nullable=False, default="Other", server_default="Other", index=True,
     )
+    manufacturer_id: Mapped[PyUUID | None] = mapped_column(ForeignKey("manufacturers.id", name="fk_products_manufacturer"), index=True)
+    subcategory_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), index=True)
+    finish_type: Mapped[str | None] = mapped_column(String(160))
+    country_of_origin: Mapped[str | None] = mapped_column(String(2))
+    manufacturer: Mapped[Manufacturer | None] = relationship(viewonly=True)
+    subcategory: Mapped[Subcategory | None] = relationship(viewonly=True)
     # Optional: Amazon's fulfilment code (FN SKU) of the product; each variant can have its own too.
     fn_sku: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -1,5 +1,6 @@
 """Add store (Admin / Dev): import every product of store pages for one dealer, check them on the preview, save them.
 
+POST   /api/v1/store-imports/batch                  {links: [{url, dealer?, auto_confirm}]} -> independent import IDs
 POST   /api/v1/store-imports                        {urls, dealer, auto_confirm} -> the import (read in the background)
 GET    /api/v1/store-imports/{id}                   the import, its progress and its products (the preview's list)
 GET    /api/v1/store-imports/{id}/items/{item}      one product to edit
@@ -48,7 +49,7 @@ from app.models.entities import (
 )
 from app.services.background_jobs import enqueue_job
 from app.services.inventory import merchant_dict
-from app.services.product_import import ImportProblem, import_listing
+from app.services.product_import import MERCHANTS, ImportProblem, import_listing
 from app.services.product_import.stores import store_kind
 from app.services.product_import.web import MEDIA_HOSTS, _allowed
 from app.services.store_import import (
@@ -118,6 +119,44 @@ def _editable(store_import: StoreImport) -> None:
 
 # ---- imports --------------------------------------------------------------------------------------------------------
 
+class StoreLinkIn(BaseModel):
+    url: str = Field(min_length=1, max_length=4096)
+    dealer: str | None = Field(None, max_length=160)
+    auto_confirm: bool = False
+
+
+class StoreBatchIn(BaseModel):
+    links: list[StoreLinkIn] = Field(min_length=1, max_length=MAX_URLS)
+
+
+@router.post("/api/v1/store-imports/batch", status_code=201)
+async def start_store_batch(payload: StoreBatchIn, db: AsyncSession = Depends(get_db),
+                            user: User = Depends(require_admin_or_dev)):
+    """Validate the whole submission before creating independent, single-link imports."""
+    rows = []
+    seen = set()
+    for link in payload.links:
+        url = link.url.strip()
+        kind = store_kind(url)
+        if not kind or url in seen:
+            raise HTTPException(422, "Choose a different valid store page for each link.")
+        seen.add(url)
+        name = " ".join((link.dealer or "").split()) or MERCHANTS[kind]
+        rows.append((url, name, link.auto_confirm))
+
+    ids = [uuid4() for _ in rows]
+    group = [str(key) for key in ids]
+    for key, (url, name, auto) in zip(ids, rows):
+        dealer = await ensure_dealer(db, name, commit=False)
+        db.add(StoreImport(id=key, merchant_id=dealer.id, created_by_user_id=user.id, urls=[url],
+                           auto_confirm=auto, status="running", state={**runner.new_state([url]), "group": group}))
+    await db.commit()
+    for key in ids:
+        await enqueue_job(db, "store_imports.run", {"import_id": str(key), "actor_user_id": str(user.id)},
+                          resource=("store_import", key), actor_user_id=user.id)
+    return {"ids": group}
+
+
 @router.post("/api/v1/store-imports", status_code=201)
 async def create_store_import(payload: StoreImportIn, db: AsyncSession = Depends(get_db), user: User = Depends(require_admin_or_dev)):
     urls = list(dict.fromkeys(url.strip() for url in payload.urls if url.strip()))
@@ -147,7 +186,19 @@ async def get_store_import(import_id: str, db: AsyncSession = Depends(get_db), u
                               resource=("store_import", store_import.id), actor_user_id=actor, inline=True)
         db.expire_all()
         store_import = await _import(db, import_id)
-    return import_summary(store_import)
+    return await _group_summary(db, store_import)
+
+
+async def _group_summary(db: AsyncSession, store_import: StoreImport) -> dict:
+    summary = import_summary(store_import)
+    group = (store_import.state or {}).get("group", [])
+    if len(group) > 1:
+        rows = await db.execute(select(StoreImport.id, Merchant.name, StoreImport.auto_confirm)
+                                .join(Merchant, Merchant.id == StoreImport.merchant_id)
+                                .where(StoreImport.id.in_([UUID(key) for key in group])))
+        peers = {str(key): {"id": str(key), "dealer": name, "auto_confirm": auto} for key, name, auto in rows}
+        summary["group"] = [peers[key] for key in group if key in peers]
+    return summary
 
 
 @router.get("/api/v1/store-imports/{import_id}/items/{item_id}")
@@ -327,7 +378,7 @@ async def confirm_store_import(import_id: str, db: AsyncSession = Depends(get_db
     await db.commit()
     await enqueue_job(db, "store_imports.save", {"import_id": str(store_import.id), "actor_user_id": str(user.id)},
                       resource=("store_import", store_import.id), actor_user_id=user.id)
-    return import_summary(await _import(db, import_id))
+    return await _group_summary(db, await _import(db, import_id))
 
 
 @router.post("/api/v1/store-imports/{import_id}/cancel")
@@ -338,7 +389,7 @@ async def cancel_store_import(import_id: str, db: AsyncSession = Depends(get_db)
         store_import.status, store_import.error, store_import.finished_at = "ready", "stopped", datetime.now(timezone.utc)
         store_import.state = {**store_import.state, "listings": [], "products": []}
         await db.commit()
-    return import_summary(await _import(db, import_id))
+    return await _group_summary(db, await _import(db, import_id))
 
 
 @router.delete("/api/v1/store-imports/{import_id}", status_code=204)

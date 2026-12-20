@@ -27,12 +27,16 @@ def test_product_serializer_uses_original_photo_as_canonical_image(tmp_path, mon
     monkeypatch.setattr(settings, "data_dir", tmp_path)
 
     product = Product(
-        id=uuid4(), name="Test item", sku="T-1",
+        id=uuid4(), name="Test item",
         description_ar="كرسي مكتب مبطن بظهر قابل للتعديل.",
         description_en="An upholstered office chair with an adjustable backrest.",
-        price=Decimal("12.50"), quantity=4, status="in_stock",
+        status="in_stock",
         created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc),
     )
+    product.product_props = [ProductProp(
+        id=uuid4(), price=Decimal("12.50"), quantity=4, currency="EGP",
+        color_name="Black", color_hex="#000000", created_at=product.created_at, updated_at=product.updated_at,
+    )]
     # Deliberately put generated first to prove serialization does not rely on
     # ORM relationship ordering.
     product.images = [
@@ -75,7 +79,7 @@ async def test_ai_draft_creation_rejects_monolingual_description_before_writing(
     with pytest.raises(ValueError, match="AI-generated product descriptions must contain Arabic first and English second"):
         await create_draft_product(
             object(), name="New product", description="A product description in English only.",
-            source_image=Path("/not-needed.jpg"), generated=[],
+            source_image=Path("/not-needed.jpg"), generated=[], color_name="Black", color_hex="#000000",
             actor_role="admin", price=Decimal("20.00"), quantity=3,
         )
 
@@ -88,8 +92,8 @@ def test_product_without_original_photo_does_not_promote_generated_variant(tmp_p
     monkeypatch.setattr(settings, "data_dir", tmp_path)
 
     product = Product(
-        id=uuid4(), name="Generated-only item", sku="T-2", description_en="No source photo",
-        price=Decimal("2.00"), quantity=1, status="in_stock",
+        id=uuid4(), name="Generated-only item", description_en="No source photo",
+        status="in_stock",
         created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc),
     )
     product.images = [
@@ -107,8 +111,8 @@ def test_product_without_original_photo_does_not_promote_generated_variant(tmp_p
 def test_product_serializer_preserves_multiple_commercial_batches_under_one_product():
     now = datetime.now(timezone.utc)
     product = Product(
-        id=uuid4(), name="Samsung TV", sku="TV-SAM-01", description_en="Bilingual description",
-        price=Decimal("666.00"), quantity=8, status="in_stock",
+        id=uuid4(), name="Samsung TV", description_en="Bilingual description",
+        status="in_stock",
         created_at=now, updated_at=now,
     )
     product.images = []
@@ -153,8 +157,8 @@ def test_product_serializer_preserves_multiple_commercial_batches_under_one_prod
 def test_product_serializer_sums_all_batches_when_currency_matches():
     now = datetime.now(timezone.utc)
     product = Product(
-        id=uuid4(), name="Samsung TV", sku="TV-SAM-02", description_en="Bilingual description",
-        price=Decimal("666.00"), quantity=8, status="in_stock", created_at=now, updated_at=now,
+        id=uuid4(), name="Samsung TV", description_en="Bilingual description",
+        status="in_stock", created_at=now, updated_at=now,
     )
     product.images = []
     product.barcodes = []

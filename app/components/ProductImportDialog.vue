@@ -66,7 +66,8 @@ function openProductPage() {
 }
 
 const store = computed(() => importStore(link.value))
-const busy = computed(() => phase.value !== 'idle')
+const storeBusy = ref(false)
+const busy = computed(() => storeBusy.value || phase.value !== 'idle')
 
 /** The Add product dialog already holds something typed: importing replaces it, so ask first. */
 async function addDraftInUse() {
@@ -209,6 +210,7 @@ async function run() {
 
 /** Cancel stops a running import; when idle it closes the dialog. */
 function cancel() {
+  if (storeBusy.value) return
   if (controller) {
     controller.abort()
     return
@@ -218,6 +220,7 @@ function cancel() {
 const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') cancel() }
 /** Arrow keys move between the two choices, as in any tab list. */
 function onModeKey(event: KeyboardEvent) {
+  if (busy.value) return
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
   event.preventDefault()
   mode.value = mode.value === 'product' ? 'store' : 'product'
@@ -237,11 +240,11 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="pi-backdrop" role="presentation" @click.self="busy || emit('close')">
-    <section class="pi-box" role="dialog" aria-modal="true" aria-labelledby="pi-title" :aria-describedby="mode === 'product' ? 'pi-intro' : undefined">
+    <section class="pi-box" :class="{ 'pi-wide': mode === 'store' }" role="dialog" aria-modal="true" aria-labelledby="pi-title" :aria-describedby="mode === 'product' ? 'pi-intro' : undefined">
       <header class="pi-header">
         <span class="pi-icon" aria-hidden="true"><Store v-if="mode === 'store'" :size="18" /><Link2 v-else :size="18" /></span>
         <h2 id="pi-title">{{ mode === 'store' ? t('storeImportTitle') : t('importTitle') }}</h2>
-        <button type="button" class="pi-close" :aria-label="t('close')" :title="t('close')" @click="emit('close')"><X :size="18" /></button>
+        <button type="button" class="pi-close" :disabled="storeBusy" :aria-label="t('close')" :title="t('close')" @click="emit('close')"><X :size="18" /></button>
       </header>
 
       <div class="pi-modes" role="tablist" :aria-label="t('importModes')">
@@ -255,7 +258,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <StoreImportForm v-if="mode === 'store'" :dealer="initialDealer" @cancel="emit('close')" @started="storeStarted" />
+      <StoreImportForm v-if="mode === 'store'" :dealer="initialDealer" @busy="storeBusy = $event" @cancel="emit('close')" @started="storeStarted" />
       <form v-else class="pi-body" novalidate @submit.prevent="run">
         <p id="pi-intro" class="pi-intro">{{ t('importIntro') }}</p>
         <ul class="pi-stores" :aria-label="t('importStores')">
@@ -330,6 +333,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .pi-backdrop { position: fixed; inset: 0; z-index: 130; display: grid; place-items: center; padding: 16px; background: var(--scrim); backdrop-filter: blur(3px); }
 .pi-box { width: min(520px, 100%); max-height: calc(100dvh - 32px); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--panel); color: var(--text); box-shadow: var(--shadow); animation: pi-pop var(--dur-base) var(--ease-out); }
+.pi-box.pi-wide { width: min(980px, 100%); min-width: 0; }
 .pi-header { display: flex; align-items: center; gap: 10px; padding: 18px 22px 0; }
 .pi-header h2 { flex: 1; margin: 0; font-size: 18px; }
 .pi-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-text); }

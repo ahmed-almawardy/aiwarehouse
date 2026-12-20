@@ -28,6 +28,7 @@
     "@videojs/html": "^10.7.0",
     "@vitejs/devtools-vitest": "^0.8.3",
     "@vue/devtools-core": "^8.2.1",
+    "flag-icons": "^7.9.0",
     "nuxt-charts": "^3.3.0",
     "pinia": "^4.1.0",
     "tailwindcss": "^4.3.5"

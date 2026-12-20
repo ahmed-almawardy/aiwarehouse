@@ -13,7 +13,7 @@ import { useAdminApi, type AdminProduct } from '~/composables/useAdminApi'
 import { ApiError } from '~/utils/apiError'
 import { arabicColorName } from '~/utils/arabicColors'
 import {
-  MAX_PHOTOS, MAX_VARIANTS, MAX_VIDEOS, cloneDraft, createPayload, emptyPending, fieldValue, initialDraft, isDraft, markCreated, mediaFiles,
+  MAX_PHOTOS, MAX_VARIANTS, MAX_VIDEOS, categoryOf, detailsPayload, productDetails, cloneDraft, createPayload, emptyPending, fieldValue, initialDraft, isDraft, markCreated, mediaFiles,
   newVariant, normalizeSku, photoProblem, placeServerErrors, productErrors, savedMedia, setProductDescription, skuProblem, variantChanges,
   optionalText, variantErrors, variantPayload, variantValues, videoProblem,
   type DescriptionField, type Draft, type FieldErrors, type MediaKind, type MediaOwner, type SaveProblem, type SavedMedia, type Scope,
@@ -137,7 +137,8 @@ export const useProductDraftStore = defineStore('productDraft', () => {
   /** Put back a draft restored from the device (throws for an incompatible one so auto-save drops it). */
   function replace(saved: unknown) {
     if (!isDraft(saved)) throw new Error('incompatible draft')
-    Object.assign(draft, saved)
+    // Drafts created before Product Details must preserve any saved product values.
+    Object.assign(draft, saved, { product: { ...productDetails(product.value), ...saved.product } })
   }
 
   /** Add a variant, or (product or a variant still incomplete) show what to finish first and return false. */
@@ -371,7 +372,7 @@ export const useProductDraftStore = defineStore('productDraft', () => {
     job.step = 'product'
     let latest = (await api.updateProduct(productId, {
       name: draft.product.name.trim(), name_ar: draft.product.nameAr.trim(), brand: draft.product.brand.trim(),
-      category: categoryOf(draft.product), fn_sku: optionalText(draft.product.fnSku) || null,
+      ...detailsPayload(draft.product), category: categoryOf(draft.product), fn_sku: optionalText(draft.product.fnSku) || null,
       description_ar: draft.product.descriptionAr.trim(), description_en: draft.product.descriptionEn.trim(),
       ...(draft.product.status ? { status: draft.product.status } : {}),
     })).product

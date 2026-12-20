@@ -1,3 +1,42 @@
+# AI Warehouse product details
+
+In **Product inventory**, open **Add product** or **Edit product** and expand **Product Details**.
+The four fields are optional. Select an existing manufacturer or subcategory, or choose Add to create a reusable
+option immediately. Cancelling the product leaves newly created options available. Subcategories are scoped to
+the category. Each category includes General. Nothing is assigned automatically.
+
+- Products store nullable `manufacturer_id` and `subcategory_id` UUIDs. The database checks that the subcategory belongs to the product category.
+- `finish_type` accepts up to 160 characters. `country_of_origin` stores an ISO 3166-1 alpha-2 code.
+  The picker includes 249 countries and territories. It searches Arabic and English names and codes and uses bundled SVG flags.
+- Clearing a field on edit sends null. An omitted field on PATCH stays unchanged except that changing category clears any previous subcategory.
+- The lookup lists are returned by `GET /api/v1/products/categories`. Admins and developers can reuse or create an option through
+  `POST /api/v1/products/detail-options` with `kind`, `name` and, for a subcategory, `category`.
+
+## Update an existing installation
+
+Use the existing project environment. Back up PostgreSQL before upgrading.
+From the project root, with the backend environment activated and the target database configured, run the following commands.
+
+```sh
+bun install --frozen-lockfile
+(cd backend && alembic upgrade head)
+bun run build
+```
+
+Restart the backend and frontend. The Compose startup command handles the Alembic upgrade when rebuilding the stack.
+Revision `20261223_0032` keeps existing products and adds the lookup tables, fields and audit changes.
+Downgrading to `20261222_0031` deletes the four new columns and lookup tables.
+
+## Verification
+
+Run `bun run check:frontend:regressions` and `bun run check:imports`. For the API tests, set `TEST_DATABASE_URL`
+to a disposable PostgreSQL database using the asyncpg driver. The fixtures rebuild tables in that database.
+Run `python -m pytest tests/test_product_details.py tests/test_product_categories.py` from the backend directory.
+With the live stack, test admin credentials and a Jumia dealer configured as described in the test file,
+run `bun run test:e2e tests/e2e/add-inventory.spec.ts -g "optional product details"`.
+
+---
+
 # AI Warehouse: migrate the Nuxt frontend from Node/npm to Bun
 
 This bundle contains only the files that need to be replaced. Paths are relative to the AI Warehouse project root.

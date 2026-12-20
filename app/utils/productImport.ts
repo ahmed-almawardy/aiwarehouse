@@ -4,7 +4,7 @@
  * Nothing here saves anything: the draft opens in the Add product dialog and the user creates the product from there.
  */
 import type { ImportedListing } from '../composables/useAdminApi'
-import { MAX_PHOTOS, MAX_VARIANTS, MAX_VIDEOS, emptyMedia, type Draft, type Variant } from './inventoryDraft'
+import { MAX_PHOTOS, MAX_VARIANTS, MAX_VIDEOS, emptyMedia, productDetails, type Draft, type Variant } from './inventoryDraft'
 
 export const IMPORT_STORES = [
   { id: 'amazon', label: 'Amazon', domains: ['amazon.eg', 'amzn.eu', 'amzn.to', 'amzn.eg'] },
@@ -110,7 +110,7 @@ export function importedDraft(listing: ImportedListing, files: MediaFiles): Draf
     product: {
       // The store's category (its breadcrumb): an existing category in other letter case keeps its spelling on save.
       name: listing.name ?? '', nameAr: listing.name_ar ?? '', brand: listing.brand ?? '', category: listing.category ?? '', descriptionAr, descriptionEn,
-      fnSku: '', ...emptyMedia(),
+      fnSku: '', ...productDetails(), ...emptyMedia(),
     },
     variants, active: 'product', nextKey: variants.length * 100 + 1,
   }

@@ -81,7 +81,13 @@ async def save_item(db: AsyncSession, store_import: StoreImport, item: StoreImpo
         found = drafts.changes(data)
         for field in found["product"]:
             value = data["product"][field]
-            setattr(product, field, await resolve_category(db, value) if field == "category" else _text(value))
+            if field == "category":
+                category = await resolve_category(db, value)
+                if product.category != category:
+                    product.subcategory_id = None
+                product.category = category
+            else:
+                setattr(product, field, _text(value))
         for variant in included(data):
             if variant.get("existing_id") and await _update_variant(db, product, variant, found["variants"].get(variant["key"], []), actor_user_id):
                 marks.append((product.id, UUID(variant["existing_id"]), "updated"))

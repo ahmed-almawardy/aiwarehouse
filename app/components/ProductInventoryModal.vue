@@ -2,7 +2,7 @@
 /**
  * Add Inventory modal: a "Product" tab (English and Arabic titles, optional brand, Arabic and English descriptions,
  * photo) and one tab per variant (merchant SKUs, price, quantity, colour with its Arabic name, Arabic and English
- * descriptions, photo). Every field but the brand is required. A product description is copied, as it is typed, to the
+ * descriptions, photo). Brand and the separate Product Details group are optional. A product description is copied, as it is typed, to the
  * variants that still have the product's text in that language; a variant's own edits stay on the variant.
  *
  * Photos (required, one or many) and videos (optional, one or many) are picked in <MediaPicker>, with a Photos | Videos
@@ -22,7 +22,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Image as ImageIcon,
   Check, CloudCheck, Globe, Link2, Lock, Package, Plus, RotateCcw, Tag, Trash2, TriangleAlert, X
 } from '@lucide/vue'
+import { ar, en } from '@nuxt/ui/locale'
 import EntityAutocomplete from './common/EntityAutocomplete.vue'
+import CountryOfOrigin from './CountryOfOrigin.vue'
+import { useProductDetails } from '~/composables/useProductDetails'
 import FoldSection from './FoldSection.vue'
 import MediaPicker from './MediaPicker.vue'
 import type { EntityAutocompleteItem } from '~/types/catalog'
@@ -71,6 +74,8 @@ async function createMerchant(name: string): Promise<EntityAutocompleteItem> {
 
 /* Category (required): suggestions from the categories in use; a new one is typed (or added from the list). The draft keeps
  * the saved name; the default "Other" shows as "أخرى" in Arabic, and either word means it. */
+const { inputs, load, loading, loadFailed, busy, failure, select, create, categoryKey } = useProductDetails(store.draft, props.product)
+const lookupText = ref({ manufacturer: '', subcategory: '' })
 const categories = ref<string[]>([OTHER_CATEGORY])
 const categoryLabel = (name: string) => (name === OTHER_CATEGORY ? t('invCategoryOther') : name)
 const categoryItems = computed<EntityAutocompleteItem[]>(() => categories.value
@@ -79,8 +84,14 @@ const categoryItems = computed<EntityAutocompleteItem[]>(() => categories.value
 const categoryText = computed({
   get: () => categoryLabel(store.draft.product.category ?? ''),
   set: (value: string) => {
+    const previous = categoryKey.value
     const typed = value.trim().toLowerCase()
     store.draft.product.category = ['other', 'أخرى', 'اخرى', t('invCategoryOther').toLowerCase()].includes(typed) ? OTHER_CATEGORY : value
+    if (previous !== categoryKey.value) {
+      store.draft.product.subcategoryId = null
+      lookupText.value.subcategory = ''
+      failure.value = ''
+    }
   },
 })
 async function createCategory(name: string): Promise<EntityAutocompleteItem> {
@@ -88,11 +99,10 @@ async function createCategory(name: string): Promise<EntityAutocompleteItem> {
   if (!categories.value.includes(clean)) categories.value.push(clean)
   return { id: clean, label: categoryLabel(clean) }
 }
-onMounted(() => {
-  api.getProductCategories()
-    .then(result => { categories.value = [...new Set([OTHER_CATEGORY, ...result.items.map(item => item.name)])] })
-    .catch(() => undefined) // typing a category still works
-})
+async function loadOptions() {
+  categories.value = [...new Set([...categories.value, ...await load()])]
+}
+onMounted(loadOptions)
 
 const firstField = ref<HTMLInputElement | null>(null)
 const body = ref<HTMLElement | null>(null)
@@ -248,6 +258,7 @@ const savedTime = computed(() => autosave.savedAt.value
 /** Valid: hand a copy to the page and close at once (the page saves it in the background). Not valid: show why.
  *  With `sendToWebsite` (Add product only) the page also sends the saved product to the website. */
 async function submit(sendToWebsite = false) {
+  if (busy.value) return
   if (!store.validate()) { void nudge(); return focusFirstInvalid() }
   const job = store.detach(sendToWebsite)
   await autosave.clear() // a failed save reopens this dialog with the job's copy, which is then saved again
@@ -276,7 +287,7 @@ async function discard() {
 }
 
 const close = () => emit('close')
-const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') close() }
+const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('[role="listbox"]')) close() }
 
 // "A product can't be added twice": check the name + brand shortly after the user stops typing.
 watch(() => [store.draft.product.name, store.draft.product.brand], () => {
@@ -315,6 +326,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <UApp :locale="locale === 'ar' ? ar : en" :toaster="null">
   <div class="inv-backdrop" role="presentation" @click.self="close">
     <section class="inv-modal" role="dialog" aria-modal="true" aria-labelledby="inv-title">
       <header class="inv-header">
@@ -325,7 +337,7 @@ onBeforeUnmount(() => {
         <div class="inv-header-actions">
           <!-- Add product only: save the product and send it to the website (needs a variant and no errors). -->
           <span v-if="!store.isEdit" class="inv-send" :title="store.sendToWebsiteBlocker ? t(store.sendToWebsiteBlocker) : undefined">
-            <button type="button" class="inv-outline" :disabled="!store.canSendToWebsite" @click="sendToWebsite">
+            <button type="button" class="inv-outline" :disabled="busy !== null || !store.canSendToWebsite" @click="sendToWebsite">
               <Globe :size="15" />{{ t('invSendToWebsite') }}
             </button>
           </span>
@@ -456,6 +468,47 @@ onBeforeUnmount(() => {
                 <small v-else class="inv-note">{{ t('invFnSkuHint') }}</small>
               </label>
             </div>
+          </FoldSection>
+          <FoldSection
+            id="inv-optional-details" class="inv-wide" :title="t('invOptionalDetails')" :summary="t('invAllOptional')"
+            :invalid="anyError('product', ['manufacturerId', 'subcategoryId', 'finishType', 'countryOfOrigin']) || !!failure"
+            :open="foldOpen('product:optional', false)" @update:open="setFold('product:optional', $event)"
+          >
+            <p v-if="loadFailed" class="inv-alert" role="alert">
+              {{ t('invOptionsFailed') }} <button type="button" @click="loadOptions">{{ t('tryAgain') }}</button>
+            </p>
+            <div class="inv-grid">
+              <div v-for="field in inputs" :key="field.key" :class="['inv-field', 'entity-autocomplete', { invalid: fieldError('product', field.key) }]">
+                <label :for="field.key">{{ t(field.title) }}</label>
+                <UInputMenu
+                  :id="field.key" :key="field.kind === 'subcategory' ? categoryKey : field.kind"
+                  :model-value="store.draft.product[field.key]" :items="field.items" value-key="id" label-key="label"
+                  clear open-on-click class="w-full" autocomplete="off" :maxlength="160" :aria-invalid="!!fieldError('product', field.key)"
+                  :disabled="field.disabled || !!busy || loading" :loading="busy === field.kind || loading"
+                  :placeholder="t(field.disabled ? 'invChooseCategory' : 'invSearchOrCreate')"
+                  v-model:search-term="lookupText[field.kind]"
+                  :create-item="lookupText[field.kind].trim() && !field.items.some(row => row.label.toLowerCase() === lookupText[field.kind].trim().toLowerCase()) ? 'always' : false"
+                  @update:model-value="select(field.kind, $event)" @create="create(field.kind, $event)"
+                >
+                  <template #create-item-label="{ item }">{{ t('invAddOption').replace('{name}', String(item)) }}</template>
+                  <template #empty>{{ t('invSearchOrCreate') }}</template>
+                </UInputMenu>
+                <small v-if="fieldError('product', field.key)" class="inv-error">{{ fieldError('product', field.key) }}</small>
+              </div>
+              <label :class="['inv-field', { invalid: fieldError('product', 'finishType') }]">
+                <span>{{ t('invFinish') }}</span>
+                <input v-model="store.draft.product.finishType" maxlength="160"
+                  :placeholder="t('invFinishExample')" :aria-invalid="!!fieldError('product', 'finishType')">
+                <small v-if="fieldError('product', 'finishType')" class="inv-error">{{ fieldError('product', 'finishType') }}</small>
+              </label>
+              <div :class="['inv-field', 'entity-autocomplete', { invalid: fieldError('product', 'countryOfOrigin') }]">
+                <label for="countryOfOrigin">{{ t('invOrigin') }}</label>
+                <CountryOfOrigin id="countryOfOrigin" v-model="store.draft.product.countryOfOrigin"
+                  :aria-invalid="!!fieldError('product', 'countryOfOrigin')" />
+                <small v-if="fieldError('product', 'countryOfOrigin')" class="inv-error">{{ fieldError('product', 'countryOfOrigin') }}</small>
+              </div>
+            </div>
+            <small v-if="failure" class="inv-error" role="alert">{{ failure }}</small>
           </FoldSection>
           <!-- Edit product only: Draft / In stock / Out of stock -->
           <div v-if="props.product" class="inv-field inv-wide">
@@ -688,13 +741,14 @@ onBeforeUnmount(() => {
           <button type="button" :class="['inv-secondary', { danger: confirmDiscard }]" @click="discard">
             {{ confirmDiscard ? t('invDiscardConfirm') : t('invDiscard') }}
           </button>
-          <button type="submit" class="inv-primary">
+          <button type="submit" class="inv-primary" :disabled="!!busy">
             {{ store.isEdit ? t('invSaveChanges') : t('invSubmit') }}
           </button>
         </footer>
       </form>
     </section>
   </div>
+  </UApp>
 </template>
 
 <style scoped>
@@ -756,7 +810,7 @@ onBeforeUnmount(() => {
 .inv-field input:focus-visible, .inv-field textarea:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); }
 /* A wrong field: red border and tint, red label, its message right under it (!important: the theme styles every
    .admin-content input with !important, and its focus ring too). */
-.inv-field.invalid > span { color: var(--danger); }
+.inv-field.invalid > span, .inv-field.invalid > label { color: var(--danger); }
 .inv-field input[aria-invalid='true']:not([type='color']):not([type='file']), .inv-field textarea[aria-invalid='true'] {
   border-color: var(--danger) !important; background: color-mix(in srgb, var(--danger-soft) 55%, var(--input-bg)) !important;
 }
@@ -800,7 +854,7 @@ onBeforeUnmount(() => {
 .inv-status-option.selected { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
 .inv-status-option:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* The merchant picker (Nuxt UI input) matches the 40px SKU input beside it. */
-.inv-field :deep(.entity-autocomplete input) { min-height: 40px; font: inherit; font-weight: 500; }
+.inv-field :deep(.entity-autocomplete input), .inv-field.entity-autocomplete :deep(input) { min-height: 40px; font: inherit; font-weight: 500; }
 .inv-ok { width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid var(--accent-dark); border-radius: var(--radius-sm); background: var(--accent); color: var(--accent-contrast); cursor: pointer; }
 .inv-add-sku { justify-self: start; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding-inline: 12px; border: 1px dashed var(--accent-border); border-radius: var(--radius-sm); background: transparent; color: var(--accent-text); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
 

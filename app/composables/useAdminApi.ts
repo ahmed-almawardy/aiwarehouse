@@ -168,7 +168,18 @@ export interface AdminProductImage {
   image_type: string
 }
 
-export interface AdminProduct {
+export interface ProductDetailsPayload {
+  manufacturer_id: string | null
+  subcategory_id: string | null
+  finish_type: string | null
+  country_of_origin: string | null
+}
+
+export interface DetailOption { id: string; name: string; category?: string }
+
+export interface AdminProduct extends Partial<ProductDetailsPayload> {
+  manufacturer_name?: string | null
+  subcategory_name?: string | null
   id: string
   brand: string | null
   /** Required; products from before categories existed are under "Other". */
@@ -209,7 +220,7 @@ export interface AdminProduct {
   inventory_value?: string | null
   inventory_value_currency?: string | null
   inventory_value_by_currency?: Array<{ currency: string; amount: string }>
-  image?: string
+  image?: string | null
   created_at: string | null
   updated_at: string | null
 }
@@ -410,7 +421,7 @@ export interface InventoryVariantPayload {
   /** Add Inventory only: how many of the uploaded variant photos belong to this variant. */
   photo_count?: number
 }
-export interface InventoryProductPayload {
+export interface InventoryProductPayload extends ProductDetailsPayload {
   name: string
   name_ar: string
   brand: string | null
@@ -653,10 +664,16 @@ export function useAdminApi() {
 
   /** The categories in use, with their number of products ("Other" always included). */
   function getProductCategories() {
-    return request<{ items: Array<{ name: string; products: number }> }>('/api/v1/products/categories')
+    return request<{ items: Array<{ name: string; products: number }>; manufacturers: DetailOption[]; subcategories: DetailOption[] }>('/api/v1/products/categories')
   }
 
-  function updateProduct(productId: string, payload: { name?: string; name_ar?: string; brand?: string | null; category?: string; fn_sku?: string | null; description_ar?: string; description_en?: string; color_name?: string; color_hex?: string; price?: string; currency?: string; product_prop_id?: string; status?: string; merchant_id?: string | null; }) {
+  function createDetailOption(kind: 'manufacturer' | 'subcategory', name: string, category?: string) {
+    return request<DetailOption>('/api/v1/products/detail-options', {
+      method: 'POST', body: JSON.stringify({ kind, name, category }),
+    })
+  }
+
+  function updateProduct(productId: string, payload: Partial<ProductDetailsPayload> & { name?: string; name_ar?: string; brand?: string | null; category?: string; fn_sku?: string | null; description_ar?: string; description_en?: string; color_name?: string; color_hex?: string; price?: string; currency?: string; product_prop_id?: string; status?: string; merchant_id?: string | null; }) {
     return realtimeRequest<{ product: AdminProduct }>('products.update', { product_id: productId, ...payload })
   }
 
@@ -819,5 +836,5 @@ export function useAdminApi() {
     }
   }
 
-  return { apiUrl, request, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getDashboardSummary, getProducts, createProduct, createInventoryProduct, importProduct, importFromPages, importMedia, sendProductToWebsite, sendVariantsToWebsite, findProductIdentity, getProductCategories, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, copyBatches, withdrawBatch, stockInVariant, planStockOutOrder, stockOutOrder, exportStockOutOrder, downloadBarcodeLabels, getWithdrawals, getReceipts, uploadProductImage, uploadProductBatchImage, uploadProductVideo, uploadProductBatchVideo, deleteProductImage, deleteProductMedia, getVariants, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
+  return { apiUrl, request, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getDashboardSummary, getProducts, createProduct, createInventoryProduct, importProduct, importFromPages, importMedia, sendProductToWebsite, sendVariantsToWebsite, findProductIdentity, getProductCategories, createDetailOption, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, copyBatches, withdrawBatch, stockInVariant, planStockOutOrder, stockOutOrder, exportStockOutOrder, downloadBarcodeLabels, getWithdrawals, getReceipts, uploadProductImage, uploadProductBatchImage, uploadProductVideo, uploadProductBatchVideo, deleteProductImage, deleteProductMedia, getVariants, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
 }

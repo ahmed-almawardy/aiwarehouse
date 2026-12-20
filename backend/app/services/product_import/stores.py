@@ -39,7 +39,10 @@ class StorePage:
 
 def store_kind(url: str) -> str | None:
     """"amazon" / "noon" for a store page these readers can list, else None (a product page is not a store)."""
-    parsed = urlparse((url or "").strip())
+    try:
+        parsed = urlparse((url or "").strip())
+    except ValueError:
+        return None
     if parsed.scheme not in ("http", "https"):
         return None
     if host_in(parsed.hostname, STORES["amazon"]):

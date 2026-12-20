@@ -111,16 +111,20 @@ Page-specific styles go in the component's `<style scoped>`.
 - **Folded descriptions**: in a product's details the product description is folded under its header (like the variants)
   and opened with a click.
 - **Field groups in Add / Edit product** (`FoldSection.vue`: a header button with a line saying what the group holds, the
-  body in `<CollapseTransition>`): Product tab: [titles, brand, category, FN SKU] and [Arabic and English descriptions];
+  body in `<CollapseTransition>`): Product tab: [titles, brand, category, FN SKU], [optional product details] and [Arabic and English descriptions];
   each variant: [price, quantity, set of], [colour, style, size] and [Arabic and English descriptions], whose line says
-  "Same as the product's description" or starts the variant's own text. Every group starts open except a variant's
-  descriptions; a group opens by itself while one of its fields shows an error. Status and photos stay outside the groups.
+  "Same as the product's description" or starts the variant's own text. Optional product details and variant descriptions start collapsed.
+  Any group with a field error opens automatically. Status and photos stay outside the groups.
 - **Description text** is regular weight and small enough to read as body text: 14 px (Arabic 15 px, line height 1.9) in the
   catalogue and the edit window, 13 px in tables (Withdrawals, Received from merchants, Stock In / out).
 - **Category** (Add / Edit product, required): a list of the categories in use (`GET /api/v1/products/categories`) to choose
   from, or a new one typed and added ("… is new. Add it as a category"). Stored on `products.category` (never blank: a database
   check); a category typed in other letter case keeps the existing spelling. Products from before categories existed are
   under **Other**, shown as **أخرى** in Arabic (typing either word means it). Shown next to "Product record" in a product's details.
+- **Product Details** is optional on Add and Edit. Search by name or create a manufacturer or a subcategory.
+  The product stores their UUIDs. Changing category clears the subcategory. Each category has a General option
+  that remains unselected by default. Finish Type is free text. Country of Origin searches English and Arabic names
+  and ISO codes, with local flags. The database stores the two-letter ISO code. Migration `20261223_0032`.
 - **Set of** (each variant, optional): how many pieces one unit holds ("Set of 6"), next to the quantity on Add and Edit
   product. Empty, or a whole number above zero (`product_props.set_of`, checked by the database too); clearing it on Edit
   removes it. A new variant copies it from the previous one, like the price and quantity.
@@ -204,8 +208,9 @@ Page-specific styles go in the component's `<style scoped>`.
   - A field the store does not show stays empty, never guessed: no price, no quantity, no Arabic text. The swatch comes from the
     colour name, else from the colour's photo. A variant without a store SKU gets one (`AMZ-…`, `NOON-…`, `JUM-…`).
 - **Add store** (the import dialog's second choice, `StoreImportForm.vue`; Admin/Dev): one or more store pages (Amazon: a
-  seller's results, `amazon.eg/s?me=…`; Noon: a store or category, `noon.com/egypt-en/p-…/`), the **dealer** (typed or
-  chosen; created when new, reused when it exists) and **Auto-confirm**. The first choice, **Add product**, is unchanged.
+  seller's results, `amazon.eg/s?me=…`; Noon: a store or category, `noon.com/egypt-en/p-…/`), each with its own **dealer** and **Auto-confirm** switch.
+  The marketplace supplies the initial dealer unless the form opened from a dealer page. Manual edits stay local to that row.
+  Each link gets its own preview. The numbered links switch between previews in the same submission. The first choice, **Add product**, is unchanged.
   - Read in the background (`store_imports.run`, `services/store_import/runner.py`): the store pages first (at most 40 pages,
     500 products), then each product with all its variants, by the same readers as Add product. Two colours listed apart
     are read once. A product that cannot be read is **skipped** with its reason (Read it again on the preview); the

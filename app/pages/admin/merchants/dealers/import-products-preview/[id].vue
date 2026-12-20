@@ -18,7 +18,7 @@ import { useAppPreferences } from '../../../../../composables/useAppPreferences'
 import { useConfirm } from '../../../../../composables/useConfirm'
 import { useCurrentUser } from '../../../../../composables/useCurrentUser'
 import {
-  dealerPath, useStoreImportApi, type ImportTab, type ItemPatch, type StoreImport, type StoreImportItem, type StoreImportRow,
+  dealerPath, importPreviewPath, useStoreImportApi, type ImportTab, type ItemPatch, type StoreImport, type StoreImportItem, type StoreImportRow,
 } from '../../../../../composables/useStoreImportApi'
 import { canManageMerchants } from '../../../../../utils/access'
 import { ApiError } from '../../../../../utils/apiError'
@@ -281,6 +281,12 @@ onBeforeUnmount(() => {
     <div v-else-if="!allowed" class="ip-state"><Ban :size="22" />{{ t('stockInAdminDevOnly') }}</div>
 
     <template v-else-if="record">
+      <nav v-if="record.group && record.group.length > 1" class="ip-group" :aria-label="t('storeImportLinks')">
+        <NuxtLink v-for="(peer, i) in record.group" :key="peer.id" :to="importPreviewPath(peer.id)"
+          :aria-current="peer.id === record.id ? 'page' : undefined">
+          {{ i + 1 }} · {{ peer.dealer }}<span v-if="peer.auto_confirm"> · {{ t('storeImportAutoConfirm') }}</span>
+        </NuxtLink>
+      </nav>
       <!-- The import: its store pages, its dealer, where it stands. -->
       <section class="ip-summary">
         <div class="ip-summary-main">
@@ -381,6 +387,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.ip-group { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+.ip-group a { padding:8px 14px; background:var(--panel); border:1px solid var(--line); border-radius:var(--radius-sm); color:var(--text); font-size:13px; overflow-wrap:anywhere; }
+.ip-group a[aria-current] { background:var(--accent-soft); border-color:var(--accent-border); color:var(--accent-text); }
 .ip-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -6px 0 14px; color: var(--muted); font-size: 13px; }
 .ip-crumbs a { color: var(--accent-text); font-weight: 700; text-decoration: none; }
 .ip-crumbs a:hover { text-decoration: underline; }

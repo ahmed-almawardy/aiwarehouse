@@ -21,6 +21,8 @@ from app.services.product_descriptions import split_bilingual_description
 def product_load_options():
     """Eager loads everything serialize_product reads (async sessions cannot lazy-load)."""
     return (
+        selectinload(Product.manufacturer),
+        selectinload(Product.subcategory),
         selectinload(Product.images),
         selectinload(Product.media),
         selectinload(Product.barcodes),
@@ -150,6 +152,12 @@ def serialize_product(product: Product, confidence: float | None = None) -> dict
         "name_ar": product.name_ar,
         "brand": product.brand,
         "category": product.category,
+        "manufacturer_id": str(product.manufacturer_id) if product.manufacturer_id else None,
+        "manufacturer_name": getattr(product.__dict__.get("manufacturer"), "name", None),
+        "subcategory_id": str(product.subcategory_id) if product.subcategory_id else None,
+        "subcategory_name": getattr(product.__dict__.get("subcategory"), "name", None),
+        "finish_type": product.finish_type,
+        "country_of_origin": product.country_of_origin,
         "fn_sku": product.fn_sku,
         "description_ar": product.description_ar,
         "description_en": product.description_en,
@@ -184,8 +192,7 @@ def serialize_product(product: Product, confidence: float | None = None) -> dict
     cover_url = media_url(cover) if cover else (original_image["url"] if original_image else None)
     result["cover_url"] = cover_url
     result["photo_count"] = sum(len(item["photos"]) for item in serialized_props)
-    if cover_url:
-        result["image"] = cover_url
+    result["image"] = cover_url
     if confidence is not None:
         result["confidence"] = confidence
         result["similarity_score"] = confidence

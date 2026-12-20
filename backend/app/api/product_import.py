@@ -63,7 +63,7 @@ def _problem(problem: ImportProblem) -> HTTPException:
     return HTTPException(status_code=problem.status, detail={"message": problem.message, "reason": problem.reason})
 
 
-async def ensure_dealer(db: AsyncSession, name: str) -> Merchant:
+async def ensure_dealer(db: AsyncSession, name: str, *, commit: bool = True) -> Merchant:
     """The store's merchant, always a dealer (an existing one with that name is made an active dealer)."""
     merchant = await db.scalar(select(Merchant).where(func.lower(Merchant.name) == name.lower()))
     if merchant is None:
@@ -76,8 +76,11 @@ async def ensure_dealer(db: AsyncSession, name: str) -> Merchant:
         merchant.merchant_type, merchant.is_active = "dealer", True
     else:
         return merchant
-    await db.commit()
-    await db.refresh(merchant)
+    if commit:
+        await db.commit()
+        await db.refresh(merchant)
+    else:
+        await db.flush()
     return merchant
 
 

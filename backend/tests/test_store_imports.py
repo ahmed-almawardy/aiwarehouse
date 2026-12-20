@@ -707,3 +707,30 @@ def test_an_import_drafted_before_the_label_existed_shows_it_empty():
                           status="ready", outcome="new", data=old, error_reason=None, error_message=None, product_id=None)
     variant = item_detail(row)["variants"][0]
     assert variant["label"] == "" and variant["size"] == "" and variant["color_name"] == "White"
+
+
+@needs_db
+async def test_batch_store_links_are_independent(api, database, monkeypatch):
+    launched = []
+
+    async def capture(db, kind, data, **kwargs):
+        launched.append(data["import_id"])
+
+    monkeypatch.setattr("app.api.store_imports.enqueue_job", capture)
+    endpoint = "/api/v1/store-imports/batch"
+    first = {"url": SELLER, "auto_confirm": True}
+    for bad in (first, {"url": "https://example.com/" }):
+        assert (await api.client.post(endpoint, json={"links": [first, bad]})).status_code == 422
+    assert not launched
+    response = await api.client.post(endpoint, json={"links": [
+        first, {"url": NOON_STORE}, {"url": SELLER + "&page=2", "dealer": " Local  Dealer "},
+    ]})
+    assert response.status_code == 201, response.text
+    ids = response.json()["ids"]
+    assert len(set(ids)) == 3 and launched == ids
+    for key, url, dealer, auto in zip(ids, [SELLER, NOON_STORE, SELLER + "&page=2"],
+                                       ["Amazon", "Noon", "Local Dealer"], [True, False, False]):
+        record = (await api.client.get(f"/api/v1/store-imports/{key}")).json()
+        assert record["urls"] == [url] and record["merchant"]["name"] == dealer
+        assert record["auto_confirm"] is auto
+        assert [row["id"] for row in record["group"]] == ids

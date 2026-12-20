@@ -98,7 +98,7 @@ assert.match(inventoryModal, /if \(!store\.validate\(\)\) \{ void nudge\(\); ret
 
 // "Send to website": Add product only, off until a variant exists and nothing is wrong, 5-second toast with progress.
 assert.match(inventoryModal, /v-if="!store\.isEdit" class="inv-send"/)
-assert.match(inventoryModal, /:disabled="!store\.canSendToWebsite"/)
+assert.match(inventoryModal, /:disabled="busy !== null \|\| !store\.canSendToWebsite"/)
 assert.ok(inventoryModal.indexOf('class="inv-send"') < inventoryModal.indexOf('<nav class="inv-tabs"'), '"Send to website" sits in the header; the footer keeps two buttons')
 assert.match(read('app/stores/productDraft.ts'), /const canSendToWebsite = computed\(\(\) => !isEdit\.value\s*\n\s*&& draft\.variants\.length > 0/)
 assert.match(read('app/app.vue'), /<AppToaster \/>/, 'one toaster for the whole app')
@@ -132,6 +132,16 @@ assert.deepEqual(draftLogic.productErrors(fresh.product), {
 // The category: required, never blank; a draft saved before categories existed has none; an old product is under "Other".
 assert.equal(draftLogic.productErrors({ ...fresh.product, category: '   ' }).category, 'invCategoryRequired')
 assert.equal(draftLogic.productErrors({ ...fresh.product, category: undefined }).category, 'invCategoryRequired')
+const optionalDetails = draftLogic.initialDraft({
+  id: 'test', name: 'Desk', category: 'Office', manufacturer_id: 'maker-id', manufacturer_name: 'Factory',
+  subcategory_id: 'desk-id', subcategory_name: 'Desks', finish_type: '  Satin  ', country_of_origin: 'EG',
+})
+assert.deepEqual(draftLogic.detailsPayload(optionalDetails.product), {
+  manufacturer_id: 'maker-id', subcategory_id: 'desk-id', finish_type: 'Satin', country_of_origin: 'EG',
+})
+assert.deepEqual(draftLogic.detailsPayload(draftLogic.productDetails()), {
+  manufacturer_id: null, subcategory_id: null, finish_type: null, country_of_origin: null,
+})
 assert.equal(draftLogic.categoryOf({ category: '  Home   kitchen ' }), 'Home kitchen')
 assert.equal(draftLogic.initialDraft({ id: 'p', name: 'Old', brand: null, images: [], videos: [], product_props: [], status: 'in_stock' }).product.category, 'Other')
 const variant = draftLogic.newVariant(1)
@@ -149,6 +159,7 @@ assert.equal(draftLogic.skuProblem(fresh, { sku: ' s26-blk ', merchantText: 'Noo
 assert.equal(draftLogic.skuProblem(fresh, { sku: 'NEW-1', merchantText: 'No', merchantId: null }, false), 'invMerchantRequired')
 assert.equal(draftLogic.skuProblem(fresh, { sku: 'NEW  1', merchantText: 'Noon', merchantId: 'm1' }, true), '')
 assert.deepEqual(draftLogic.createPayload({ ...fresh, product: { ...fresh.product, name: ' Galaxy ', nameAr: ' جالاكسي ', brand: ' ', category: ' Phones ', descriptionAr: 'موبايل', descriptionEn: 'Phone' } }), {
+  manufacturer_id: null, subcategory_id: null, finish_type: null, country_of_origin: null,
   name: 'Galaxy', name_ar: 'جالاكسي', brand: null, category: 'Phones', fn_sku: null, description_ar: 'موبايل', description_en: 'Phone',
   variants: [{ price: '1499.50', quantity: 3, color_name: 'أسود', color_hex: '#000000', currency: 'EGP', description_ar: '١٢٨ جيجا', description_en: '128 GB', merchant_skus: [{ merchant_id: 'm1', sku: 'S26-BLK' }], set_of: null, style: null, size: null, label: null, fn_sku: null, photo_count: 0 }],
   photo_count: 0,

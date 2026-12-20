@@ -3,7 +3,7 @@
  * Pinia store `stores/productDraft.ts` and unit-tested by scripts/check-frontend-regressions.mjs.
  * Validation returns i18n keys; the component translates them.
  */
-import type { AdminMedia, AdminProduct, InventoryProductPayload, InventoryVariantPayload, ProductPropBatch } from '../composables/useAdminApi'
+import type { AdminMedia, AdminProduct, ProductDetailsPayload, InventoryProductPayload, InventoryVariantPayload, ProductPropBatch } from '../composables/useAdminApi'
 
 export const MAX_VARIANTS = 50
 export const MAX_PHOTO_BYTES = 15 * 1024 * 1024
@@ -61,7 +61,21 @@ export interface Variant extends MediaOwner {
 export const PRODUCT_STATUSES = ['draft', 'in_stock', 'out_of_stock'] as const
 export type ProductStatus = typeof PRODUCT_STATUSES[number]
 /** name is the English title and nameAr the Arabic one; the brand is optional; the category is required. */
-export interface ProductFields extends MediaOwner {
+export function productDetails(product?: AdminProduct | null) {
+  return {
+    manufacturerId: product?.manufacturer_id ?? null, subcategoryId: product?.subcategory_id ?? null,
+    finishType: product?.finish_type ?? '', countryOfOrigin: product?.country_of_origin ?? null,
+  }
+}
+
+export function detailsPayload(product: ProductFields): ProductDetailsPayload {
+  return {
+    manufacturer_id: product.manufacturerId || null, subcategory_id: product.subcategoryId || null,
+    finish_type: optionalText(product.finishType) || null, country_of_origin: product.countryOfOrigin || null,
+  }
+}
+
+export interface ProductFields extends MediaOwner, ReturnType<typeof productDetails> {
   name: string; nameAr: string; brand: string; category: string; descriptionAr: string; descriptionEn: string; status?: ProductStatus
   /** Optional: Amazon's fulfilment code of the product. */
   fnSku: string
@@ -157,7 +171,7 @@ function variantFromProp(prop: ProductPropBatch, key: number): Variant {
 export function initialDraft(product: AdminProduct | null): Draft {
   if (!product) {
     return {
-      product: { name: '', nameAr: '', brand: '', category: '', fnSku: '', descriptionAr: '', descriptionEn: '', ...emptyMedia() },
+      product: { name: '', nameAr: '', brand: '', category: '', ...productDetails(), fnSku: '', descriptionAr: '', descriptionEn: '', ...emptyMedia() },
       variants: [], active: 'product', nextKey: 1,
     }
   }
@@ -167,6 +181,7 @@ export function initialDraft(product: AdminProduct | null): Draft {
   return {
     product: {
       name: product.name, nameAr: product.name_ar || '', brand: product.brand || '', category: product.category || OTHER_CATEGORY,
+      ...productDetails(product),
       fnSku: product.fn_sku || '',
       descriptionAr: descriptionsOf(product).ar, descriptionEn: descriptionsOf(product).en,
       ...emptyMedia(), // the product's photo is its first variant's first photo; its media are the variants'
@@ -271,6 +286,7 @@ export function createPayload(draft: Draft): InventoryProductPayload {
     name_ar: draft.product.nameAr.trim(),
     brand: draft.product.brand.trim() || null,
     category: categoryOf(draft.product),
+    ...detailsPayload(draft.product),
     fn_sku: optionalText(draft.product.fnSku) || null,
     description_ar: draft.product.descriptionAr.trim(),
     description_en: draft.product.descriptionEn.trim(),
@@ -339,7 +355,7 @@ export function fieldValue(draft: Draft, scope: Scope, field: string): string {
   if (scope === 'product') {
     const product = draft.product
     if (field === 'photo' || field === 'video') return mediaSignature(product, field)
-    return String(product[field as 'name' | 'nameAr' | 'brand' | 'category' | 'fnSku' | DescriptionField | 'status'] ?? '')
+    return String(product[field as keyof ProductFields] ?? '')
   }
   const v = draft.variants.find(item => item.key === scope)
   if (!v) return ''
@@ -362,6 +378,7 @@ export interface PlacedError { scope: Scope; field: string; text: string; key?: 
 
 /** The server's reason codes (FieldValueError.reason) -> i18n keys; {values} and {count} are filled in when shown. */
 export const REASON_KEYS: Record<string, string> = {
+  manufacturer_unknown: 'invManufacturerUnknown', subcategory_mismatch: 'invSubcategoryMismatch',
   sku_taken: 'invSkuTaken', sku_repeated: 'invSkuRepeated', sku_length: 'invSkuTooLong', merchant_inactive: 'invMerchantInactive',
   quantity_below_allocated: 'invQuantityAllocated', quantity_invalid: 'invQuantityInvalid', price_invalid: 'invPriceInvalid', set_of_invalid: 'invSetOfInvalid',
   photo_type: 'invPhotoType', photo_size: 'invPhotoSize', photo_required: 'invPhotoRequired', video_type: 'invVideoType', video_size: 'invVideoSize',
@@ -370,6 +387,7 @@ export const REASON_KEYS: Record<string, string> = {
 /** API field names -> the draft input that shows the message. */
 const PRODUCT_INPUTS: Record<string, string> = {
   name: 'name', name_ar: 'nameAr', brand: 'brand', category: 'category', fn_sku: 'fnSku', description: 'descriptionEn', description_ar: 'descriptionAr', description_en: 'descriptionEn',
+  manufacturer_id: 'manufacturerId', subcategory_id: 'subcategoryId', finish_type: 'finishType', country_of_origin: 'countryOfOrigin',
   product_photo: 'photo', product_photos: 'photo', photo: 'photo', video: 'video', status: 'status',
 }
 const VARIANT_INPUTS: Record<string, string> = {

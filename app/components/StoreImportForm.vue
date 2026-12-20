@@ -1,119 +1,132 @@
 <script setup lang="ts">
-/**
- * Add store (in the import dialog): one or more store pages (Amazon seller results, Noon stores or categories), the
- * dealer they are imported for (an existing one, or a new one created by the import) and Auto-confirm. Starting opens
- * the import's preview page, where its products appear as they are read.
- */
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { LoaderCircle, Plus, Store, TriangleAlert, X } from '@lucide/vue'
 import { useAppPreferences } from '~/composables/useAppPreferences'
 import { useAdminApi, type AdminMerchant } from '~/composables/useAdminApi'
 import { importPreviewPath, useStoreImportApi, type Dealer } from '~/composables/useStoreImportApi'
-import { ApiError } from '~/utils/apiError'
+import { IMPORT_STORES } from '~/utils/productImport'
 import { storeLinkKind } from '~/utils/storeImport'
 
 /** ``dealer``: filled in (Add store on a dealer's page). */
 const props = defineProps<{ dealer?: string }>()
-const emit = defineEmits<{ cancel: []; started: [path: string] }>()
+const emit = defineEmits<{ cancel: []; busy: [value: boolean]; started: [path: string] }>()
 const { t } = useAppPreferences()
 const api = useStoreImportApi()
 const adminApi = useAdminApi()
 
 const MAX_LINKS = 10
-const links = ref<string[]>([''])
-const dealer = ref(props.dealer ?? '')
-const autoConfirm = ref(false)
+let serial = 0
+function newLink(dealer = '') {
+  return { key: ++serial, url: '', dealer, manual: Boolean(dealer), auto: false }
+}
+type Row = ReturnType<typeof newLink>
+const links = ref([newLink(props.dealer)])
 const dealers = ref<Dealer[]>([])
 /** Every merchant: a name that is another kind of merchant becomes this import's dealer (it is not created twice). */
 const merchants = ref<AdminMerchant[]>([])
 const starting = ref(false)
 const error = ref('')
-const tried = ref(false)
-const inputs = ref<HTMLInputElement[]>([])
-
-const kinds = computed(() => links.value.map(link => (link.trim() ? storeLinkKind(link) : null)))
-const filled = computed(() => links.value.map(link => link.trim()).filter(Boolean))
-/** A link that is not a store page (shown once the person tried to start, or as soon as it is clearly wrong). */
-const linkWrong = (index: number) => Boolean(links.value[index]!.trim()) && !kinds.value[index] && (tried.value || links.value[index]!.trim().length > 24)
-const typed = computed(() => dealer.value.trim().toLowerCase())
-const existingDealer = computed(() => dealers.value.find(item => item.name.trim().toLowerCase() === typed.value) ?? null)
-const otherMerchant = computed(() => (existingDealer.value ? null : merchants.value.find(item => item.name.trim().toLowerCase() === typed.value) ?? null))
-const ready = computed(() => filled.value.length > 0 && filled.value.every(link => storeLinkKind(link)) && dealer.value.trim().length > 0)
-
+const form = ref<HTMLFormElement>()
+const filled = computed(() => links.value.filter(row => row.url.trim()))
+const detected = (row: Row) => IMPORT_STORES.find(store => store.id === storeLinkKind(row.url))?.label || ''
+function updateLink(row: Row, url: string) {
+  row.url = url
+  if (!row.manual) row.dealer = detected(row)
+  error.value = ''
+}
+function problem(row: Row) {
+  if (!row.url.trim()) return ''
+  if (!storeLinkKind(row.url)) return t('storeImportWrongLink')
+  return filled.value.some(other => other !== row && other.url.trim() === row.url.trim()) ? t('storeDuplicate') : ''
+}
+function dealerHint(row: Row) {
+  const name = row.dealer.trim()
+  if (!name) return t('storeImportDealerHint')
+  const matches = (item: { name: string }) => item.name.toLowerCase() === name.toLowerCase()
+  const existing = dealers.value.find(matches)
+  if (existing) return t('storeImportDealerExisting').replace('{count}', String(existing.products))
+  return t(merchants.value.some(matches) ? 'storeImportDealerOther' : 'storeImportDealerNew').replace('{name}', name)
+}
+const ready = computed(() => filled.value.length > 0 && filled.value.every(row => !problem(row) && row.dealer.trim()))
 async function addLink() {
   if (links.value.length >= MAX_LINKS) return
-  links.value = [...links.value, '']
+  links.value.push(newLink())
   await nextTick()
-  inputs.value[links.value.length - 1]?.focus()
+  form.value?.querySelector<HTMLInputElement>('.si-row:last-of-type input[type=url]')?.focus()
 }
 function removeLink(index: number) {
-  links.value = links.value.length > 1 ? links.value.filter((_, at) => at !== index) : ['']
-}
-
-async function start() {
-  tried.value = true
+  links.value.splice(index, 1)
+  if (!links.value.length) links.value.push(newLink())
   error.value = ''
-  if (!filled.value.length) { error.value = t('storeImportNoLinks'); inputs.value[0]?.focus(); return }
-  const wrong = links.value.findIndex((link, index) => link.trim() && !kinds.value[index])
-  if (wrong >= 0) { error.value = t('storeImportWrongLink'); inputs.value[wrong]?.focus(); return }
-  if (!dealer.value.trim()) { error.value = t('storeImportNoDealer'); return }
+}
+async function start() {
+  if (starting.value || !ready.value) return
   starting.value = true
+  emit('busy', true)
+  error.value = ''
   try {
-    const created = await api.create(filled.value, dealer.value.trim(), autoConfirm.value)
-    emit('started', importPreviewPath(created.id))
+    const result = await api.startBatch(filled.value.map(row => ({
+      url: row.url.trim(), dealer: row.manual ? row.dealer.trim() : undefined, auto_confirm: row.auto,
+    })))
+    emit('started', importPreviewPath(result.ids[0]!))
   } catch (cause) {
-    error.value = cause instanceof ApiError || cause instanceof Error ? cause.message : t('storeImportFailed')
+    error.value = cause instanceof Error ? cause.message : t('storeImportFailed')
   } finally {
     starting.value = false
+    emit('busy', false)
   }
 }
 
 onMounted(async () => {
   await nextTick()
-  inputs.value[0]?.focus()
+  form.value?.querySelector<HTMLInputElement>('input')?.focus()
   try { dealers.value = (await api.dealers()).items.filter(item => item.is_active) } catch { dealers.value = [] }
   try { merchants.value = (await adminApi.getMerchants(true)).items } catch { merchants.value = [] }
 })
 </script>
 
 <template>
-  <form class="si-form" novalidate @submit.prevent="start">
+  <form ref="form" class="si-form" novalidate @submit.prevent="start">
     <p class="si-intro">{{ t('storeImportIntro') }}</p>
 
-    <fieldset class="si-links">
-      <legend>{{ t('storeImportLinks') }}</legend>
-      <div v-for="(link, index) in links" :key="index" class="si-link">
-        <span class="si-store" :class="kinds[index] || ''" aria-hidden="true">{{ kinds[index] === 'amazon' ? 'Amazon' : kinds[index] === 'noon' ? 'Noon' : index + 1 }}</span>
-        <input
-          ref="inputs" v-model="links[index]" type="url" dir="ltr" inputmode="url" autocomplete="off" spellcheck="false"
-          :placeholder="index === 0 ? 'https://www.amazon.eg/s?me=…' : 'https://www.noon.com/egypt-en/p-…/'"
-          :aria-label="`${t('storeImportLink')} ${index + 1}`" :aria-invalid="linkWrong(index)" :disabled="starting"
-          @input="error = ''"
-        >
-        <button v-if="links.length > 1 || link" type="button" class="si-remove" :aria-label="`${t('storeImportRemoveLink')} ${index + 1}`" :title="t('storeImportRemoveLink')" :disabled="starting" @click="removeLink(index)"><X :size="15" /></button>
-        <small v-if="linkWrong(index)" class="si-link-error">{{ t('storeImportWrongLink') }}</small>
-      </div>
-      <button v-if="links.length < MAX_LINKS" type="button" class="si-add" :disabled="starting" @click="addLink"><Plus :size="15" />{{ t('storeImportAddLink') }}</button>
-      <p class="si-hint">{{ t('storeImportLinksHint') }}</p>
-    </fieldset>
-
-    <label class="si-field">
-      <span>{{ t('storeImportDealer') }} *</span>
-      <input v-model="dealer" list="si-dealers" autocomplete="off" maxlength="160" :placeholder="t('storeImportDealerPlaceholder')" :disabled="starting" @input="error = ''">
-      <datalist id="si-dealers"><option v-for="item in dealers" :key="item.id" :value="item.name" /></datalist>
-      <small class="si-hint">
-        <template v-if="!dealer.trim()">{{ t('storeImportDealerHint') }}</template>
-        <template v-else-if="existingDealer">{{ t('storeImportDealerExisting').replace('{count}', String(existingDealer.products)) }}</template>
-        <template v-else-if="otherMerchant">{{ t('storeImportDealerOther').replace('{name}', otherMerchant.name) }}</template>
-        <template v-else>{{ t('storeImportDealerNew').replace('{name}', dealer.trim()) }}</template>
-      </small>
-    </label>
-
-    <label class="si-switch">
-      <input v-model="autoConfirm" type="checkbox" role="switch" :disabled="starting">
-      <span class="si-track" aria-hidden="true"><span /></span>
-      <span class="si-switch-text"><strong>{{ t('storeImportAutoConfirm') }}</strong><small>{{ t('storeImportAutoConfirmHint') }}</small></span>
-    </label>
+    <datalist id="si-dealers"><option v-for="item in dealers" :key="item.id" :value="item.name" /></datalist>
+    <div class="si-links">
+      <section v-for="(row, index) in links" :key="row.key" class="si-row" :aria-labelledby="'link-' + row.key">
+        <div class="si-heading">
+          <strong :id="'link-' + row.key">{{ t('storeImportLink') }} {{ index + 1 }}</strong>
+          <span v-if="detected(row)" class="si-store" :class="storeLinkKind(row.url)">{{ detected(row) }}</span>
+          <button v-if="links.length > 1 || row.url" type="button" class="si-remove"
+            :aria-label="t('storeImportRemoveLink') + ' ' + (index + 1)" :title="t('storeImportRemoveLink')"
+            :disabled="starting" @click="removeLink(index)"><X :size="15" /></button>
+        </div>
+        <div class="si-link">
+          <input :value="row.url" type="url" dir="ltr" inputmode="url" autocomplete="off" spellcheck="false" maxlength="4096"
+            :placeholder="index % 2 ? 'https://www.noon.com/egypt-en/p-…/' : 'https://www.amazon.eg/s?me=…'"
+            :aria-labelledby="'link-' + row.key" :aria-invalid="!!problem(row)" :disabled="starting"
+            @input="updateLink(row, ($event.target as HTMLInputElement).value)">
+          <small v-if="problem(row)" class="si-link-error">{{ problem(row) }}</small>
+        </div>
+        <div class="si-settings">
+          <div class="si-field">
+            <div class="si-heading">
+              <label :for="'dealer-' + row.key">{{ t('storeImportDealer') }} *</label>
+              <button v-if="row.manual && detected(row)" type="button" class="si-reset" :disabled="starting"
+                @click="row.manual = false; updateLink(row, row.url)">{{ t('storeUseDetected') }} · {{ detected(row) }}</button>
+            </div>
+            <input :id="'dealer-' + row.key" v-model="row.dealer" list="si-dealers" autocomplete="off" maxlength="160"
+              :placeholder="t('storeImportDealerPlaceholder')" :disabled="starting" @input="row.manual = true; error = ''">
+            <small class="si-hint">{{ dealerHint(row) }}</small>
+          </div>
+          <label class="si-switch">
+            <input v-model="row.auto" type="checkbox" role="switch" :disabled="starting">
+            <span class="si-track" aria-hidden="true"><span /></span>
+            <span class="si-switch-text"><strong>{{ t('storeImportAutoConfirm') }}</strong><small>{{ t('storeImportAutoConfirmHint') }}</small></span>
+          </label>
+        </div>
+      </section>
+    </div>
+    <button v-if="links.length < MAX_LINKS" type="button" class="si-add" :disabled="starting" @click="addLink"><Plus :size="15" />{{ t('storeImportAddLink') }}</button>
+    <p class="si-hint">{{ t('storeImportLinksHint') }}</p>
 
     <div v-if="error" class="si-error" role="alert"><TriangleAlert :size="16" aria-hidden="true" /><p>{{ error }}</p></div>
 
@@ -131,20 +144,33 @@ onMounted(async () => {
 .si-intro, .si-hint { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
 .si-hint { font-size: 12.5px; }
 .si-links { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
-.si-links legend { margin-bottom: 6px; padding: 0; font-size: 13px; font-weight: 700; }
-.si-link { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.si-row { display:grid; gap:12px; min-width:0; background:var(--panel); padding:16px; border:1px solid var(--line); border-radius:var(--radius-md); }
+.si-heading { display:flex; gap:10px; align-items:center; font-size:14px; }
+.si-remove, .si-reset { margin-inline-start:auto; }
+.si-reset { background:none; border:0; font:inherit; font-size:12px; color:var(--accent-text); cursor:pointer; }
+.si-settings { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:center; gap:20px; }
+.si-field { min-width:0; overflow-wrap:anywhere; }
+.si-actions { position:sticky; bottom:0; padding-block:14px; border-top:1px solid var(--line); background:var(--panel); z-index:1; }
+.si-form { padding-bottom:0; grid-template-columns:minmax(0,1fr); }
+@media (max-width:720px) {
+  .si-settings { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .si-row { padding:12px; }
+  .si-form { padding-inline:12px; }
+  .si-actions { flex-wrap:wrap; }
+}
+.si-link { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 8px; }
 .si-store { display: grid; place-items: center; min-width: 58px; height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 99px; background: var(--panel-2); color: var(--muted); font-size: 12px; font-weight: 750; }
 .si-store.amazon, .si-store.noon { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
 .si-link input, .si-field input { width: 100%; height: 42px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--text); font: inherit; font-weight: 500; min-width: 0; }
 .si-link input:focus, .si-field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
 html[data-theme] .si-link input[aria-invalid="true"] { border-color: var(--danger) !important; box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent) !important; }
-.si-link-error { grid-column: 2 / -1; color: var(--danger); font-size: 12px; font-weight: 700; }
+.si-link-error { grid-column: 1; color: var(--danger); font-size: 12px; font-weight: 700; }
 .si-remove { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 99px; background: var(--panel); color: var(--muted); cursor: pointer; }
 .si-remove:hover:not(:disabled) { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); }
 .si-add { justify-self: start; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border: 1px dashed var(--accent-border); border-radius: 99px; background: transparent; color: var(--accent-text); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
 .si-field { display: grid; gap: 6px; font-size: 13px; font-weight: 700; }
-.si-switch { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel-2); cursor: pointer; }
-.si-switch input { position: absolute; opacity: 0; pointer-events: none; }
+.si-switch { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel-2); cursor: pointer; }
+.si-switch input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; z-index: 1; }
 .si-track { position: relative; width: 40px; height: 22px; margin-top: 2px; border-radius: 99px; background: var(--line-strong); transition: background var(--dur-fast); }
 .si-track span { position: absolute; top: 3px; inset-inline-start: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--panel); box-shadow: 0 1px 3px rgb(0 0 0 / .3); transition: inset-inline-start var(--dur-fast) var(--ease-out); }
 .si-switch input:checked + .si-track { background: var(--accent); }
