@@ -373,7 +373,7 @@ function toggleVariants(id: string) {
           <div class="detail-heading">
             <div>
               <p class="detail-eyebrow">{{ t('productRecord') }}<template v-if="product.category"> · {{ product.category === 'Other' ? t('invCategoryOther') : product.category }}</template></p>
-              <h3 dir="auto">{{ product.name }}</h3>
+              <h4 dir="auto" class="product-name-full" >{{ product.name }}</h4>
               <p v-if="product.fn_sku" class="detail-fn-sku">{{ t('invFnSku') }}: <code dir="ltr">{{ product.fn_sku }}</code></p>
             </div>
             <div class="detail-heading-actions">
@@ -647,6 +647,9 @@ function toggleVariants(id: string) {
   margin-bottom: 17px;
 }
 
+.product-name-full{
+  max-width: 80%;
+}
 .overview-main {
   display: flex;
   align-items: center;
