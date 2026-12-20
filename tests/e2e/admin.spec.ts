@@ -1,4 +1,4 @@
-/** Live checks of the admin area by role: dashboard metrics, the view-only catalogue and notifications. */
+/** Live checks of the admin area by role: dashboard metrics, the catalogue (view only; Admin/Dev can select and delete) and notifications. */
 import { expect, test } from '@playwright/test'
 import { LIVE, signIn, skipUnlessLive } from './helpers/live'
 
@@ -106,6 +106,27 @@ test('products list every variant with its barcode and date added, read-only for
   }
 })
 
+test('admin selects variants on Products and nothing is deleted without a confirmation', async ({ page }) => {
+  await signIn(page, LIVE.admin)
+  await page.goto('/admin/products')
+  const first = page.locator('.wd-row').first()
+  await expect(first).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Delete\b/ })).toHaveCount(0) // nothing ticked yet
+  await first.locator('.vr-check').check()
+  await page.getByRole('button', { name: /^Delete\b/ }).click()
+  const confirmation = page.getByRole('alertdialog')
+  await expect(confirmation).toBeVisible()
+  await confirmation.getByRole('button', { name: 'Cancel' }).click() // Cancel only closes it
+  await expect(confirmation).toHaveCount(0)
+  await expect(first).toBeVisible()
+  // Select all ticks every variant of the search, on every page; the same button then clears them.
+  await page.getByRole('button', { name: 'Select all', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Deselect all', exact: true })).toBeVisible()
+  await expect(page.locator('.tools-selected')).toBeVisible()
+  await page.getByRole('button', { name: 'Deselect all', exact: true }).click()
+  await expect(page.locator('.tools-selected')).toHaveCount(0)
+})
+
 test('moderators see metrics; normal users read products but not the dashboard', async ({ page }) => {
   test.skip(!LIVE.moderator || !LIVE.normal, 'Set E2E_MODERATOR_EMAIL and E2E_NORMAL_EMAIL')
   await signIn(page, LIVE.moderator)
@@ -127,4 +148,8 @@ test('the notification inbox opens from the top bar', async ({ page }) => {
   await page.goto('/admin/products')
   await page.getByRole('button', { name: 'Notifications' }).click()
   await expect(page.locator('.admin-notification-panel')).toBeVisible()
+  // The panel is capped in height and only its list scrolls (header and footer stay).
+  await expect(page.locator('.admin-notification-panel .notification-list')).toBeVisible()
+  const capped = await page.locator('.admin-notification-panel').evaluate(panel => panel.getBoundingClientRect().height <= window.innerHeight * 0.75 + 1)
+  expect(capped).toBe(true)
 })

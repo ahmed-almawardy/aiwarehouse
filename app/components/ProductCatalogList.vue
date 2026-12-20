@@ -887,7 +887,7 @@ function toggleVariants(id: string) {
   padding: 12px 15px;
   display: grid;
   grid-template-columns:
-    minmax(200px, 2.1fr)
+    minmax(200px, 3.2fr)
     minmax(85px, .78fr)
     minmax(75px, .62fr)
     minmax(125px, 1.05fr)
@@ -1652,7 +1652,7 @@ function toggleVariants(id: string) {
 @media (max-width: 1050px) {
   .product-row {
       grid-template-columns:
-        minmax(190px, 2fr)
+        minmax(190px, 3fr)
         minmax(85px, .8fr)
         minmax(75px, .7fr)
         minmax(115px, 1fr)

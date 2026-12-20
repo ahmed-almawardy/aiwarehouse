@@ -60,11 +60,16 @@ assert.match(adminNotifications, /ensureConnection\(\)\.request<T>\(type, payloa
 assert.match(internalChat, /const firstRoom = general \?\? rooms\.value\[0\][\s\S]*?if \(firstRoom\) activeRoomId\.value = firstRoom\.id/, 'room selection must handle an empty room list')
 assert.match(internalChat, /const firstMessage = messages\.value\[0\][\s\S]*?if \(!firstMessage\) return[\s\S]*?const firstMessageId = firstMessage\.id/, 'pagination must guard an empty message list')
 
-// Products is view-only for every role; adding and managing products lives on /admin/productInventory.
+// Products is a view-only list: adding and editing products lives on /admin/productInventory. The one write here is Delete
+// (Admin/Dev, once variants are ticked, after a confirmation): the API has no variant delete, so it removes whole products.
 const productsPage = read('app/pages/admin/products.vue')
 assert.match(productsPage, /api\.getVariants\(/, 'the products page lists variants, one row each')
 assert.match(productsPage, /item\.added_by/, 'each variant shows who added it')
-assert.doesNotMatch(productsPage, /add-product-button|ProductInventoryModal|api\.(create|update|delete|stock|copy|upload)/, 'the products page must not add or edit anything')
+assert.doesNotMatch(productsPage, /add-product-button|ProductInventoryModal|api\.(create|update|stock|copy|upload)/, 'the products page must not add or edit anything')
+assert.doesNotMatch(productsPage, /api\.delete(?!Product\()/, 'the products page deletes whole products only (the API has no variant delete)')
+assert.match(productsPage, /if \(!await confirm\(\{ message: t\('confirmDeleteSelected'\)[^\n]*\n[\s\S]*?api\.deleteProduct\(id\)/, 'nothing is deleted before the user confirms')
+assert.match(productsPage, /v-if="canManage && selection\.size" type="button" class="vr-tool vr-delete"/, 'Delete is Admin/Dev only and appears once something is ticked')
+assert.match(productsPage, /v-if="canManage" type="button" class="vr-tool"[^>]*[\s\S]*?@click="selectAllVariants"/, 'Select all (every page of the search) is Admin/Dev only')
 const catalogList = read('app/components/ProductCatalogList.vue')
 assert.doesNotMatch(catalogList, /api\.(create|update|delete|stock|copy|upload|withdraw)\w*\(/, 'the shared catalogue list never writes')
 assert.match(catalogList, /v-if="batch\.barcode && batch\.barcode_image" class="product-batch-barcode"/, 'every variant card in the inventory list shows its barcode')

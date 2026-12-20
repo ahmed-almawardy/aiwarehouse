@@ -11,7 +11,7 @@ same change rather than working around it.
 | Product name | **AI Warehouse** (written `<span>AI</span> Warehouse`, the "AI" in the accent colour). Never "AI Warehouse" or "WarehouseAI". |
 | Brand mark | `Sparkles` icon on an accent tile (assistant sidebar, admin sidebar, login). |
 | Name | **AI Warehouse**, tagline "Powered by AI" / "مدعوم بالذكاء الاصطناعي" (a warehouse powered by AI, not a catalog). In code: `aiwarehouse` / `AIWarehouse` / `AIWAREHOUSE_`. |
-| Areas | **Dashboard** (landing page; one filter on top drives every number, default: previous month → today) · **Products** and **Product inventory** are two plain menu items (not grouped) · menu groups: **Add stock** (Stock in, Received from merchants) · **Stock out** (Stock out, Withdrawals); the menu folds to an icon strip · **Products** (view only; one row per variant: photo, name, price, quantity, date added, who added it) · **Product inventory** (`/admin/productInventory`, Admin/Dev; a missing merchant can be created from a variant SKU row; **Import from link** fills Add product from an Amazon, Noon or Jumia page) · **Stock in** (Admin/Dev: add stock to a variant) · **Stock out** · **Received from merchants** (stock-in ledger) · **Withdrawals** (stock-out ledger) · **Merchants** · **Users** · **Internal chat** · **Product assistant** (`/assistant`). |
+| Areas | **Dashboard** (landing page; one filter on top drives every number, default: previous month → today) · **Products** and **Product inventory** are two plain menu items (not grouped) · menu groups: **Add stock** (Stock in, Received from merchants) · **Stock out** (Stock out, Withdrawals); the menu folds to an icon strip · **Products** (one row per variant: photo, name, price, quantity, date added, who added it; Admin/Dev can tick rows, Select all and Delete) · **Product inventory** (`/admin/productInventory`, Admin/Dev; a missing merchant can be created from a variant SKU row; **Import from link** fills Add product from an Amazon, Noon or Jumia page) · **Stock in** (Admin/Dev: add stock to a variant) · **Stock out** · **Received from merchants** (stock-in ledger) · **Withdrawals** (stock-out ledger) · **Merchants** · **Users** · **Internal chat** · **Product assistant** (`/assistant`). |
 | Page titles | `<Page> — AI Warehouse` (for example `Dashboard — AI Warehouse`). |
 | Personality | Calm, precise, premium. Quiet surfaces; colour is reserved for actions, status and data. |
 | Voice (EN) | Short, plain and active: "Save changes", "Could not load the chat." No exclamation marks in system messages. |
@@ -69,8 +69,12 @@ Page-specific styles go in the component's `<style scoped>`.
     (the bell in `AdminShell`). That endpoint is where a real website publish call goes once one exists.
 - **Reports & tools** (التقارير والأدوات, `ReportsToolsMenu.vue`, on the **Products** page, Admin/Dev only): variants are
   ticked on their rows (a box at the start of each row, which does not open the row's details; the one in the header ticks
-  every variant on the page, a dash when some are ticked), of any products; the selection stays while searching and paging
-  ("3 selected" with ✕ to clear it). The menu sits beside the search. For Admin/Dev the variants list
+  every variant on the page, a dash when some are ticked; **Select all** in the toolbar ticks every variant of the current
+  search on every page, and the same button then reads **Deselect all**), of any products; the selection stays while searching
+  and paging ("3 selected" with ✕ to clear it). The menu sits beside the search.
+  **Delete** (red, with the number ticked) appears beside it once something is ticked. The API has no variant delete, so it
+  deletes each ticked variant's whole product, once, with all of its variants. It always asks first (`ConfirmDialog`: Cancel is
+  focused, Escape or a click outside deletes nothing), stops at the first failure and ends with the 5-second toast. For Admin/Dev the variants list
   (`GET /api/v1/admin/variants`) also returns each variant's merchant codes and the units not held by merchants, which the
   order needs; other roles get neither box, menu nor those fields. The menu holds:
   - **Send to website** (ابعت للموقع): every ticked variant, with its product (`POST /api/v1/products/send-to-website`
@@ -291,6 +295,9 @@ Page-specific styles go in the component's `<style scoped>`.
     - Anything else gets the plain message of its kind (signed out, not allowed, not found, too big, too many tries, our side).
     - The technical text goes to the browser console only. The import dialog keeps it under a collapsed "Details for support".
   - Arabic is the app's Egyptian Arabic with correct grammar: «نوع» is masculine (نوع جديد), and «أنواع» keeps its hamza.
+- **Notification panel** (`AdminShell`): the header and footer stay put and only the list (`.notification-list`) scrolls, so the panel
+  never grows taller than 75% of the screen (640px at most). **Product inventory** lets its content use the full width of the
+  screen (`.admin-content-wide`) and gives the product's name column most of each row.
 - **Icons:** `@lucide/vue` only, at 14–18px. Use `class="rtl-flip"` on icons that point a direction (see §5).
 - **Shared building blocks:** `EntityAutocomplete`, `HoverBarChart` (bar charts), `LazyDonutChart`, `AnimatedNumber` (KPI values),
   `v-reveal` (`utils/reveal.ts`), `ProductCatalogList` (the read-only catalogue; pages add actions through its slots).
@@ -420,7 +427,8 @@ Page-specific styles go in the component's `<style scoped>`.
   - A page that loads its own data checks the same rule first (`canOpenPage` / `canViewDashboard` / `canUseAccounting`), so a role
     without access never sends a request the API would refuse.
 - Hide what a role can't use (links, buttons, nav items) instead of showing it disabled. The API still enforces every rule.
-- **Products** is view only for every role. Every product write (add, edit, restock, stock at a merchant, delete) lives on
+- **Products** is a view-only list for every role; Admin/Dev can also delete from it (tick, then **Delete**, after a confirmation).
+  Every other product write (add, edit, restock, stock at a merchant) lives on
   **Product inventory** (`/admin/productInventory`, Admin/Dev; the old `/admin/addInventory` address redirects here).
 - Landing page: `/` redirects to `/admin/dashboard`, or to `/admin/products` for read-only roles. The product assistant is at `/assistant`.
 

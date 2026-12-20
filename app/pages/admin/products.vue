@@ -2,13 +2,15 @@
 /**
  * Products: every variant, one row each (not one row per stock like Withdrawals), newest first: the variant's photo,
  * its product and colour, price (with the average price of its stock-ins), quantity, when it was added and who
- * added it. View only, for every role; read-only accounts do not see who added a variant. Products are added and
- * managed on /admin/productInventory.
- * Admin / Dev tick variants here (a box on each row, one in the header for the whole page; kept while searching and paging)
- * for Reports & tools (التقارير والأدوات): Prepare to stock-out (StockOutOrderDialog) and Download barcodes (a PDF to print).
+ * added it. View only for every role except the delete below; read-only accounts do not see who added a variant.
+ * Products are added and edited on /admin/productInventory.
+ * Admin / Dev tick variants here (a box on each row, one in the header for the whole page, and "Select all" in the toolbar for
+ * every page of the current search; kept while searching and paging) for Reports & tools (التقارير والأدوات): Prepare to
+ * stock-out (StockOutOrderDialog) and Download barcodes (a PDF to print) — and for Delete, which asks first (ConfirmDialog).
+ * The API has no variant delete, so Delete removes each ticked variant's whole product, once, with all of its variants.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ChevronLeft, ChevronRight, ImageOff, LoaderCircle, PackageSearch, RefreshCw, Search } from '@lucide/vue'
+import { ChevronLeft, ChevronRight, ImageOff, ListChecks, LoaderCircle, PackageSearch, RefreshCw, Search, Trash2 } from '@lucide/vue'
 import AdminShell from '~/components/AdminShell.vue'
 import LedgerDetailModal, { type LedgerFact } from '~/components/LedgerDetailModal.vue'
 import ImportBadge from '../../components/ImportBadge.vue'
@@ -19,6 +21,7 @@ import { useActionToast } from '~/composables/useActionToast'
 import { useAdminApi, type SelectedVariant, type VariantRow, type VariantsResponse } from '~/composables/useAdminApi'
 import { useAppPreferences } from '~/composables/useAppPreferences'
 import { useAutosave } from '~/composables/useAutosave'
+import { useConfirm } from '~/composables/useConfirm'
 import { useCurrentUser } from '~/composables/useCurrentUser'
 import { canManageInventory } from '~/utils/access'
 import { variantLabel } from '~/utils/variantLabel'
@@ -31,7 +34,8 @@ useSeoMeta({
 const api = useAdminApi()
 const { t, intlLocale, locale } = useAppPreferences()
 const currentUser = useCurrentUser()
-/** Reports & tools are Admin / Dev only (the API checks it too). */
+const { confirm } = useConfirm()
+/** Reports & tools, Select all and Delete are Admin / Dev only (the API checks it too). */
 const canManage = computed(() => canManageInventory(currentUser.role.value))
 const pageSize = 25
 
@@ -92,6 +96,7 @@ const selectedOf = (item: VariantRow): SelectedVariant => ({
   },
 })
 function tick(rows: VariantRow[], on: boolean) {
+  if (!on) { allSelectedFor.value = null; cancelSelectAll() } // one box unticked: no longer everything
   const next = new Map(selection.value)
   for (const item of rows) {
     if (on) next.set(item.id, selectedOf(item))
@@ -111,6 +116,78 @@ watch(items, rows => {
   for (const item of rows) if (next.has(item.id)) next.set(item.id, selectedOf(item))
   selection.value = next
 })
+/** The search that "Select all" last ticked every page of (null: not everything is ticked). */
+const allSelectedFor = ref<string | null>(null)
+const selectingAll = ref(false)
+let selectAllRun = 0 // a newer run, a clear or a new search makes a running one stale
+function cancelSelectAll() { selectAllRun += 1; selectingAll.value = false }
+function clearSelection() {
+  cancelSelectAll()
+  allSelectedFor.value = null
+  selection.value = new Map()
+}
+/** Every variant of the current search, on every page (the header box only does this page). */
+async function selectAllVariants() {
+  if (!canManage.value || selectingAll.value || deleting.value) return
+  const query = search.value.trim()
+  if (allSelectedFor.value === query) return clearSelection() // everything is ticked: the same button clears it
+  const run = ++selectAllRun
+  selectingAll.value = true
+  toolsError.value = ''
+  try {
+    const collected: VariantRow[] = []
+    for (let offset = 0; offset < 100_000; offset += 100) {
+      const response = await api.getVariants({ search: query, limit: 100, offset })
+      if (run !== selectAllRun) return // stale: the search changed or the selection was cleared meanwhile
+      collected.push(...response.items)
+      if (!response.has_more || !response.items.length) break
+    }
+    const next = new Map(selection.value) // taken now, so a box ticked while this ran is kept
+    for (const item of collected) next.set(item.id, selectedOf(item))
+    selection.value = next
+    allSelectedFor.value = query
+  } catch (cause) {
+    if (run === selectAllRun) toolsError.value = cause instanceof Error ? cause.message : t('variantsLoadFailed')
+  } finally {
+    if (run === selectAllRun) selectingAll.value = false
+  }
+}
+
+/** Delete: the products behind the ticked variants, once each (a product is deleted whole: the API has no variant delete). */
+const deleting = ref(false)
+async function deleteSelected() {
+  if (!canManage.value || !selection.value.size || deleting.value || selectingAll.value) return
+  const products = new Map<string, string>() // product id -> name
+  for (const picked of selection.value.values()) products.set(picked.product.id, (locale.value === 'ar' && picked.product.name_ar) || picked.product.name)
+  const label = products.size === 1
+    ? t('quotedName').replace('{name}', [...products.values()][0] ?? '')
+    : t('orderProducts').replace('{count}', formatNumber(products.size))
+  if (!await confirm({ message: t('confirmDeleteSelected').replace('{products}', label) })) return // deleted only after the user confirms
+  deleting.value = true
+  toolsError.value = ''
+  const removed = new Map<string, string>()
+  let failure = ''
+  try {
+    for (const [id, name] of products) {
+      try { await api.deleteProduct(id); removed.set(id, name) }
+      catch (cause) { failure = cause instanceof Error ? cause.message : t('invDeleteFailed'); break } // stop at the first failure
+    }
+  } finally {
+    deleting.value = false
+  }
+  if (removed.size) {
+    const next = new Map(selection.value)
+    for (const [variantId, picked] of selection.value) if (removed.has(picked.product.id)) next.delete(variantId)
+    selection.value = next
+    allSelectedFor.value = null
+    if (removed.size === 1) actionToast.done('deleted', { name: [...removed.values()][0] })
+    else actionToast.done('deletedMany', { count: formatNumber(removed.size) })
+  }
+  if (failure) toolsError.value = failure
+  await load(true)
+  if (!items.value.length && page.value > 0) { page.value -= 1; await load(true) } // the last page was emptied
+}
+
 const ordering = ref<SelectedVariant[] | null>(null)
 const downloading = ref(false)
 const sending = ref(false)
@@ -132,7 +209,7 @@ async function sendToWebsite() {
 }
 function onOrdered() {
   ordering.value = null
-  selection.value = new Map() // stocked out: the next order starts from a clean selection
+  clearSelection() // stocked out: the next order starts from a clean selection
   void load(true)
 }
 /** Download barcodes: a PDF to print, one strip per ticked variant (barcode on the left, photo on the right). */
@@ -173,6 +250,8 @@ const filtersDraft = useAutosave('products.variants.filters', () => ({ search: s
   search.value = typeof saved.search === 'string' ? saved.search : ''
 })
 watch(search, () => {
+  cancelSelectAll()
+  allSelectedFor.value = null
   if (!draftReady) return
   clearTimeout(searchTimer)
   searchTimer = setTimeout(() => { page.value = 0; void load() }, 300)
@@ -194,6 +273,7 @@ onMounted(async () => {
   await load()
 })
 onBeforeUnmount(() => {
+  cancelSelectAll()
   clearTimeout(searchTimer)
   window.removeEventListener('aiwarehouse:products-changed', handleProductsChanged)
 })
@@ -207,10 +287,21 @@ onBeforeUnmount(() => {
         <input v-model="search" type="search" :placeholder="t('searchVariants')" :aria-label="t('searchVariants')" maxlength="160">
       </label>
       <button type="button" class="wd-icon-button" :title="t('refresh')" :aria-label="t('refresh')" @click="load()"><RefreshCw :size="16" /></button>
+      <button
+        v-if="canManage" type="button" class="vr-tool" :disabled="loading || selectingAll || deleting || (!items.length && allSelectedFor === null)"
+        :title="t('selectAllHint')" :aria-pressed="allSelectedFor !== null" @click="selectAllVariants"
+      >
+        <LoaderCircle v-if="selectingAll" class="spin" :size="15" /><ListChecks v-else :size="15" />
+        {{ selectingAll ? t('selectingAll') : allSelectedFor !== null ? t('deselectAllVariants') : t('selectAllVariants') }}
+      </button>
       <ReportsToolsMenu
         v-if="canManage" :count="selection.size" :downloading="downloading" :sending="sending"
-        @prepare="ordering = [...selection.values()]" @barcodes="downloadBarcodes" @website="sendToWebsite" @clear="selection = new Map()"
+        @prepare="ordering = [...selection.values()]" @barcodes="downloadBarcodes" @website="sendToWebsite" @clear="clearSelection"
       />
+      <button v-if="canManage && selection.size" type="button" class="vr-tool vr-delete" :disabled="deleting || selectingAll" @click="deleteSelected">
+        <LoaderCircle v-if="deleting" class="spin" :size="15" /><Trash2 v-else :size="15" />
+        {{ t('deleteSelected') }}<span class="vr-delete-count">{{ formatNumber(selection.size) }}</span>
+      </button>
     </section>
 
     <p v-if="error" class="wd-error" role="alert">{{ error }}</p>
@@ -310,4 +401,14 @@ onBeforeUnmount(() => {
 .vr-ticked { background: color-mix(in srgb, var(--accent-soft) 70%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
 [dir='rtl'] .vr-ticked { box-shadow: inset -3px 0 0 var(--accent); }
 .wd-toolbar { flex-wrap: wrap; }
+.vr-tool {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 40px; padding: 0 13px; border: 1px solid var(--accent-border);
+  border-radius: var(--radius-sm); background: var(--panel-2); color: var(--accent-text); font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; white-space: nowrap;
+}
+.vr-tool:hover:not(:disabled) { background: var(--accent-soft); }
+.vr-tool:disabled { opacity: .6; cursor: not-allowed; }
+.vr-tool[aria-pressed='true'] { background: var(--accent-soft); }
+.vr-delete { border-color: color-mix(in srgb, var(--danger) 35%, var(--panel)); color: var(--danger); }
+.vr-delete:hover:not(:disabled) { background: var(--danger-soft); }
+.vr-delete-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--danger); color: #fff; font-size: 11.5px; font-weight: 800; }
 </style>
