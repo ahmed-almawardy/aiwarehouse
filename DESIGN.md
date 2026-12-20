@@ -147,6 +147,9 @@ Page-specific styles go in the component's `<style scoped>`.
   (an import, a restored draft) always shows its warning badge, and the lock says which one and what it needs: "النوع 3 لسه
   ناقصه: اللون. كمّله الأول قبل ما تضيف نوع تاني." (plus how many others are incomplete). Pressing it opens that variant
   with its fields marked.
+- **Delete product** (Product inventory, Admin/Dev): a small red trash icon at the end of each product's row, before the expand arrow
+  (icon only: the tooltip and the screen-reader name say "Delete: <product>"). It asks first (`ConfirmDialog`). The details panel
+  keeps only **Edit** and no longer shows an "Available for sale" label (the row's stock pill already says it).
 - **Import from link** (Product inventory, Admin/Dev): a button beside **Add product** opens `ProductImportDialog.vue`.
   - The user pastes an Amazon Egypt, Noon or Jumia Egypt product link. The store chip lights up as the link is typed; any
     other link is refused in the browser. The API (`POST /api/v1/product-import`) reads the product, every variant

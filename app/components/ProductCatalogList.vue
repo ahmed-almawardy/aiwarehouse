@@ -3,7 +3,7 @@
  * Read-only product catalogue: search, stock filter, rows, details (variants, merchant SKUs,
  * merchant balances, photos, barcode) and pagination. It never writes; pages add their own
  * controls through slots:
- *   #overview-actions · #product-actions="{ product }" · #product-notice="{ product }"
+ *   #overview-actions · #row-actions="{ product }" (icon buttons at the end of each row) · #product-actions="{ product }" · #product-notice="{ product }"
  *   #batches-actions="{ product }" · #inventory-actions="{ product }"
  * Used by /admin/productInventory (Admin/Dev management; /admin/products lists variants instead).
  */
@@ -351,16 +351,19 @@ function toggleVariants(id: string) {
             <small>{{ t('photos') }}</small>
           </div>
 
-          <button
-            type="button"
-            :class="['expand-product', { expanded: expandedId === product.id }]"
-            :aria-expanded="expandedId === product.id"
-            :aria-label="`${expandedId === product.id ? t('hideProductDetails') : t('viewProductDetails')} ${product.name}`"
-            :title="expandedId === product.id ? t('hideProductDetails') : t('viewProductDetails')"
-            @click="toggleDetails(product.id)"
-          >
-            <ChevronDown :size="17" />
-          </button>
+          <div class="product-row-actions">
+            <slot name="row-actions" :product="product" />
+            <button
+              type="button"
+              :class="['expand-product', { expanded: expandedId === product.id }]"
+              :aria-expanded="expandedId === product.id"
+              :aria-label="`${expandedId === product.id ? t('hideProductDetails') : t('viewProductDetails')} ${product.name}`"
+              :title="expandedId === product.id ? t('hideProductDetails') : t('viewProductDetails')"
+              @click="toggleDetails(product.id)"
+            >
+              <ChevronDown :size="17" />
+            </button>
+          </div>
         </div>
 
         <CollapseTransition>
@@ -372,9 +375,6 @@ function toggleVariants(id: string) {
               <p v-if="product.fn_sku" class="detail-fn-sku">{{ t('invFnSku') }}: <code dir="ltr">{{ product.fn_sku }}</code></p>
             </div>
             <div class="detail-heading-actions">
-              <span class="detail-stock" :class="product.stock_status">
-                {{ product.stock_status === 'in_stock' ? t('availableForSale') : t('outOfStock') }}
-              </span>
               <slot name="product-actions" :product="product" />
             </div>
           </div>
@@ -893,7 +893,7 @@ function toggleVariants(id: string) {
     minmax(125px, 1.05fr)
     minmax(105px, .9fr)
     minmax(65px, .55fr)
-    34px;
+    auto;
   align-items: center;
   gap: 12px;
 }
@@ -1032,14 +1032,12 @@ function toggleVariants(id: string) {
   white-space: nowrap;
 }
 
-.stock-pill.in_stock,
-.detail-stock.in_stock {
+.stock-pill.in_stock {
   background: var(--panel-3);
   color: var(--success);
 }
 
-.stock-pill.sold_out,
-.detail-stock.sold_out {
+.stock-pill.sold_out {
   background: var(--danger-soft);
   color: var(--danger);
 }
@@ -1058,6 +1056,13 @@ function toggleVariants(id: string) {
   color: var(--muted);
   font-size: 14px;
   font-weight: 750;
+}
+
+.product-row-actions {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
 }
 
 .expand-product {
@@ -1113,14 +1118,6 @@ function toggleVariants(id: string) {
   color: var(--text);
   letter-spacing: -.2px;
   margin: 0;
-}
-
-.detail-stock {
-  font-size: 12.5px;
-  font-weight: 750;
-  padding: 6px 9px;
-  border-radius: 999px;
-  white-space: nowrap;
 }
 
 .detail-meta-grid {
@@ -1657,7 +1654,7 @@ function toggleVariants(id: string) {
         minmax(75px, .7fr)
         minmax(115px, 1fr)
         minmax(98px, .9fr)
-        35px;
+        auto;
   }
   .product-images-cell {
       display: none;

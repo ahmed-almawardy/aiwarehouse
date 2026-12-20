@@ -168,15 +168,21 @@ onBeforeUnmount(() => window.removeEventListener('message', onStoreMessage))
         </button>
       </template>
 
+      <!-- Delete: a small icon at the end of the product's row (no text; asks first). -->
+      <template #row-actions="{ product }">
+        <button
+          v-if="canManage" type="button" class="product-delete-icon"
+          :aria-label="`${t('deleteProductAction')}: ${product.name}`" :title="t('deleteProductAction')"
+          @click="removeProduct(product)"
+        >
+          <Trash2 :size="16" />
+        </button>
+      </template>
+
       <template #product-actions="{ product }">
-        <template v-if="canManage">
-          <button type="button" class="product-edit-button" @click="open('edit', product)">
-            <Pencil :size="14" />{{ t('editProductAction') }}
-          </button>
-          <button type="button" class="product-delete-button" @click="removeProduct(product)">
-            <Trash2 :size="14" />{{ t('deleteProductAction') }}
-          </button>
-        </template>
+        <button v-if="canManage" type="button" class="product-edit-button" @click="open('edit', product)">
+          <Pencil :size="14" />{{ t('editProductAction') }}
+        </button>
       </template>
     </ProductCatalogList>
 
@@ -227,8 +233,7 @@ onBeforeUnmount(() => window.removeEventListener('message', onStoreMessage))
 }
 
 .add-product-button,
-.product-edit-button,
-.product-delete-button {
+.product-edit-button {
   height: 34px;
   display: inline-flex;
   align-items: center;
@@ -249,14 +254,26 @@ onBeforeUnmount(() => window.removeEventListener('message', onStoreMessage))
   background: var(--accent-soft);
 }
 
-.product-delete-button {
-  border-color: color-mix(in srgb, var(--danger) 30%, var(--panel));
-  background: var(--panel-2);
+.product-delete-icon {
+  height: 31px;
+  width: 31px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--panel));
+  border-radius: 8px;
+  background: var(--panel);
   color: var(--danger);
+  cursor: pointer;
 }
 
-.product-delete-button:hover {
+.product-delete-icon:hover {
   background: var(--danger-soft);
+}
+
+.product-delete-icon:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--danger) 40%, transparent);
+  outline-offset: 1px;
 }
 
 
