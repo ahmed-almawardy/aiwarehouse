@@ -314,7 +314,7 @@ function toggleVariants(id: string) {
 
             <div class="product-title-copy">
               <button type="button" class="product-name-button" dir="auto" @click="toggleDetails(product.id)">
-                {{ product.name }}
+                 {{ product.name }}
               </button>
               <small>
                 <ImportBadge :kind="importBadges.productBadge(product.id)" />
@@ -466,6 +466,34 @@ function toggleVariants(id: string) {
                     </div>
                   </dl>
 
+                  <!--                  Photos and videos -->
+                  <div v-if="batch.photo_url || batchPhotoItems(product, batch).length || batchVideoItems(product, batch).length" class="product-batch-media">
+                    <MediaAlbum
+                      v-if="batchPhotoItems(product, batch).length > 1" :items="batchPhotoItems(product, batch)"
+                      :label="`${product.name} · ${batch.color_name}`" :size="96"
+                    />
+                    <img
+                      v-else-if="batch.photo_url"
+                      v-lightbox="`product-${product.id}`"
+                      class="product-batch-photo"
+                      :src="api.apiUrl(batch.photo_url)"
+                      :alt="`${product.name} · ${batch.color_name}`"
+                      loading="lazy"
+                    >
+                    <MediaAlbum
+                      v-if="batchVideoItems(product, batch).length" kind="video" :items="batchVideoItems(product, batch)"
+                      :label="`${product.name} · ${batch.color_name} · ${t('invVideos')}`" :size="96"
+                    />
+                  </div>
+<!--                  AI Photos and videos -->
+                  <div v-if="aiPhotoItems(product, batch).length || aiVideoItems(product, batch).length" class="product-batch-ai">
+                    <span class="detail-block-title"><Sparkles :size="14" />{{ t('variantAiMedia') }}</span>
+                    <div class="product-batch-media">
+                      <MediaAlbum v-if="aiPhotoItems(product, batch).length" :items="aiPhotoItems(product, batch)" :label="`${batch.color_name} · ${t('generatedImages')}`" :size="80" />
+                      <MediaAlbum v-if="aiVideoItems(product, batch).length" kind="video" :items="aiVideoItems(product, batch)" :label="`${batch.color_name} · ${t('generatedVideos')}`" :size="80" />
+                    </div>
+                  </div>
+
                   <ul v-if="batch.merchant_skus?.length" class="product-batch-skus" :aria-label="t('invMerchantSkus')">
                     <li v-for="entry in batch.merchant_skus" :key="entry.id || entry.sku">
                       <Tag :size="12" />
@@ -490,32 +518,6 @@ function toggleVariants(id: string) {
                     <p v-if="batch.description_en" class="product-batch-description" lang="en" dir="ltr">{{ batch.description_en }}</p>
                   </div>
 
-                  <div v-if="batch.photo_url || batchPhotoItems(product, batch).length || batchVideoItems(product, batch).length" class="product-batch-media">
-                    <MediaAlbum
-                      v-if="batchPhotoItems(product, batch).length > 1" :items="batchPhotoItems(product, batch)"
-                      :label="`${product.name} · ${batch.color_name}`" :size="96"
-                    />
-                    <img
-                      v-else-if="batch.photo_url"
-                      v-lightbox="`product-${product.id}`"
-                      class="product-batch-photo"
-                      :src="api.apiUrl(batch.photo_url)"
-                      :alt="`${product.name} · ${batch.color_name}`"
-                      loading="lazy"
-                    >
-                    <MediaAlbum
-                      v-if="batchVideoItems(product, batch).length" kind="video" :items="batchVideoItems(product, batch)"
-                      :label="`${product.name} · ${batch.color_name} · ${t('invVideos')}`" :size="96"
-                    />
-                  </div>
-
-                  <div v-if="aiPhotoItems(product, batch).length || aiVideoItems(product, batch).length" class="product-batch-ai">
-                    <span class="detail-block-title"><Sparkles :size="14" />{{ t('variantAiMedia') }}</span>
-                    <div class="product-batch-media">
-                      <MediaAlbum v-if="aiPhotoItems(product, batch).length" :items="aiPhotoItems(product, batch)" :label="`${batch.color_name} · ${t('generatedImages')}`" :size="80" />
-                      <MediaAlbum v-if="aiVideoItems(product, batch).length" kind="video" :items="aiVideoItems(product, batch)" :label="`${batch.color_name} · ${t('generatedVideos')}`" :size="80" />
-                    </div>
-                  </div>
 
                   <div class="product-batch-total">
                     <span>{{ t('batchTotalValue') }}</span>
@@ -946,7 +948,7 @@ function toggleVariants(id: string) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 100%;
+  max-width: 70%;
 }
 
 .product-name-button:hover {
