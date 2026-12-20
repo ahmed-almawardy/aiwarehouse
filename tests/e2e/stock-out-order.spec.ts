@@ -73,13 +73,13 @@ test('variants of two products make one order: oldest stock first, files without
   // size and FN SKU, and the product its FN SKU. Reports & tools is no longer here.
   await search(page, 'en')
   await details(page, 'en', name)
-  const descriptionToggle = page.getByRole('button', { name: 'Product description' })
-  await expect(descriptionToggle).toHaveAttribute('aria-expanded', 'false')
   await expect(page.getByText('Stock-out order product')).toBeHidden()
-  await descriptionToggle.click()
+  await page.locator('.info-toggle').click()
   await expect(page.getByText('Stock-out order product')).toBeVisible()
+  await page.locator('#products-tab').click()
   await details(page, 'en', second)
   await expect(page.locator('.detail-fn-sku')).toContainText(`X00P${stamp}`)
+  await page.locator('.variant.columns').first().click()
   await expect(page.locator('.product-batch-facts')).toContainText(`StyleSlim`)
   await expect(page.locator('.product-batch-facts')).toContainText(`X00${stamp}`)
   await expect(page.getByRole('button', { name: 'Reports & tools' })).toHaveCount(0)
@@ -206,7 +206,8 @@ test('in Arabic: the menu on Products, the folded description and the order read
   // Product inventory: the description is folded.
   await search(page, 'ar')
   await details(page, 'ar', second)
-  await expect(page.getByRole('button', { name: 'وصف المنتج' })).toHaveAttribute('aria-expanded', 'false')
+  await page.locator('.info-toggle').click()
+  await expect(page.getByRole('heading', { name: 'وصف المنتج' })).toBeVisible()
 
   // Edit product: the FN SKU on the product tab; the style and size beside the colour; the descriptions folded.
   await page.getByRole('button', { name: 'عدّل المنتج' }).click()

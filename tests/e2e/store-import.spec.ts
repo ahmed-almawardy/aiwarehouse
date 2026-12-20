@@ -191,8 +191,9 @@ test('a whole store is imported through the browser, checked, fixed and saved fo
   await page.screenshot({ path: test.info().outputPath('dealer-en.png') })
   await product.click()
   await expect(page).toHaveURL(/\/admin\/productInventory/)
-  await expect(page.getByRole('button', { name: `Hide product details ${TITLE}`, exact: true })).toBeVisible() // its details opened
+  await expect(page.locator('#variants-panel h2')).toHaveText(TITLE) // its details opened
   // A saved variant keeps the store page it came from.
+  await page.locator('.variant.columns').first().click()
   await expect(page.locator('.product-batch-link').first()).toHaveAttribute('href', new RegExp(`^https://www\\.amazon\\.eg/dp/(${BEIGE}|${GREY})$`))
   await page.goBack()
   await expect(page.locator('.dd-product', { hasText: TITLE })).toBeVisible()

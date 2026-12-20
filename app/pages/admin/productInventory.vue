@@ -158,7 +158,7 @@ onBeforeUnmount(() => window.removeEventListener('message', onStoreMessage))
     </Transition>
     <p v-if="pageError" class="page-error" role="alert">{{ pageError }}</p>
 
-    <ProductCatalogList ref="list" draft-key="addInventory.filters" :hint="t('addInventoryHint')">
+    <ProductCatalogList ref="list" draft-key="addInventory.filters">
       <template #overview-actions>
         <button v-if="canManage" type="button" class="add-product-button" @click="importing = true">
           <Link2 :size="15" />{{ t('importFromLink') }}
@@ -168,7 +168,7 @@ onBeforeUnmount(() => window.removeEventListener('message', onStoreMessage))
         </button>
       </template>
 
-      <!-- Delete: a small icon at the end of the product's row (no text; asks first). -->
+      <!-- Delete applies to the product shown in the inspector and asks for confirmation. -->
       <template #row-actions="{ product }">
         <button
           v-if="canManage" type="button" class="product-delete-icon"
@@ -211,7 +211,7 @@ onBeforeUnmount(() => window.removeEventListener('message', onStoreMessage))
   border-radius: 99px;
   background: var(--accent-soft);
   color: var(--accent-text);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
   animation: premium-pop var(--dur-base) var(--ease-out);
 }
@@ -238,13 +238,13 @@ onBeforeUnmount(() => window.removeEventListener('message', onStoreMessage))
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 8px;
   border: 1px solid var(--accent-border);
   background: var(--panel-2);
   color: var(--accent-text);
-  padding: 0 11px;
+  padding: 0 15px;
   border-radius: 8px;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 800;
   cursor: pointer;
 }
@@ -255,8 +255,8 @@ onBeforeUnmount(() => window.removeEventListener('message', onStoreMessage))
 }
 
 .product-delete-icon {
-  height: 31px;
-  width: 31px;
+  height: 42px;
+  width: 42px;
   display: grid;
   place-items: center;
   padding: 0;
@@ -277,4 +277,5 @@ onBeforeUnmount(() => window.removeEventListener('message', onStoreMessage))
 }
 
 
+.add-product-button:last-child { background: var(--accent); color: var(--accent-contrast); }
 </style>

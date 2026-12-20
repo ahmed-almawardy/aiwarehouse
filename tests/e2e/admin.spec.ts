@@ -10,10 +10,10 @@ test('admin dashboard presents its metrics', async ({ page }) => {
   await page.goto('/admin/dashboard')
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
   await expect(page.getByText('Read-only access')).toHaveCount(0)
-  // Menu: Products and Add new product are plain links; Stocks In → Stock In, Received; Stock out → Stock Out, Withdrawals.
+  // Menu: Products and Product inventory are plain links; Stocks In → Stock In, Received; Stock out → Stock Out, Withdrawals.
   const menu = page.locator('.admin-sidebar')
   await expect(menu.getByRole('link', { name: 'Products', exact: true })).toBeVisible()
-  await expect(menu.getByRole('link', { name: 'Add new product' })).toBeVisible()
+  await expect(menu.getByRole('link', { name: 'Product inventory' })).toBeVisible()
   await menu.getByRole('button', { name: 'Stocks In' }).click()
   await expect(menu.getByRole('link', { name: 'Stock In' })).toBeVisible()
   await expect(menu.getByRole('link', { name: 'Received from merchants' })).toBeVisible()

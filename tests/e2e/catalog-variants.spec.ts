@@ -1,6 +1,5 @@
 /**
- * A product's photo is the first photo of its first variant; its details list the variants as a drop-down (the first
- * one opens the others, another click closes them) with no product-level photo, video or AI sections; a stock-in's
+ * A product's photo is the first photo of its first variant; the variants are independently searchable in the comparison pane with no product-level photo, video or AI sections; a stock-in's
  * unit price may be negative (a credit).
  */
 import { expect, test, type Page } from '@playwright/test'
@@ -19,7 +18,7 @@ async function createProduct(page: Page) {
   const merchants = await (await page.request.get(`${API}/api/v1/admin/merchants`)).json()
   const amazon = merchants.items.find((item: { name: string }) => item.name === 'Amazon Egypt')
   const variant = (color: string, hex: string, sku: string) => ({
-    price: '10.00', quantity: 2, color_name: color, color_hex: hex, description_ar: 'وصف', description_en: 'About', photo_count: 2,
+    price: '10.00', quantity: color === 'Blue' ? 0 : 2, color_name: color, color_hex: hex, description_ar: 'وصف', description_en: 'About', photo_count: 2,
     merchant_skus: [{ merchant_id: amazon.id, sku }],
   })
   const payload = {
@@ -36,43 +35,70 @@ async function createProduct(page: Page) {
   expect(product.cover_url).toBe(firstPhoto) // the first photo of the first variant
 }
 
-test('the product photo is its first variant\'s first photo; the variants open as a drop-down', async ({ page }) => {
+test('the product photo is its first variant\'s first photo; all variants are visible immediately', async ({ page }) => {
   await signIn(page, LIVE.admin)
   await createProduct(page)
   await page.goto('/admin/productInventory')
   await page.getByLabel('Search by name, brand, product code, barcode or number').fill(name)
   const row = page.locator('.product-thumb img').first()
   await expect(row).toHaveAttribute('src', new RegExp(`${firstPhoto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`))
-  await page.getByRole('button', { name: `View product details ${name}`, exact: true }).click()
-
-  const cards = page.locator('.product-batch-card')
-  const toggle = page.getByRole('button', { name: /Show the other variants \(2\)/ })
-  await expect(cards).toHaveCount(1)
-  await expect(cards.first()).toContainText('Red')
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  await toggle.click()
+  const productsTab = page.locator('#products-tab')
+  const variantsTab = page.locator('#variants-tab')
+  await expect(productsTab).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('.record')).toBeHidden()
+  await page.locator('.item').first().click()
+  await expect(variantsTab).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('.catalog')).toBeHidden()
+  const cards = page.locator('.variant.columns')
   await expect(cards).toHaveCount(3)
+  await expect(cards.first()).toContainText('Red')
   await expect(cards.nth(1)).toContainText('Green')
   await expect(cards.nth(2)).toContainText('Blue')
-  const hide = page.getByRole('button', { name: /Hide the other variants/ })
-  await expect(hide).toHaveAttribute('aria-expanded', 'true')
   await page.screenshot({ path: test.info().outputPath('variants-open-en.png') })
-  await hide.click()
+  const filter = page.locator('.tools input')
+  await filter.fill(`VR-G-${stamp}`)
   await expect(cards).toHaveCount(1)
+  await cards.first().click()
+  await expect(page.locator('.product-batch-skus')).toContainText('Amazon Egypt')
+  await page.locator('.back-variants').click()
+  await expect(filter).toHaveValue(`VR-G-${stamp}`)
+  await productsTab.click()
+  await expect(page.locator('.toolbar input')).toHaveValue(name)
+  await productsTab.press('ArrowRight')
+  await expect(filter).toHaveValue(`VR-G-${stamp}`)
+  await filter.clear()
+  await page.locator('.tools select').selectOption('sold_out')
+  await expect(cards).toHaveCount(1)
+  await expect(cards.first()).toContainText('Blue')
+  await expect(cards.first()).toContainText('10.00')
+  await page.locator('.tools select').selectOption('')
+  await page.locator('.tools .icon').click()
+  await expect(cards.first()).toContainText('Blue')
+  await filter.fill('no-such-variant')
+  await expect(cards).toHaveCount(0)
+  await page.locator('.comparison .message button').click()
+  await expect(cards).toHaveCount(3)
+  await expect(cards.first()).toContainText('Red')
+  await page.locator('.info-toggle').click()
+  await expect(page.locator('.sheet')).toContainText('Product')
   // No product-level photo, video or AI-image sections: they belong to the variants.
   await expect(page.getByText('Original product photo')).toHaveCount(0)
   await expect(page.getByText('Generated images', { exact: true })).toHaveCount(0)
 })
 
-test('in Arabic the drop-down reads right to left', async ({ page }) => {
+test('in Arabic the variant workspace fits a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
   await signIn(page, LIVE.admin, 'ar')
   await page.goto('/admin/productInventory')
   await page.getByLabel('دوّر بالاسم أو الماركة أو كود المنتج أو الباركود أو الرقم').fill(name)
   await page.getByRole('button', { name: `اعرض تفاصيل المنتج ${name}`, exact: true }).click()
-  await page.getByRole('button', { name: /اعرض باقي الأنواع \(2\)/ }).click()
-  await expect(page.locator('.product-batch-card')).toHaveCount(3)
+  await expect(page.locator('.catalog')).toBeHidden()
+  await expect(page.locator('.variant.columns')).toHaveCount(3)
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
-  await page.screenshot({ path: test.info().outputPath('variants-open-ar.png') })
+  await page.screenshot({ path: test.info().outputPath('variants-open-ar.png'), fullPage: true })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.locator('#products-tab').click()
+  await expect(page.locator('.item').first()).toBeVisible()
 })
 
 test('a stock-in may have a negative unit price (a credit)', async ({ page }) => {

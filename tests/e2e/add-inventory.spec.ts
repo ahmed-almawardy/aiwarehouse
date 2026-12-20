@@ -79,7 +79,7 @@ test('admin adds a product with two variants; the draft (photos included) surviv
   test.setTimeout(60_000) // a long walk through the whole form
   await signIn(page, ADMIN)
   await page.goto('/admin/productInventory')
-  await expect(page.getByRole('heading', { name: 'Add new product' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Product inventory' })).toBeVisible()
   await page.getByRole('button', { name: 'Add product' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('heading', { name: 'Add product' })).toBeVisible()
@@ -214,13 +214,13 @@ test('admin adds a product with two variants; the draft (photos included) surviv
   await expect(page.getByRole('status').filter({ hasText: `${productName} was added.` })).toBeVisible()
 
   // The new product is opened in the list with both variants, their merchant SKUs and Arabic colour names.
-  await expect(page.getByRole('button', { name: `Hide product details ${productName}` })).toBeVisible()
-  const details = page.locator('.product-detail-panel')
-  await expect(details.locator('.product-batch-card')).toHaveCount(1) // the first variant; it opens the others
-  await details.getByRole('button', { name: /Show the other variants \(1\)/ }).click()
-  await expect(details.locator('.product-batch-card')).toHaveCount(2)
+  await expect(page.locator('#variants-panel h2')).toHaveText(productName)
+  const details = page.locator('.record')
+  await expect(details.locator('.variant.columns')).toHaveCount(2)
   await expect(details).toContainText(`E2E-${stamp}-BLK`)
+  await details.locator('.variant.columns').first().click()
   await expect(details).toContainText('Amazon Egypt')
+  await details.locator('.back-variants').click()
   await expect(details).toContainText('أبيض')
 
   // After submit the draft is gone: a new "Add product" starts empty.
@@ -687,6 +687,8 @@ test('two different products can be added one after the other', async ({ page })
     await dialog.getByRole('button', { name: 'Add product' }).click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(page.getByRole('status').filter({ hasText: `${productName} ${suffix} was added.` })).toBeVisible()
+    await expect(page.locator('#variants-panel h2')).toHaveText(`${productName} ${suffix}`)
+    await page.locator('#products-tab').click()
   }
 })
 
@@ -716,12 +718,12 @@ test('the products page lists variants (one row each) and is view-only, even for
   await expect(page.getByLabel('Search by product, colour, SKU or barcode')).toHaveValue(productName)
 })
 
-test('Products and Add new product are two separate menu items', async ({ page }) => {
+test('Products and Product inventory are two separate menu items', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.goto('/admin/products')
   const nav = page.locator('.admin-nav')
   await expect(nav.getByRole('link', { name: 'Products', exact: true })).toBeVisible()
-  await expect(nav.getByRole('link', { name: 'Add new product' })).toBeVisible()
+  await expect(nav.getByRole('link', { name: 'Product inventory' })).toBeVisible()
   await page.goto('/admin/addInventory') // the old address still works
   await expect(page).toHaveURL(/\/admin\/productInventory$/)
 })
@@ -733,7 +735,7 @@ test('only Admin and Dev see Add inventory', async ({ page }) => {
     await signIn(page, email)
     await page.goto('/admin/products')
     await expect(page.getByRole('heading', { name: 'Products' })).toBeVisible()
-    await expect(page.getByRole('link', { name: 'Add new product' })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: 'Product inventory' })).toHaveCount(0)
     await page.goto('/admin/productInventory')
     await expect(page.getByText('Access restricted').first()).toBeVisible()
   }
@@ -745,7 +747,7 @@ test('both catalogue pages fit a 390px phone screen in Arabic (RTL)', async ({ p
   for (const path of ['/admin/products', '/admin/productInventory']) {
     await page.goto(path)
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
-    await expect(page.locator(path === '/admin/products' ? '.wd-card' : '.product-list-card')).toBeVisible()
+    await expect(page.locator(path === '/admin/products' ? '.wd-card' : '.workspace')).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false)
   }
   await page.getByRole('button', { name: 'ضيف منتج' }).click()

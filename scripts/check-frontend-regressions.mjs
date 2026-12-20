@@ -477,8 +477,8 @@ assert.doesNotMatch(read('app/pages/admin/productInventory.vue'), /ReportsToolsM
 const orderDialog = read('app/components/StockOutOrderDialog.vue')
 assert.match(orderDialog, /defineProps<\{ lines: SelectedVariant\[\] \}>/, 'the order holds the selected variants')
 assert.match(orderDialog, /return url \? api\.apiUrl\(url\) : null/, 'the order shows each variant photo from the API address')
-// The product description and a variant's descriptions are folded until opened (a variant's opens on an error).
-assert.match(read('app/components/ProductCatalogList.vue'), /:aria-expanded="descriptionExpanded"/)
+// Product descriptions live on their own screen.
+assert.match(read("app/components/ProductCatalogList.vue"), /show\(.info.\)/)
 const foldSource = read('app/components/FoldSection.vue')
 assert.match(foldSource, /const shown = computed\(\(\) => open\.value \|\| Boolean\(props\.invalid\)\)/, 'a folded group with a field to fix opens by itself')
 const modalSource = read('app/components/ProductInventoryModal.vue')
@@ -523,14 +523,14 @@ const catalogue = read('app/components/ProductCatalogList.vue')
 assert.match(catalogue, /batchPhotoItems\(product, batch\)\.length > 1/, 'several variant photos form an album')
 assert.match(catalogue, /kind="video" :items="batchVideoItems\(product, batch\)"/, 'variant videos are an album')
 // The product has no photos, videos or AI images of its own: its photo is the first photo of its first variant, and the
-// AI-generated photos and videos are listed per variant. The variants open as a drop-down from the first one.
-assert.match(catalogue, /productCover\(product\)/, 'the product photo is its cover (first variant, first photo)')
+// AI-generated photos and videos are listed per variant. The variants share a comparison pane.
+assert.match(catalogue, /productCover\(item\)/, 'the product photo is its cover (first variant, first photo)')
 assert.doesNotMatch(catalogue, /productPhotoItems|productVideoItems|generatedImages\(product\)|detail-media-grid/, 'no product-level media sections')
 assert.match(catalogue, /aiPhotoItems\(product, batch\)/, 'AI photos per variant')
 assert.match(catalogue, /aiVideoItems\(product, batch\)/, 'AI videos per variant')
-assert.match(catalogue, /'aria-expanded': !!variantsOpen\[product\.id\]/, 'the first variant opens and closes the others')
-assert.doesNotMatch(catalogue, /MiniPager/, 'variants are a drop-down, not pages')
-assert.match(catalogue, /v-else-if="batch\.photo_url"[\s\S]*?v-lightbox/, 'a single variant photo is shown as before')
+assert.match(catalogue, /v-for="v in matches"/, 'all matching variants are visible')
+assert.doesNotMatch(catalogue, /variantsOpen|toggleVariants/, 'no nested variant dropdowns')
+assert.match(catalogue, /v-else-if="batch\.photo_url[\s\S]*?v-lightbox/, 'a single variant photo is shown as before')
 const album = read('app/components/MediaAlbum.vue')
 assert.match(album, /lightbox\.open\(props\.items\.map/, 'a photo opened from the album uses the normal lightbox')
 assert.match(album, /class="ma-backdrop" @click\.self="closeSheet"/, 'a click outside the album closes it')
@@ -674,7 +674,7 @@ assert.doesNotMatch(read('app/components/AnimatedNumber.vue'), /aria-label/)
     assert.deepEqual(technical, [], `${lang}: texts a person sees use no technical words`)
   }
   assert.doesNotMatch(Object.values(messages.ar).join(' '), /(?<![؀-ۿ])(ال|ب|و|ل)?انواع/, 'أنواع keeps its hamza')
-  assert.equal(messages.en.navProductInventory, 'Add new product')
+  assert.equal(messages.en.navProductInventory, 'Product inventory')
   for (const page of ['app/pages/login.vue', 'app/pages/register.vue']) assert.doesNotMatch(read(page), /error\.value = '[A-Z]/, `${page}: messages come from the translations`)
 }
 
@@ -736,7 +736,7 @@ console.log('Frontend regression checks passed: type exports, API/logout behavio
   assert.match(read('app/components/StoreImportEditor.vue'), /onBeforeUnmount\(\(\) => flushNow\(\)\)/, 'a waiting edit is sent when the editor closes')
   assert.match(read('app/components/StoreImportBrowser.vue'), /const job = shallowRef<BrowserJob \| null>\(null\)/, "the store tab's window is never made reactive")
   assert.match(read('app/components/StoreImportField.vue'), /sf-\$\{status\.state\}/, 'a field is red or yellow by its state')
-  assert.match(read('app/components/ProductCatalogList.vue'), /if \(expandedId\.value === id\) void importBadges\.seen\(id\)/, 'opening a product clears its badges')
+  assert.match(read('app/components/ProductCatalogList.vue'), /void importBadges\.seen\(id\)/, 'opening a product clears its badges')
   assert.match(read('app/pages/admin/products.vue'), /watch\(detail, item => \{ if \(item\) void importBadges\.seen\(item\.product_id\) \}\)/)
   const shell = read('app/components/AdminShell.vue')
   assert.match(shell, /group\('merchants-group', t\('merchants'\), Store, \[\s*\n\s*\.\.\.link\('merchants'[\s\S]*\.\.\.link\('dealers', '\/admin\/merchants\/dealers'/)

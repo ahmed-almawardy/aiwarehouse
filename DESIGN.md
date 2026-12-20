@@ -136,9 +136,10 @@ Page-specific styles go in the component's `<style scoped>`.
 - **AI-generated photos and videos** belong to variants (`product_media.is_generated`; `generated_photos` /
   `generated_videos` of each variant), shown under "Made by AI" in the variant's card, never as its cover or the product's
   photo. The AI images that older products had are on their first variant (revision 20261215_0026).
-- **Variants in a product's details**: one after another as a drop-down. The first variant (created first) shows, with
-  "Show the other variants (n)" in its top row; a click opens the others below it (indented, like a sub-menu), another
-  click closes them.
+- **Product inventory** has two full-width tabs, Products and Variants. Choosing a row opens that product's variants.
+  Both tabs retain filters when switching views. Selecting a different product resets the variant filters.
+  Search variants by colour, size, merchant, SKU or barcode, filter by stock, or sort by quantity. Open a variant
+  for allocations, media and barcodes. The separate Products page still handles bulk actions.
 - **Negative numbers**: only a Stock In's unit price may be negative (a credit from the merchant); every other price and
   every quantity stays 0 or more. A credit lowers the variant's stock value and average price like any stock row.
 - **Add product tabs** (`ProductInventoryModal.vue`): **Product**, one tab per variant (its photo or colour and its number) and **Add
