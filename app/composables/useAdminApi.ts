@@ -1,3 +1,4 @@
+import type { Dimensions, UnitOptions } from '../utils/dimensions'
 import { ApiError } from '../utils/apiError'
 import type { AdminUser } from '../types/catalog'
 import { useAdminNotifications } from './useAdminNotifications'
@@ -115,6 +116,8 @@ export interface ProductPropBatch {
   /** Optional "Set of": how many pieces one unit holds. */
   set_of?: number | null
   /** Optional, shown beside the colour: style (الشكل) and size (المقاس); and the variant's own FN SKU. */
+  shape?: string | null
+  material?: string | null
   style?: string | null
   /** Optional: what else tells the variant apart (a store's "Number of Items: 2"). */
   label?: string | null
@@ -168,7 +171,7 @@ export interface AdminProductImage {
   image_type: string
 }
 
-export interface ProductDetailsPayload {
+export interface ProductDetailsPayload extends Dimensions {
   manufacturer_id: string | null
   subcategory_id: string | null
   finish_type: string | null
@@ -413,6 +416,8 @@ export interface InventoryVariantPayload {
   /** Optional "Set of" (pieces in one unit); null: none (on edit: clears it). */
   set_of?: number | null
   /** Optional texts; null: none (on edit: clears it). */
+  shape?: string | null
+  material?: string | null
   style?: string | null
   /** Optional: what else tells the variant apart (a store's "Number of Items: 2"). */
   label?: string | null
@@ -664,7 +669,7 @@ export function useAdminApi() {
 
   /** The categories in use, with their number of products ("Other" always included). */
   function getProductCategories() {
-    return request<{ items: Array<{ name: string; products: number }>; manufacturers: DetailOption[]; subcategories: DetailOption[] }>('/api/v1/products/categories')
+    return request<{ items: Array<{ name: string; products: number }>; manufacturers: DetailOption[]; subcategories: DetailOption[]; units: UnitOptions }>('/api/v1/products/categories')
   }
 
   function createDetailOption(kind: 'manufacturer' | 'subcategory', name: string, category?: string) {
@@ -705,11 +710,11 @@ export function useAdminApi() {
     return realtimeRequest<{ movement: Record<string, unknown>; product: AdminProduct }>('products.receive_stock', { product_id: productId, ...payload })
   }
 
-  function createProductProp(productId: string, payload: { price: string; quantity: number; color_name?: string; color_hex?: string; currency?: string; note?: string; description_ar?: string; description_en?: string; merchant_skus?: Array<{ merchant_id: string; sku: string }>; set_of?: number | null; style?: string | null; size?: string | null; label?: string | null; fn_sku?: string | null }) {
+  function createProductProp(productId: string, payload: { price: string; quantity: number; color_name?: string; color_hex?: string; currency?: string; note?: string; description_ar?: string; description_en?: string; merchant_skus?: Array<{ merchant_id: string; sku: string }>; set_of?: number | null; shape?: string | null; material?: string | null; style?: string | null; size?: string | null; label?: string | null; fn_sku?: string | null }) {
     return realtimeRequest<{ product_prop: ProductPropBatch; product: AdminProduct }>('products.create_batch', { product_id: productId, ...payload })
   }
 
-  function updateProductProp(productId: string, propId: string, payload: { price?: string; color_name?: string; color_hex?: string; currency?: string; quantity?: number; set_of?: number | null; style?: string | null; size?: string | null; label?: string | null; fn_sku?: string | null; description_ar?: string; description_en?: string; merchant_skus?: Array<{ merchant_id: string; sku: string }> }) {
+  function updateProductProp(productId: string, propId: string, payload: { price?: string; color_name?: string; color_hex?: string; currency?: string; quantity?: number; set_of?: number | null; shape?: string | null; material?: string | null; style?: string | null; size?: string | null; label?: string | null; fn_sku?: string | null; description_ar?: string; description_en?: string; merchant_skus?: Array<{ merchant_id: string; sku: string }> }) {
     return realtimeRequest<{ product_prop: ProductPropBatch; product: AdminProduct }>('products.update_batch', { product_id: productId, product_prop_id: propId, ...payload })
   }
 

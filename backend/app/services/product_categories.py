@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import Manufacturer, Product, Subcategory
+from app.models.entities import Manufacturer, MeasurementUnit, Product, Subcategory
 from app.services.field_errors import FieldValueError
 
 DEFAULT_CATEGORY = "Other"
@@ -54,15 +54,34 @@ async def ensure_option(db: AsyncSession, name: str, category: str | None = None
 
 
 async def detail_options(db: AsyncSession) -> dict:
+    units = {"length": ["cm", "meter"], "weight": ["grams", "kilos"]}
+    for unit in await db.scalars(select(MeasurementUnit).order_by(MeasurementUnit.name)):
+        if unit.name not in units[unit.kind]:
+            units[unit.kind].append(unit.name)
     manufacturers = await db.scalars(select(Manufacturer).order_by(func.lower(Manufacturer.name)))
     subcategories = await db.scalars(select(Subcategory).order_by(func.lower(Subcategory.name)))
     return {
+        "units": units,
         "manufacturers": [{"id": str(row.id), "name": row.name} for row in manufacturers],
         "subcategories": [{"id": str(row.id), "name": row.name, "category": row.category} for row in subcategories],
     }
 
 
 async def validate_details(db: AsyncSession, category: str, details: dict) -> None:
+    # Persist custom units in the product transaction. Repeated and concurrent saves are idempotent.
+    from app.schemas.product import MEASUREMENTS
+    units = set()
+    for field in MEASUREMENTS:
+        unit = details.get(field + "_unit")
+        if unit is None:
+            continue
+        weight = field.endswith("_weight")
+        invalid = ("cm", "meter") if weight else ("grams", "kilos")
+        if unit.lower() in invalid:
+            raise FieldValueError("Choose a compatible unit.", field=field + "_unit", reason="unit_kind")
+        units.add(("weight" if weight else "length", unit))
+    if units:
+        await db.execute(insert(MeasurementUnit).values([dict(kind=k, name=n) for k, n in sorted(units)]).on_conflict_do_nothing())
     manufacturer_id = details.get("manufacturer_id")
     if manufacturer_id and not await db.get(Manufacturer, manufacturer_id):
         raise FieldValueError("Choose an existing manufacturer.", field="manufacturer_id", reason="manufacturer_unknown")

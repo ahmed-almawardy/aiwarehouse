@@ -96,7 +96,7 @@ export function importedDraft(listing: ImportedListing, files: MediaFiles): Draf
       key, allocated: 0, price: item.price ?? '', quantity: item.quantity === null ? '' : String(item.quantity),
       setOf: '', // stores do not say how many pieces a unit holds
       // The store's other choices: its size and style, and anything else as the variant's label.
-      style: (item.style ?? '').slice(0, 80), size: (item.size ?? '').slice(0, 40), label: (item.label ?? item.options ?? '').slice(0, 80), fnSku: '',
+      shape: '', material: '', style: (item.style ?? '').slice(0, 80), size: (item.size ?? '').slice(0, 40), label: (item.label ?? item.options ?? '').slice(0, 80), fnSku: '',
       colorHex: item.color_hex && HEX.test(item.color_hex) ? item.color_hex.toUpperCase() : '', colorName,
       // The store's colour name is kept when the user picks another swatch (it is still editable).
       colorNameEdited: Boolean(colorName),

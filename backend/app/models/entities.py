@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID as PyUUID, uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, Numeric, String, Text, JSON, UniqueConstraint, func, text
+from sqlalchemy import Enum, Boolean, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, Numeric, String, Text, JSON, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -206,11 +206,21 @@ class Subcategory(Base):
     )
 
 
+class MeasurementUnit(Base):
+    __tablename__ = "measurement_units"
+    __table_args__ = (CheckConstraint("kind IN ('length', 'weight')", name="ck_unit_kind"),)
+    kind: Mapped[str] = mapped_column(String(8), primary_key=True)
+    name: Mapped[str] = mapped_column(String(40), primary_key=True)
+
+
 class Product(Base):
     __tablename__ = "products"
     __table_args__ = (
         ForeignKeyConstraint(["subcategory_id", "category"], ["subcategories.id", "subcategories.category"],
                              name="fk_products_subcategory"),
+        *(CheckConstraint(f"({k} IS NULL AND {k}_unit IS NULL) OR ({k} > 0 AND {k} IS NOT NULL AND {k}_unit IS NOT NULL AND btrim({k}_unit) <> '')", name=f"ck_{k}_pair")
+          for k in ('product_length', 'product_width', 'product_height', 'product_weight', 'packaging_length', 'packaging_width', 'packaging_height', 'packaging_weight')),
+        CheckConstraint("units_per_carton > 0", name="ck_units_per_carton"),
         # Product lists are ordered newest first (created_at DESC, id DESC).
         Index("ix_products_created_id", "created_at", "id"),
         CheckConstraint("status IN ('draft', 'in_stock', 'out_of_stock')", name="ck_products_status_allowed"),
@@ -232,6 +242,25 @@ class Product(Base):
     )
     manufacturer_id: Mapped[PyUUID | None] = mapped_column(ForeignKey("manufacturers.id", name="fk_products_manufacturer"), index=True)
     subcategory_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), index=True)
+    product_length: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    product_length_unit: Mapped[str | None] = mapped_column(String(40))
+    product_width: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    product_width_unit: Mapped[str | None] = mapped_column(String(40))
+    product_height: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    product_height_unit: Mapped[str | None] = mapped_column(String(40))
+    product_weight: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    product_weight_unit: Mapped[str | None] = mapped_column(String(40))
+    packaging_length: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    packaging_length_unit: Mapped[str | None] = mapped_column(String(40))
+    packaging_width: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    packaging_width_unit: Mapped[str | None] = mapped_column(String(40))
+    packaging_height: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    packaging_height_unit: Mapped[str | None] = mapped_column(String(40))
+    packaging_weight: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    packaging_weight_unit: Mapped[str | None] = mapped_column(String(40))
+    packaging_type: Mapped[str | None] = mapped_column(Enum(*('Carton Box', 'Plastic Bag', 'Gift Box', 'Shrink Wrap', 'Other'), name="packaging_type"))
+    units_per_carton: Mapped[int | None] = mapped_column(Integer)
+    fragile: Mapped[bool | None] = mapped_column(Boolean)
     finish_type: Mapped[str | None] = mapped_column(String(160))
     country_of_origin: Mapped[str | None] = mapped_column(String(2))
     manufacturer: Mapped[Manufacturer | None] = relationship(viewonly=True)
@@ -296,6 +325,8 @@ class ProductProp(Base):
         Integer, CheckConstraint("set_of IS NULL OR set_of > 0", name="ck_product_props_set_of_positive"), nullable=True,
     )
     # Optional, shown beside the colour: the variant's style (الشكل) and size (المقاس), and its FN SKU.
+    shape: Mapped[str | None] = mapped_column(String(120))
+    material: Mapped[str | None] = mapped_column(String(120))
     style: Mapped[str | None] = mapped_column(String(80), nullable=True)
     size: Mapped[str | None] = mapped_column(String(40), nullable=True)
     fn_sku: Mapped[str | None] = mapped_column(String(40), nullable=True)

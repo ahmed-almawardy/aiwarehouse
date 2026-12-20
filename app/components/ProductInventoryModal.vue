@@ -26,6 +26,9 @@ import { ar, en } from '@nuxt/ui/locale'
 import EntityAutocomplete from './common/EntityAutocomplete.vue'
 import CountryOfOrigin from './CountryOfOrigin.vue'
 import { useProductDetails } from '~/composables/useProductDetails'
+import ProductLookup from './ProductLookup.vue'
+import ProductDimensions from './ProductDimensions.vue'
+import { dimensionKeys } from '~/utils/dimensions'
 import FoldSection from './FoldSection.vue'
 import MediaPicker from './MediaPicker.vue'
 import type { EntityAutocompleteItem } from '~/types/catalog'
@@ -74,8 +77,9 @@ async function createMerchant(name: string): Promise<EntityAutocompleteItem> {
 
 /* Category (required): suggestions from the categories in use; a new one is typed (or added from the list). The draft keeps
  * the saved name; the default "Other" shows as "أخرى" in Arabic, and either word means it. */
-const { inputs, load, loading, loadFailed, busy, failure, select, create, categoryKey } = useProductDetails(store.draft, props.product)
-const lookupText = ref({ manufacturer: '', subcategory: '' })
+const { units, inputs, load, loading, loadFailed, busy, failure, select, create, categoryKey } = useProductDetails(store.draft, props.product)
+const errorForProduct = (key: string) => fieldError('product', key)
+const dimensionsInvalid = computed(() => dimensionKeys.some(errorForProduct))
 const categories = ref<string[]>([OTHER_CATEGORY])
 const categoryLabel = (name: string) => (name === OTHER_CATEGORY ? t('invCategoryOther') : name)
 const categoryItems = computed<EntityAutocompleteItem[]>(() => categories.value
@@ -89,8 +93,7 @@ const categoryText = computed({
     store.draft.product.category = ['other', 'أخرى', 'اخرى', t('invCategoryOther').toLowerCase()].includes(typed) ? OTHER_CATEGORY : value
     if (previous !== categoryKey.value) {
       store.draft.product.subcategoryId = null
-      lookupText.value.subcategory = ''
-      failure.value = ''
+      if (failure.value?.kind === 'subcategory') failure.value = null
     }
   },
 })
@@ -145,7 +148,7 @@ function pricingSummary(variant: Variant) {
   ]
   return parts.filter(Boolean).join(' · ') || t('invDescriptionsEmpty')
 }
-const lookSummary = (variant: Variant) => variantLabel({ color_name: variant.colorName, style: variant.style, size: variant.size, label: variant.label }) || t('invDescriptionsEmpty')
+const lookSummary = (variant: Variant) => [variantLabel({ color_name: variant.colorName, style: variant.style, size: variant.size, label: variant.label }), variant.shape, variant.material].filter(Boolean).join(' · ') || t('invDescriptionsEmpty')
 /** Amazon's FN SKU is asked for only when one of the variant's merchants is Amazon (by its name or address name), or
  *  when it already has one (so it can be changed or cleared). */
 const AMAZON = /amazon|أمازون|امازون/i
@@ -188,7 +191,7 @@ const skuRejected = (variant: Variant, row: SkuRow) =>
 /** The names of a variant's fields that are missing or wrong ("Colour, Merchant SKUs"). */
 const VARIANT_FIELD_LABELS: Record<string, string> = {
   skus: 'invMerchantSkus', price: 'invPrice', quantity: 'invQuantity', setOf: 'invFieldSetOf', color: 'invColor',
-  style: 'invStyle', size: 'invSize', label: 'invLabel', fnSku: 'invFnSku',
+  shape: 'invShape', material: 'invMaterial', style: 'invStyle', size: 'invSize', label: 'invLabel', fnSku: 'invFnSku',
   descriptionAr: 'invDescriptionAr', descriptionEn: 'invDescriptionEn', photo: 'invPhotos',
 }
 /** Why "Add variant" is locked, naming the variant (by its tab number) and what it still needs, and how many more. */
@@ -430,7 +433,7 @@ onBeforeUnmount(() => {
           <!-- The product's details, then its descriptions: two groups that fold under their headers. -->
           <FoldSection
             id="inv-product-details" class="inv-wide" :title="t('invGroupDetails')" :summary="productDetailsSummary"
-            :invalid="anyError('product', ['name', 'nameAr', 'brand', 'category', 'fnSku'])" :open="foldOpen('product:details')" @update:open="setFold('product:details', $event)"
+            :invalid="anyError('product', ['name', 'nameAr', 'brand', 'category', 'subcategoryId', 'fnSku']) || failure?.kind === 'subcategory'" :open="foldOpen('product:details')" @update:open="setFold('product:details', $event)"
           >
             <div class="inv-grid">
               <label :class="['inv-field', { invalid: fieldError('product', 'name') }]">
@@ -461,6 +464,10 @@ onBeforeUnmount(() => {
                 />
                 <small v-if="fieldError('product', 'category')" class="inv-error">{{ fieldError('product', 'category') }}</small>
               </label>
+              <ProductLookup v-if="categoryKey" :key="categoryKey" id="subcategoryId" :title="t('invSubcategory')"
+                :value="store.draft.product.subcategoryId" :items="inputs.subcategory"
+                :disabled="!!busy || loading" :loading="busy === 'subcategory' || loading" :error="failure?.kind === 'subcategory' ? failure.message : fieldError('product', 'subcategoryId')"
+                @select="select('subcategory', $event)" @create="create('subcategory', $event)"/>
               <label :class="['inv-field', { invalid: fieldError('product', 'fnSku') }]">
                 <span>{{ t('invFnSkuOptional') }}</span>
                 <input v-model="store.draft.product.fnSku" maxlength="40" dir="ltr" autocomplete="off" :placeholder="t('invFnSkuPlaceholder')" :aria-invalid="!!fieldError('product', 'fnSku')">
@@ -471,30 +478,17 @@ onBeforeUnmount(() => {
           </FoldSection>
           <FoldSection
             id="inv-optional-details" class="inv-wide" :title="t('invOptionalDetails')" :summary="t('invAllOptional')"
-            :invalid="anyError('product', ['manufacturerId', 'subcategoryId', 'finishType', 'countryOfOrigin']) || !!failure"
+            :invalid="anyError('product', ['manufacturerId', 'finishType', 'countryOfOrigin']) || failure?.kind === 'manufacturer'"
             :open="foldOpen('product:optional', false)" @update:open="setFold('product:optional', $event)"
           >
             <p v-if="loadFailed" class="inv-alert" role="alert">
               {{ t('invOptionsFailed') }} <button type="button" @click="loadOptions">{{ t('tryAgain') }}</button>
             </p>
             <div class="inv-grid">
-              <div v-for="field in inputs" :key="field.key" :class="['inv-field', 'entity-autocomplete', { invalid: fieldError('product', field.key) }]">
-                <label :for="field.key">{{ t(field.title) }}</label>
-                <UInputMenu
-                  :id="field.key" :key="field.kind === 'subcategory' ? categoryKey : field.kind"
-                  :model-value="store.draft.product[field.key]" :items="field.items" value-key="id" label-key="label"
-                  clear open-on-click class="w-full" autocomplete="off" :maxlength="160" :aria-invalid="!!fieldError('product', field.key)"
-                  :disabled="field.disabled || !!busy || loading" :loading="busy === field.kind || loading"
-                  :placeholder="t(field.disabled ? 'invChooseCategory' : 'invSearchOrCreate')"
-                  v-model:search-term="lookupText[field.kind]"
-                  :create-item="lookupText[field.kind].trim() && !field.items.some(row => row.label.toLowerCase() === lookupText[field.kind].trim().toLowerCase()) ? 'always' : false"
-                  @update:model-value="select(field.kind, $event)" @create="create(field.kind, $event)"
-                >
-                  <template #create-item-label="{ item }">{{ t('invAddOption').replace('{name}', String(item)) }}</template>
-                  <template #empty>{{ t('invSearchOrCreate') }}</template>
-                </UInputMenu>
-                <small v-if="fieldError('product', field.key)" class="inv-error">{{ fieldError('product', field.key) }}</small>
-              </div>
+              <ProductLookup id="manufacturerId" :title="t('invManufacturer')"
+                :value="store.draft.product.manufacturerId" :items="inputs.manufacturer"
+                :disabled="!!busy || loading" :loading="busy === 'manufacturer' || loading" :error="failure?.kind === 'manufacturer' ? failure.message : fieldError('product', 'manufacturerId')"
+                @select="select('manufacturer', $event)" @create="create('manufacturer', $event)"/>
               <label :class="['inv-field', { invalid: fieldError('product', 'finishType') }]">
                 <span>{{ t('invFinish') }}</span>
                 <input v-model="store.draft.product.finishType" maxlength="160"
@@ -508,7 +502,11 @@ onBeforeUnmount(() => {
                 <small v-if="fieldError('product', 'countryOfOrigin')" class="inv-error">{{ fieldError('product', 'countryOfOrigin') }}</small>
               </div>
             </div>
-            <small v-if="failure" class="inv-error" role="alert">{{ failure }}</small>
+          </FoldSection>
+          <FoldSection id="inv-dimensions" class="inv-wide" :title="t('dimTitle')" :summary="t('invAllOptional')"
+            :invalid="dimensionsInvalid" :open="foldOpen('product:dimensions', false)"
+            @update:open="setFold('product:dimensions', $event)">
+            <ProductDimensions :product="store.draft.product" :units="units" :error="errorForProduct"/>
           </FoldSection>
           <!-- Edit product only: Draft / In stock / Out of stock -->
           <div v-if="props.product" class="inv-field inv-wide">
@@ -652,7 +650,7 @@ onBeforeUnmount(() => {
             <!-- The colour, with the optional style, size and label beside it. -->
             <FoldSection
               :id="`inv-look-${variant.key}`" class="inv-wide" :title="t('invGroupLook')" :summary="lookSummary(variant)"
-              :invalid="anyError(variant.key, ['color', 'style', 'size', 'label'])" :open="foldOpen(`${variant.key}:look`)" @update:open="setFold(`${variant.key}:look`, $event)"
+              :invalid="anyError(variant.key, ['color', 'style', 'size', 'label', 'shape', 'material'])" :open="foldOpen(`${variant.key}:look`)" @update:open="setFold(`${variant.key}:look`, $event)"
             >
               <div class="inv-look">
                 <div :class="['inv-field', { invalid: fieldError(variant.key, 'color') }]">
@@ -688,6 +686,12 @@ onBeforeUnmount(() => {
                   <span>{{ t('invLabelOptional') }}</span>
                   <input v-model="variant.label" maxlength="80" dir="auto" autocomplete="off" :placeholder="t('invLabelPlaceholder')" :aria-invalid="!!fieldError(variant.key, 'label')">
                   <small v-if="fieldError(variant.key, 'label')" class="inv-error">{{ fieldError(variant.key, 'label') }}</small>
+                </label>
+                <label v-for="attr in (['shape', 'material'] as const)" :key="attr"
+                  :class="['inv-field', { invalid: fieldError(variant.key, attr) }]">
+                  <span>{{ t(attr === 'shape' ? 'invShapeOptional' : 'invMaterialOptional') }}</span>
+                  <input v-model="variant[attr]" maxlength="120" dir="auto" autocomplete="off" :aria-invalid="!!fieldError(variant.key, attr)">
+                  <small v-if="fieldError(variant.key, attr)" class="inv-error">{{ fieldError(variant.key, attr) }}</small>
                 </label>
               </div>
             </FoldSection>

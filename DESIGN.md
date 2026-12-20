@@ -121,10 +121,17 @@ Page-specific styles go in the component's `<style scoped>`.
   from, or a new one typed and added ("… is new. Add it as a category"). Stored on `products.category` (never blank: a database
   check); a category typed in other letter case keeps the existing spelling. Products from before categories existed are
   under **Other**, shown as **أخرى** in Arabic (typing either word means it). Shown next to "Product record" in a product's details.
-- **Product Details** is optional on Add and Edit. Search by name or create a manufacturer or a subcategory.
+- **Product Details** is optional on Add and Edit. Search by name or create a manufacturer. Subcategory appears directly after Category once a category is entered.
   The product stores their UUIDs. Changing category clears the subcategory. Each category has a General option
   that remains unselected by default. Finish Type is free text. Country of Origin searches English and Arabic names
   and ISO codes, with local flags. The database stores the two-letter ISO code. Migration `20261223_0032`.
+- **Dimensions** is the third collapsible group. Both tabs accept optional length, width, height and weight.
+  Each positive measurement needs a unit. Length units are shared across all three axes and both tabs.
+  Weight has its own list. Custom units become reusable when the product saves. Clearing a value clears its unit.
+  The API accepts each pair together, for example `product_length` and `product_length_unit`, with up to
+  12 integer and 6 fractional digits. Packaging also accepts a positive whole carton count, a packaging type
+  and a nullable fragile flag. Leaving the flag empty means unknown. Shape and Material are optional per variant.
+  Run `alembic upgrade head` in the backend before deploying this release (revision `20261224_0033`).
 - **Set of** (each variant, optional): how many pieces one unit holds ("Set of 6"), next to the quantity on Add and Edit
   product. Empty, or a whole number above zero (`product_props.set_of`, checked by the database too); clearing it on Edit
   removes it. A new variant copies it from the previous one, like the price and quantity.

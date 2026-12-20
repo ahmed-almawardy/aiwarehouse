@@ -306,6 +306,8 @@ async def create_product_prop_batch(
     merchant_skus: list[tuple[UUID | str, str]] | None = None,
     photo_path: str | None = None,
     set_of: int | None = None,
+    shape: str | None = None,
+    material: str | None = None,
     style: str | None = None,
     size: str | None = None,
     fn_sku: str | None = None,
@@ -340,6 +342,7 @@ async def create_product_prop_batch(
         description_en=_text(description_en),
         photo_path=photo_path,
         set_of=_set_of(set_of),
+        shape=optional_text(shape), material=optional_text(material),
         style=optional_text(style),
         size=optional_text(size),
         label=optional_text(label),
@@ -840,6 +843,7 @@ async def update_product_prop_fields(
     merchant_skus: list[tuple[UUID | str, str]] | None = None,
     actor_user_id: str | UUID | None = None,
     set_of=_UNSET,
+    shape=_UNSET, material=_UNSET,
     style=_UNSET,
     size=_UNSET,
     fn_sku=_UNSET,
@@ -884,7 +888,7 @@ async def update_product_prop_fields(
         prop.currency = validate_currency(currency)
     if set_of is not _UNSET:
         prop.set_of = _set_of(set_of)
-    for field, value in (("style", style), ("size", size), ("label", label), ("fn_sku", fn_sku)):
+    for field, value in (("shape", shape), ("material", material), ("style", style), ("size", size), ("label", label), ("fn_sku", fn_sku)):
         if value is not _UNSET:
             setattr(prop, field, optional_text(value))
     prop.updated_at = datetime.now(timezone.utc)

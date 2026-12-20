@@ -144,6 +144,19 @@ assert.deepEqual(draftLogic.detailsPayload(draftLogic.productDetails()), {
 })
 assert.equal(draftLogic.categoryOf({ category: '  Home   kitchen ' }), 'Home kitchen')
 assert.equal(draftLogic.initialDraft({ id: 'p', name: 'Old', brand: null, images: [], videos: [], product_props: [], status: 'in_stock' }).product.category, 'Other')
+const dimensionLogic = await import('../app/utils/dimensions.ts')
+for (const field of dimensionLogic.measurements) {
+  const unit = field + '_unit'
+  const valid = { [field]: '0.125', [unit]: field.endsWith('weight') ? 'grams' : 'cm' }
+  assert.deepEqual(dimensionLogic.writeDimensions(dimensionLogic.readDimensions(valid)), valid)
+  assert.equal(dimensionLogic.dimensionErrors({ [field]: '3' })[unit], 'dimChooseUnit')
+  for (const bad of ['0', '-1', '1e99', '3.14159265']) {
+    assert.equal(dimensionLogic.dimensionErrors({ [field]: bad })[field], 'dimPositive')
+  }
+  assert.deepEqual(dimensionLogic.writeDimensions({ ...valid, [field]: '' }), { [field]: null, [unit]: null })
+}
+assert.deepEqual(dimensionLogic.writeDimensions({ fragile: false, units_per_carton: '12' }), { fragile: false, units_per_carton: 12 })
+assert.equal(dimensionLogic.dimensionErrors({ units_per_carton: '1.5' }).units_per_carton, 'dimWhole')
 const variant = draftLogic.newVariant(1)
 assert.deepEqual(Object.keys(draftLogic.variantErrors(variant)).sort(), ['color', 'descriptionAr', 'descriptionEn', 'photo', 'price', 'quantity', 'skus'])
 Object.assign(variant, {
@@ -161,7 +174,7 @@ assert.equal(draftLogic.skuProblem(fresh, { sku: 'NEW  1', merchantText: 'Noon',
 assert.deepEqual(draftLogic.createPayload({ ...fresh, product: { ...fresh.product, name: ' Galaxy ', nameAr: ' جالاكسي ', brand: ' ', category: ' Phones ', descriptionAr: 'موبايل', descriptionEn: 'Phone' } }), {
   manufacturer_id: null, subcategory_id: null, finish_type: null, country_of_origin: null,
   name: 'Galaxy', name_ar: 'جالاكسي', brand: null, category: 'Phones', fn_sku: null, description_ar: 'موبايل', description_en: 'Phone',
-  variants: [{ price: '1499.50', quantity: 3, color_name: 'أسود', color_hex: '#000000', currency: 'EGP', description_ar: '١٢٨ جيجا', description_en: '128 GB', merchant_skus: [{ merchant_id: 'm1', sku: 'S26-BLK' }], set_of: null, style: null, size: null, label: null, fn_sku: null, photo_count: 0 }],
+  variants: [{ price: '1499.50', quantity: 3, color_name: 'أسود', color_hex: '#000000', currency: 'EGP', description_ar: '١٢٨ جيجا', description_en: '128 GB', merchant_skus: [{ merchant_id: 'm1', sku: 'S26-BLK' }], set_of: null, shape: null, material: null, style: null, size: null, label: null, fn_sku: null, photo_count: 0 }],
   photo_count: 0,
 })
 // Style, size and FN SKU: optional texts, spaces tidied, null when empty; on edit only what changed (null clears it).

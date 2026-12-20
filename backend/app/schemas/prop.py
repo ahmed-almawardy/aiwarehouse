@@ -22,6 +22,8 @@ class ProductPropCreate(BaseModel):
     description_en: str | None = Field(default=None, max_length=5000)
     merchant_skus: list[MerchantSkuIn] = Field(default_factory=list, max_length=50)
     set_of: int | None = Field(default=None, gt=0, le=1_000_000)  # optional "Set of" (pieces per unit)
+    shape: str | None = Field(None, max_length=120)
+    material: str | None = Field(None, max_length=120)
     style: str | None = Field(default=None, max_length=80)  # optional, beside the colour
     size: str | None = Field(default=None, max_length=40)
     label: str | None = Field(default=None, max_length=80)  # optional: what else tells the variant apart
@@ -42,6 +44,8 @@ class ProductPropUpdate(BaseModel):
     merchant_skus: list[MerchantSkuIn] | None = Field(default=None, max_length=50)
     # Sent: the new "Set of"; sent as null: cleared. The same for style, size, label and FN SKU (empty clears too).
     set_of: int | None = Field(default=None, gt=0, le=1_000_000)
+    shape: str | None = Field(None, max_length=120)
+    material: str | None = Field(None, max_length=120)
     style: str | None = Field(default=None, max_length=80)  # optional, beside the colour
     size: str | None = Field(default=None, max_length=40)
     label: str | None = Field(default=None, max_length=80)

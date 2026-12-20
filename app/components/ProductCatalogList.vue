@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** The inventory page supplies write actions. The list and variant inspector share a single product response. */
 import { computed, onBeforeUnmount, onMounted, nextTick, ref, watch } from 'vue'
+import { measurements, unitKey } from '~/utils/dimensions'
 import ImportBadge from './ImportBadge.vue'
 import { useImportBadges } from '~/composables/useImportBadges'
 import { Layers, Sparkles,
@@ -177,7 +178,7 @@ const detail = ref<HTMLElement>()
 const variants = computed(() => product.value?.product_props || [])
 const batch = computed(() => variants.value.find(v => v.id === variantId.value))
 const title = (item: AdminProduct) => locale.value === 'ar' && item.name_ar ? item.name_ar : item.name
-const variantTitle = (v: ProductPropBatch) => [v.color_name, v.style, v.size, v.label, v.set_of ? '× ' + v.set_of : ''].filter(Boolean).join(' · ') || t('invVariant')
+const variantTitle = (v: ProductPropBatch) => [v.color_name, v.style, v.size, v.label, v.shape, v.material, v.set_of ? '× ' + v.set_of : ''].filter(Boolean).join(' · ') || t('invVariant')
 const matches = computed(() => {
   const term = query.value.trim().toLowerCase()
   const result = variants.value.filter(v => {
@@ -341,7 +342,7 @@ onBeforeUnmount(() => {
                 <strong :title="title(item)"><bdi>{{ title(item) }}</bdi></strong>
                 <small><bdi>{{ [item.brand, item.category].filter(Boolean).join(' · ') || item.sku }}</bdi></small>
                 <small v-if="item.sku" dir="ltr">{{ item.sku }}</small>
-                <small> <ImportBadge :kind="importBadges.productBadge(item.id)"/> </small>
+                <ImportBadge :kind="importBadges.productBadge(item.id)"/>
               </span></span>
               <span class="item-count"><small>{{ t('variants') }}</small>{{ formatNumber(item.product_props?.length) }}</span>
               <span class="balance"><b :class="{ empty: !totalUnits(item) }">{{ totalUnits(item) ? formatNumber(totalUnits(item)) + ' ' + t('units') : t('soldOut') }}</b></span>
@@ -375,30 +376,32 @@ onBeforeUnmount(() => {
         </section>
     </div>
     <div id="variants-panel" v-show="activeTab === 'variants'" role="tabpanel" aria-labelledby="variants-tab">
-        <section v-if="product" ref="detail" class="record pane" tabindex="-1" :aria-label="title(product)">
-          <div class="identity">
-            <div class="intro">
-              <small><bdi>{{ [product.brand, product.category].filter(Boolean).join(' · ') }}</bdi></small>
-              <h2 dir="auto">{{ title(product) }}</h2>
-              <div class="meta"><code dir="ltr">{{ product.sku || product.id.slice(0,8) }}</code>
-                <span class="catalog-status">{{ t({ draft: 'statusDraft', in_stock: 'statusInStock', out_of_stock: 'statusOutOfStock' }[product.status] || product.status) }}</span>
-                <span v-if="product.fn_sku" class="detail-fn-sku">{{ t('invFnSku') }} <bdi>{{ product.fn_sku }}</bdi></span>
+        <section v-if="product" ref="detail" class="record pane" tabindex="-1" :aria-label="batch ? variantTitle(batch) : title(product)">
+          <template v-if="!batch">
+            <div class="identity">
+              <div class="intro">
+                <small><bdi>{{ [product.brand, product.category].filter(Boolean).join(' · ') }}</bdi></small>
+                <h2 dir="auto">{{ title(product) }}</h2>
+                <div class="meta"><code dir="ltr">{{ product.sku || product.id.slice(0,8) }}</code>
+                  <span class="catalog-status">{{ t({ draft: 'statusDraft', in_stock: 'statusInStock', out_of_stock: 'statusOutOfStock' }[product.status] || product.status) }}</span>
+                  <span v-if="product.fn_sku" class="detail-fn-sku">{{ t('invFnSku') }} <bdi>{{ product.fn_sku }}</bdi></span>
+                </div>
               </div>
+              <div class="actions"><slot name="product-actions" :product="product"/><slot name="row-actions" :product="product"/></div>
             </div>
-            <div class="actions"><slot name="product-actions" :product="product"/><slot name="row-actions" :product="product"/></div>
-          </div>
-          <dl class="stats">
-            <div><dt>{{ t('invTotalUnits') }}</dt><dd>{{ formatNumber(totalUnits(product)) }}</dd></div>
-            <div><dt>{{ t('inventoryValueTitle') }}</dt><dd>{{ formatInventoryValue(product) }}</dd></div>
-            <div><dt>{{ t('avgPrice') }}</dt><dd>{{ averageBatchPrice(product) }}</dd></div>
-          </dl>
-          <div class="variant-heading">
-            <h3>{{ view === 'info' ? t('inventoryRecord') : batch ? t('variantDetails') : t('productBatches') }}
-              <span v-if="view === 'variants' && !batch" class="count">{{ query || availability ? formatNumber(matches.length) + ' / ' : '' }}{{ formatNumber(variants.length) }}</span>
-            </h3>
-            <button v-if="view === 'variants'" class="info-toggle" @click="show('info')">{{ t('inventoryRecord') }}</button>
-            <button v-else class="info-toggle" @click="show('variants')">{{ t('productBatches') }}</button>
-          </div>
+            <dl class="stats">
+              <div><dt>{{ t('invTotalUnits') }}</dt><dd>{{ formatNumber(totalUnits(product)) }}</dd></div>
+              <div><dt>{{ t('inventoryValueTitle') }}</dt><dd>{{ formatInventoryValue(product) }}</dd></div>
+              <div><dt>{{ t('avgPrice') }}</dt><dd>{{ averageBatchPrice(product) }}</dd></div>
+            </dl>
+            <div class="variant-heading">
+              <h3>{{ view === 'info' ? t('inventoryRecord') : t('productBatches') }}
+                <span v-if="view === 'variants'" class="count">{{ query || availability ? formatNumber(matches.length) + ' / ' : '' }}{{ formatNumber(variants.length) }}</span>
+              </h3>
+              <button v-if="view === 'variants'" class="info-toggle" @click="show('info')">{{ t('inventoryRecord') }}</button>
+              <button v-else class="info-toggle" @click="show('variants')">{{ t('productBatches') }}</button>
+            </div>
+          </template>
           <template v-if="view === 'variants'">
             <div v-show="!batch" class="comparison" :key="product.id">
               <div v-if="variants.length" class="tools">
@@ -432,7 +435,7 @@ onBeforeUnmount(() => {
                 <button v-if="variants.length" @click="resetVariants">{{ t('clearFilters') }}</button>
               </div>
             </div>
-            <article v-if="batch" :key="batch.id" class="sheet" @keydown.esc="returnToList">
+            <article v-if="batch" :key="batch.id" class="sheet variant-sheet" @keydown.esc="returnToList">
               <button class="back-variants" @click="returnToList"><ArrowLeft :size="18" class="rtl-flip"/>{{ t('productBatches') }}</button>
               <h3>{{ variantTitle(batch) }} · {{ formatNumber(batch.quantity) }} {{ t('units') }}</h3>
               <span>{{ t('inventoryVariantPrice') }} · {{ formatMoney(batch.price, batch.currency) }}</span>
@@ -442,7 +445,9 @@ onBeforeUnmount(() => {
                 <span>{{ formatDate(batch.created_at) }}</span>
               </div>
               <!-- Optional: style and size (beside the colour) and the FN SKU. -->
-              <dl v-if="batch.style || batch.size || batch.fn_sku || storeLink(batch)" class="product-batch-facts">
+              <dl v-if="batch.shape || batch.material || batch.style || batch.size || batch.fn_sku || storeLink(batch)" class="product-batch-facts">
+                <div v-if="batch.shape"><dt>{{ t('invShape') }}</dt><dd>{{ batch.shape }}</dd></div>
+                <div v-if="batch.material"><dt>{{ t('invMaterial') }}</dt><dd>{{ batch.material }}</dd></div>
                 <div v-if="batch.style"><dt>{{ t('invStyle') }}</dt><dd><bdi>{{ batch.style }}</bdi></dd></div>
                 <div v-if="batch.size"><dt>{{ t('invSize') }}</dt><dd><bdi>{{ batch.size }}</bdi></dd></div>
                 <div v-if="batch.fn_sku"><dt>{{ t('invFnSku') }}</dt><dd><code dir="ltr">{{ batch.fn_sku }}</code></dd></div>
@@ -526,10 +531,19 @@ onBeforeUnmount(() => {
           </template>
           <section v-else class="sheet">
             <p class="extra-average">{{ t('avgPrice') }} · {{ averageBatchPrice(product) }}</p>
-            <h3>{{ locale === 'ar' ? product.name : product.name_ar }}</h3>
+            <h3 class="alternate-title">{{ locale === 'ar' ? product.name : product.name_ar }}</h3>
             <dl class="facts">
               <div v-if="product.manufacturer_name"><dt>{{ t('invManufacturer') }}</dt><dd>{{ product.manufacturer_name }}</dd></div>
               <div v-if="product.subcategory_name"><dt>{{ t('invSubcategory') }}</dt><dd>{{ product.subcategory_name }}</dd></div>
+              <template v-for="field in measurements" :key="field">
+                <div v-if="product[field]">
+                  <dt>{{ t(field.startsWith('product') ? 'dimProduct' : 'dimPackaging') }} · {{ t('dim_' + field.split('_')[1]) }}</dt>
+                  <dd><bdi>{{ product[field] }} {{ product[unitKey(field)] }}</bdi></dd>
+                </div>
+              </template>
+              <div v-if="product.units_per_carton"><dt>{{ t('dimCarton') }}</dt><dd>{{ product.units_per_carton }}</dd></div>
+              <div v-if="product.packaging_type"><dt>{{ t('dimType') }}</dt><dd>{{ t('dim_' + product.packaging_type) }}</dd></div>
+              <div v-if="product.fragile != null"><dt>{{ t('dimFragile') }}</dt><dd>{{ t(product.fragile ? 'dimYes' : 'dimNo') }}</dd></div>
               <div v-if="product.finish_type"><dt>{{ t('invFinish') }}</dt><dd>{{ product.finish_type }}</dd></div>
               <div v-if="product.country_of_origin"><dt>{{ t('invOrigin') }}</dt><dd>{{ origin(product.country_of_origin) }}</dd></div>
               <div><dt>{{ t('photos') }}</dt><dd>{{ photoCount(product) }}</dd></div>
@@ -652,7 +666,9 @@ small,.balance,.paging,.meta,dt,.product-batch-meta{color:var(--muted);font-size
 .record{height:max(680px,calc(100dvh - 315px));container:record / inline-size;--pad:clamp(18px,2vw,32px);outline:0;overflow-y:auto}
 .identity{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:var(--pad);overflow-wrap:anywhere}
 .intro{min-width:0}
-.intro h2{font-size:clamp(19px,3.3cqw,25px);margin:5px 0 10px;max-height:4.1em;overflow:auto}
+.item-name .copy strong{font-size:15px;font-weight:550}
+.intro h2,.alternate-title{font-size:17px;font-weight:550;line-height:1.45}
+.intro h2{margin:5px 0 10px;max-height:4.1em;overflow:auto}
 .intro small{font-size:14px;font-weight:700;color:var(--accent-text)}
 .catalog-status{border-inline-start:var(--rule);padding-inline-start:12px}
 .stats{display:grid;grid-template-columns:auto 1fr 1fr;gap:16px;margin:0 var(--pad);background:var(--panel-2);border:var(--rule);border-radius:14px;padding:16px 20px}
@@ -676,6 +692,9 @@ div.columns{background:var(--panel-2);position:sticky;top:0;z-index:1;color:var(
 .swatch:empty{background:var(--color)}
 .swatch:empty:after{display:none}
 .sheet{padding:var(--pad);min-height:250px;overflow-wrap:anywhere}
+.record .variant-sheet{flex:1 1 0;width:100%;min-height:0;box-sizing:border-box;padding-top:0}
+.variant-sheet .back-variants{position:sticky;top:0;z-index:2;display:flex;width:100%;min-height:56px;background:var(--panel);border-bottom:var(--rule)}
+.variant-sheet h3{font-size:17px;font-weight:600;line-height:1.45}
 .sheet>*+*{margin-top:18px}
 .sheet p{line-height:1.75;white-space:pre-line}
 .sheet a,.detail-block-title,.product-batch-skus li,.back,.back-variants{display:inline-flex;align-items:center;gap:8px;font-weight:700;min-height:36px}
@@ -700,6 +719,7 @@ div.columns{background:var(--panel-2);position:sticky;top:0;z-index:1;color:var(
 }
 @container record (max-width:550px){
   .identity{flex-direction:column;gap:12px;padding:15px}
+  .intro h2,.alternate-title{font-size:16px}
   .intro h2{margin:3px 0 5px}
   .stats{padding:12px;gap:10px;margin:0 14px;grid-template-columns:auto 1fr}
   .stats div+div{padding-inline-start:10px}

@@ -1,6 +1,7 @@
 from  __future__ import annotations
 
 from decimal import Decimal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -36,7 +37,49 @@ COUNTRY_CODES = frozenset((
 ).split())
 
 
+MEASUREMENTS = ('product_length', 'product_width', 'product_height', 'product_weight', 'packaging_length', 'packaging_width', 'packaging_height', 'packaging_weight')
+Measurement = Annotated[Decimal, Field(gt=0, max_digits=18, decimal_places=6, allow_inf_nan=False)]
+UnitName = Annotated[str, Field(min_length=1, max_length=40)]
+
+
 class ProductDetails(BaseModel):
+    product_length: Measurement | None = None
+    product_length_unit: UnitName | None = None
+    product_width: Measurement | None = None
+    product_width_unit: UnitName | None = None
+    product_height: Measurement | None = None
+    product_height_unit: UnitName | None = None
+    product_weight: Measurement | None = None
+    product_weight_unit: UnitName | None = None
+    packaging_length: Measurement | None = None
+    packaging_length_unit: UnitName | None = None
+    packaging_width: Measurement | None = None
+    packaging_width_unit: UnitName | None = None
+    packaging_height: Measurement | None = None
+    packaging_height_unit: UnitName | None = None
+    packaging_weight: Measurement | None = None
+    packaging_weight_unit: UnitName | None = None
+    units_per_carton: int | None = Field(None, strict=True, gt=0, le=2147483647)
+    packaging_type: Literal["Carton Box", "Plastic Bag", "Gift Box", "Shrink Wrap", "Other"] | None = None
+    fragile: bool | None = Field(None, strict=True)
+
+    @field_validator(*(k + "_unit" for k in MEASUREMENTS))
+    @classmethod
+    def normalize_unit(cls, value):
+        if value is None:
+            return None
+        name = " ".join(value.split())
+        if not name:
+            raise ValueError("Choose a unit.")
+        return name
+
+    @model_validator(mode="after")
+    def complete_measurements(self):
+        for field in MEASUREMENTS:
+            if (getattr(self, field) is None) != (getattr(self, field + "_unit") is None):
+                raise ValueError(f"Provide both {field} and its unit.")
+        return self
+
     manufacturer_id: UUID | None = None
     subcategory_id: UUID | None = None
     finish_type: str | None = Field(None, max_length=160)
@@ -102,7 +145,7 @@ class ProductUpdate(ProductDetails):
 
 
 class InventoryVariantIn(BaseModel):
-    """One variant of the Add Inventory form: every field is required, plus at least one merchant SKU."""
+    """One inventory variant with at least one merchant SKU."""
     model_config = ConfigDict(extra="forbid")
 
     price: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
@@ -114,6 +157,8 @@ class InventoryVariantIn(BaseModel):
     description_en: str = Field(min_length=1, max_length=5000)
     merchant_skus: list[MerchantSkuIn] = Field(min_length=1, max_length=50)
     set_of: int | None = Field(default=None, gt=0, le=1_000_000)  # optional "Set of" (pieces per unit)
+    shape: str | None = Field(None, max_length=120)
+    material: str | None = Field(None, max_length=120)
     style: str | None = Field(default=None, max_length=80)  # optional, beside the colour
     label: str | None = Field(default=None, max_length=80)  # optional: what else tells the variant apart
     size: str | None = Field(default=None, max_length=40)

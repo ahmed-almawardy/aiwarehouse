@@ -1,3 +1,4 @@
+import { defaultUnits } from '../utils/dimensions'
 import { computed, ref } from 'vue'
 import { useAdminApi, type DetailOption, type AdminProduct } from './useAdminApi'
 import { useAppPreferences } from './useAppPreferences'
@@ -11,9 +12,10 @@ export function useProductDetails(draft: Draft, original?: AdminProduct | null) 
   const { locale, t } = useAppPreferences()
   const api = useAdminApi()
   const busy = ref<Kind | null>(null)
-  const failure = ref('')
+  const failure = ref<{ kind: Kind; message: string } | null>(null)
   const loading = ref(false)
   const loadFailed = ref(false)
+  const units = ref(defaultUnits())
   const options = ref<Record<Kind, DetailOption[]>>({ manufacturer: [], subcategory: [] })
   const category = computed(() => categoryOf(draft.product))
   const categoryKey = computed(() => normalize(category.value))
@@ -32,10 +34,7 @@ export function useProductDetails(draft: Draft, original?: AdminProduct | null) 
     if (category.value && !subs.some(row => row.label === t('invGeneral')))
       subs.unshift({ id: 'new-general', label: t('invGeneral') })
     const byName = (a: { label: string }, b: { label: string }) => a.label.localeCompare(b.label, locale.value)
-    return [
-      { kind: 'manufacturer', key: 'manufacturerId', title: 'invManufacturer', items: manufacturers.sort(byName), disabled: false },
-      { kind: 'subcategory', key: 'subcategoryId', title: 'invSubcategory', items: subs.sort(byName), disabled: !category.value },
-    ] as const
+    return { manufacturer: manufacturers.sort(byName), subcategory: subs.sort(byName) }
   })
 
   async function load() {
@@ -43,6 +42,7 @@ export function useProductDetails(draft: Draft, original?: AdminProduct | null) 
     loadFailed.value = false
     try {
       const result = await api.getProductCategories()
+      units.value = result.units ?? defaultUnits()
       options.value = { manufacturer: result.manufacturers ?? [], subcategory: result.subcategories ?? [] }
       return result.items.map(row => row.name)
     } catch {
@@ -54,7 +54,7 @@ export function useProductDetails(draft: Draft, original?: AdminProduct | null) 
   }
 
   function select(kind: Kind, id?: string | null) {
-    failure.value = ''
+    failure.value = null
     if (id === 'new-general') return create(kind, GENERAL)
     if (kind === 'manufacturer') draft.product.manufacturerId = id || null
     else draft.product.subcategoryId = id || null
@@ -66,16 +66,17 @@ export function useProductDetails(draft: Draft, original?: AdminProduct | null) 
     const product = draft.product
     const parent = kind === 'subcategory' ? category.value : undefined
     busy.value = kind
-    failure.value = ''
+    failure.value = null
     try {
       const option = await api.createDetailOption(kind, name, parent)
       if (!options.value[kind].some(row => row.id === option.id)) options.value[kind].push(option)
       if (draft.product === product && (!parent || normalize(parent) === categoryKey.value)) select(kind, option.id)
     } catch (cause) {
-      failure.value = cause instanceof Error ? cause.message : t('autocompleteCreateFailed')
+      if (draft.product === product && (!parent || normalize(parent) === categoryKey.value))
+        failure.value = { kind, message: cause instanceof Error ? cause.message : t('autocompleteCreateFailed') }
     } finally {
       busy.value = null
     }
   }
-  return { inputs, load, loading, loadFailed, busy, failure, select, create, categoryKey }
+  return { units, inputs, load, loading, loadFailed, busy, failure, select, create, categoryKey }
 }

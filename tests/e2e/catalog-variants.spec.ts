@@ -59,6 +59,10 @@ test('the product photo is its first variant\'s first photo; all variants are vi
   await filter.fill(`VR-G-${stamp}`)
   await expect(cards).toHaveCount(1)
   await cards.first().click()
+  await expect(page.locator('#variants-panel .identity, #variants-panel .stats, #variants-panel .variant-heading')).toHaveCount(0)
+  expect(await page.locator('.variant-sheet').evaluate(el =>
+    el.offsetWidth === el.parentElement!.clientWidth && el.offsetHeight === el.parentElement!.clientHeight
+  )).toBe(true)
   await expect(page.locator('.product-batch-skus')).toContainText('Amazon Egypt')
   await page.locator('.back-variants').click()
   await expect(filter).toHaveValue(`VR-G-${stamp}`)
@@ -97,6 +101,10 @@ test('in Arabic the variant workspace fits a phone', async ({ page }) => {
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
   await page.screenshot({ path: test.info().outputPath('variants-open-ar.png'), fullPage: true })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.locator('.variant.columns').first().click()
+  await expect(page.locator('.identity')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.identity')).toBeVisible()
   await page.locator('#products-tab').click()
   await expect(page.locator('.item').first()).toBeVisible()
 })

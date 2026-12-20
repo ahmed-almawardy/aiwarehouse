@@ -83,7 +83,7 @@ async def list_variants(
             "brand": product.brand,
             "color_name": prop.color_name,
             "color_hex": prop.color_hex,
-            "style": prop.style,
+            "shape": prop.shape, "material": prop.material, "style": prop.style,
             "label": prop.label,
             "size": prop.size,
             "price": prices.get(str(prop.id), "0.00") if int(prop.quantity or 0) > 0 else "0.00",  # newest stock row's unit price; 0 without stock

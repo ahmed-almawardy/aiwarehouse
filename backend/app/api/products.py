@@ -31,6 +31,7 @@ from app.services.catalog import (
 )
 from app.services.inventory import allocate_unassigned_stock, create_product_prop_batch, optional_text, update_product_prop_fields
 from app.schemas.product import ProductDetails
+from app.schemas.product import MEASUREMENTS
 from app.services.product_categories import detail_options, ensure_option, list_categories, resolve_category, validate_details
 from app.services.product_aggregates import product_total_quantity
 from app.services.product_identity import DuplicateProductError, ensure_new_product_identity, find_same_product
@@ -109,6 +110,11 @@ async def create_detail_option(payload: DetailOptionIn, db: AsyncSession = Depen
 
 async def _product_details(db: AsyncSession, payload: ProductDetails, category: str) -> dict:
     details = payload.model_dump(include=set(ProductDetails.model_fields), exclude_unset=True)
+    # Clearing either half of a measurement clears the pair, including on PATCH.
+    for field in MEASUREMENTS:
+        if field in details or field + "_unit" in details:
+            if details.get(field) is None:
+                details[field] = details[field + "_unit"] = None
     try:
         await validate_details(db, category, details)
     except FieldValueError as exc:
@@ -369,7 +375,7 @@ async def create_inventory_product(
                 color_name=variant.color_name, color_hex=variant.color_hex, currency=variant.currency,
                 description_ar=variant.description_ar, description_en=variant.description_en,
                 merchant_skus=[(entry.merchant_id, entry.sku) for entry in variant.merchant_skus],
-                set_of=variant.set_of, style=variant.style, size=variant.size, label=variant.label, fn_sku=variant.fn_sku,
+                set_of=variant.set_of, style=variant.style, shape=variant.shape, material=variant.material, size=variant.size, label=variant.label, fn_sku=variant.fn_sku,
                 actor_user_id=str(user.id), movement_type="initial_batch",
                 note=f"Variant {index} created from the Add Inventory form.",
             )
@@ -468,7 +474,7 @@ async def update_product(
         changes["category"] = await _category(db, changes["category"])
         if changes["category"] != product.category:
             changes.setdefault("subcategory_id", None)
-    await _product_details(db, payload, changes.get("category", product.category))
+    changes.update(await _product_details(db, payload, changes.get("category", product.category)))
     for field, value in changes.items():
         if field == "category" or field in ProductDetails.model_fields:
             setattr(product, field, value)
@@ -602,7 +608,7 @@ async def add_product_prop(
             movement_type="batch_created",
             description_ar=payload.description_ar, description_en=payload.description_en,
             merchant_skus=[(entry.merchant_id, entry.sku) for entry in payload.merchant_skus],
-            set_of=payload.set_of, style=payload.style, size=payload.size, label=payload.label, fn_sku=payload.fn_sku,
+            set_of=payload.set_of, style=payload.style, shape=payload.shape, material=payload.material, size=payload.size, label=payload.label, fn_sku=payload.fn_sku,
         )
         await db.commit()
         await db.refresh(prop)

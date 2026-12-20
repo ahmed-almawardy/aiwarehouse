@@ -71,3 +71,41 @@ async def test_reject_invalid_details_at_create_and_restrict_option_creation(wor
         assert (await client.post(f"{BASE}/detail-options", json=invalid)).status_code == 422
     world.user.role = "normal"
     assert (await client.post(f"{BASE}/detail-options", json={"kind": "manufacturer", "name": "ACME"})).status_code == 403
+
+
+@needs_db
+async def test_dimensions_variant_attributes_and_units(world):
+    client = world.client
+    fields = {"packaging_type": "Carton Box", "fragile": False, "units_per_carton": 12}
+    for group in ("product", "packaging"):
+        for name, unit in zip(("length", "width", "height", "weight"), ("inch", "cm", "meter", "kilos")):
+            fields[f"{group}_{name}"] = "1.25"
+            fields[f"{group}_{name}_unit"] = unit
+    variant = _variant(world.noon.id, "PACK-1", shape="  Round ", material="Fine  cotton")
+    created = await _post(world, _payload(variant, **fields))
+    assert created.status_code == 201, created.text
+    product = created.json()["product"]
+    assert all(product[k] == v for k, v in fields.items())
+    prop = product["product_props"][0]
+    assert (prop["shape"], prop["material"]) == ("Round", "Fine cotton")
+    url = f"{BASE}/{product['id']}"
+    units = (await client.get(f"{BASE}/categories")).json()["units"]
+    assert units["length"].count("inch") == 1 and "inch" not in units["weight"]
+    for data in ({"product_length": "0", "product_length_unit": "cm"}, {"product_width": "-1"},
+                 {"packaging_weight": "3", "packaging_weight_unit": "meter"}, {"product_height_unit": "cm"},
+                 {"packaging_type": "Unknown"}, {"fragile": "yes"}, {"units_per_carton": 1.5},
+                 {"units_per_carton": 0}, {"product_length": "1.1"}):
+        response = await client.patch(url, json=data)
+        assert response.status_code == 422, response.text
+    changed = (await client.patch(url, json={"product_length": None, "packaging_type": "Gift Box",
+                                            "fragile": True, "packaging_weight": "4.5",
+                                            "packaging_weight_unit": "oz"})).json()["product"]
+    assert changed["product_length"] is changed["product_length_unit"] is None
+    assert changed["fragile"] is True and changed["packaging_type"] == "Gift Box"
+    assert changed["packaging_weight"] == "4.5" and changed["product_weight"] == "1.25"
+    edited = await client.patch(f"{url}/props/{prop['id']}", json={"shape": None, "material": "Paper"})
+    assert edited.status_code == 200, edited.text
+    updated = edited.json()["product"]["product_props"][0]
+    assert updated["shape"] is None and updated["material"] == "Paper"
+    cleared = (await client.patch(url, json=dict.fromkeys(fields))).json()["product"]
+    assert all(cleared[key] is None for key in fields)

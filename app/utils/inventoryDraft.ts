@@ -5,6 +5,8 @@
  */
 import type { AdminMedia, AdminProduct, ProductDetailsPayload, InventoryProductPayload, InventoryVariantPayload, ProductPropBatch } from '../composables/useAdminApi'
 
+import { dimensionErrors, dimensionKeys, readDimensions, writeDimensions } from './dimensions'
+
 export const MAX_VARIANTS = 50
 export const MAX_PHOTO_BYTES = 15 * 1024 * 1024
 export const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
@@ -28,7 +30,7 @@ export const emptyMedia = (): MediaOwner => ({ photos: [], videos: [], savedPhot
 export interface SkuRow { key: number; sku: string; merchantId: string; merchantName: string }
 export interface PendingSku { sku: string; merchantText: string; merchantId: string | null }
 export interface VariantValues {
-  price: string; quantity: string; setOf: string; style: string; size: string; label: string; fnSku: string; colorHex: string; colorName: string
+  price: string; quantity: string; setOf: string; shape: string; material: string; style: string; size: string; label: string; fnSku: string; colorHex: string; colorName: string
   descriptionAr: string; descriptionEn: string; skus: string
 }
 export interface Variant extends MediaOwner {
@@ -44,6 +46,8 @@ export interface Variant extends MediaOwner {
   setOf: string
   /** Optional, beside the colour: the style (الشكل) and size (المقاس), the label (what else tells it apart: a store's
    *  "Number of Items: 2"); and the variant's own FN SKU. */
+  shape: string
+  material: string
   style: string
   size: string
   label: string
@@ -63,6 +67,7 @@ export type ProductStatus = typeof PRODUCT_STATUSES[number]
 /** name is the English title and nameAr the Arabic one; the brand is optional; the category is required. */
 export function productDetails(product?: AdminProduct | null) {
   return {
+    ...readDimensions(product),
     manufacturerId: product?.manufacturer_id ?? null, subcategoryId: product?.subcategory_id ?? null,
     finishType: product?.finish_type ?? '', countryOfOrigin: product?.country_of_origin ?? null,
   }
@@ -70,6 +75,7 @@ export function productDetails(product?: AdminProduct | null) {
 
 export function detailsPayload(product: ProductFields): ProductDetailsPayload {
   return {
+    ...writeDimensions(product),
     manufacturer_id: product.manufacturerId || null, subcategory_id: product.subcategoryId || null,
     finish_type: optionalText(product.finishType) || null, country_of_origin: product.countryOfOrigin || null,
   }
@@ -98,7 +104,7 @@ export const setOfText = (v: Pick<Variant, 'setOf'>) => String(v.setOf ?? '').tr
 /** An optional text as saved: spaces tidied, '' for none (a draft saved before the field existed has none). */
 export const optionalText = (value: string | null | undefined) => String(value ?? '').split(/\s+/).filter(Boolean).join(' ')
 export const variantValues = (v: Variant): VariantValues => ({
-  price: v.price, quantity: v.quantity, setOf: setOfText(v), style: optionalText(v.style), size: optionalText(v.size), label: optionalText(v.label), fnSku: optionalText(v.fnSku),
+  price: v.price, quantity: v.quantity, setOf: setOfText(v), shape: optionalText(v.shape), material: optionalText(v.material), style: optionalText(v.style), size: optionalText(v.size), label: optionalText(v.label), fnSku: optionalText(v.fnSku),
   colorHex: v.colorHex, colorName: v.colorName, descriptionAr: v.descriptionAr, descriptionEn: v.descriptionEn, skus: skuSignature(v.skus),
 })
 
@@ -114,7 +120,7 @@ const copyFile = (file: File) => new File([file], file.name, { type: file.type, 
 export function newVariant(key: number, product?: Pick<ProductFields, DescriptionField>, previous?: Variant | null): Variant {
   return {
     key, allocated: 0, price: previous?.price ?? '', quantity: previous?.quantity ?? '', setOf: previous ? setOfText(previous) : '',
-    style: '', size: '', label: '', fnSku: '', colorHex: '', colorName: '',
+    shape: '', material: '', style: '', size: '', label: '', fnSku: '', colorHex: '', colorName: '',
     descriptionAr: previous?.descriptionAr ?? product?.descriptionAr ?? '', descriptionEn: previous?.descriptionEn ?? product?.descriptionEn ?? '',
     ...emptyMedia(), photos: previous?.photos.map(copyFile) ?? [], videos: previous?.videos.map(copyFile) ?? [],
     skus: [], pending: emptyPending(),
@@ -145,6 +151,7 @@ function variantFromProp(prop: ProductPropBatch, key: number): Variant {
     price: Number(prop.price).toFixed(2),
     quantity: String(prop.quantity ?? 0),
     setOf: prop.set_of ? String(prop.set_of) : '',
+    shape: prop.shape || '', material: prop.material || '',
     style: prop.style || '',
     size: prop.size || '',
     label: prop.label || '',
@@ -232,6 +239,7 @@ export function skuProblem(draft: Draft, pending: PendingSku, merchantKnown: boo
 
 export function productErrors(product: ProductFields): FieldErrors {
   const errors: FieldErrors = {}
+  Object.assign(errors, dimensionErrors(product))
   if (!product.name.trim()) errors.name = 'invRequired'
   if (!product.nameAr.trim()) errors.nameAr = 'invRequired'
   if (!categoryOf(product)) errors.category = 'invCategoryRequired'
@@ -267,6 +275,7 @@ export function variantPayload(v: Variant): InventoryVariantPayload {
     price: Number(v.price).toFixed(2),
     quantity: Number(v.quantity),
     set_of: setOfText(v) ? Number(setOfText(v)) : null,
+    shape: optionalText(v.shape) || null, material: optionalText(v.material) || null,
     style: optionalText(v.style) || null,
     size: optionalText(v.size) || null,
     label: optionalText(v.label) || null,
@@ -304,6 +313,8 @@ export function variantChanges(v: Variant): Partial<InventoryVariantPayload> {
   if (Number(v.price) !== Number(before.price)) changes.price = data.price
   if (v.quantity !== before.quantity) changes.quantity = data.quantity
   if (setOfText(v) !== (before.setOf ?? '')) changes.set_of = data.set_of // null clears it
+  if (optionalText(v.shape) !== (before.shape ?? '')) changes.shape = data.shape
+  if (optionalText(v.material) !== (before.material ?? '')) changes.material = data.material
   if (optionalText(v.style) !== (before.style ?? '')) changes.style = data.style // null clears it
   if (optionalText(v.size) !== (before.size ?? '')) changes.size = data.size
   if (optionalText(v.label) !== (before.label ?? '')) changes.label = data.label
@@ -362,7 +373,7 @@ export function fieldValue(draft: Draft, scope: Scope, field: string): string {
   if (field === 'photo' || field === 'video') return mediaSignature(v, field)
   if (field === 'color') return `${v.colorHex}|${v.colorName}`
   if (field === 'skus') return `${skuSignature(v.skus)}|${v.pending?.sku ?? ''}|${v.pending?.merchantId ?? ''}`
-  return String(v[field as 'price' | 'quantity' | 'style' | 'size' | 'label' | 'fnSku' | DescriptionField] ?? '')
+  return String(v[field as 'price' | 'quantity' | 'shape' | 'material' | 'style' | 'size' | 'label' | 'fnSku' | DescriptionField] ?? '')
 }
 
 /** What the API said about a failed save (ApiError fields, or just a message for a network failure). */
@@ -386,12 +397,13 @@ export const REASON_KEYS: Record<string, string> = {
 
 /** API field names -> the draft input that shows the message. */
 const PRODUCT_INPUTS: Record<string, string> = {
+  ...Object.fromEntries(dimensionKeys.map(k => [k, k])),
   name: 'name', name_ar: 'nameAr', brand: 'brand', category: 'category', fn_sku: 'fnSku', description: 'descriptionEn', description_ar: 'descriptionAr', description_en: 'descriptionEn',
   manufacturer_id: 'manufacturerId', subcategory_id: 'subcategoryId', finish_type: 'finishType', country_of_origin: 'countryOfOrigin',
   product_photo: 'photo', product_photos: 'photo', photo: 'photo', video: 'video', status: 'status',
 }
 const VARIANT_INPUTS: Record<string, string> = {
-  price: 'price', currency: 'price', quantity: 'quantity', set_of: 'setOf', style: 'style', size: 'size', label: 'label', fn_sku: 'fnSku', color_name: 'color', color_hex: 'color',
+  price: 'price', currency: 'price', quantity: 'quantity', set_of: 'setOf', shape: 'shape', material: 'material', style: 'style', size: 'size', label: 'label', fn_sku: 'fnSku', color_name: 'color', color_hex: 'color',
   description: 'descriptionEn', description_ar: 'descriptionAr', description_en: 'descriptionEn',
   merchant_skus: 'skus', skus: 'skus', sku: 'skus', merchant: 'skus', merchant_id: 'skus', photo: 'photo', variant_photos: 'photo', video: 'video',
 }
