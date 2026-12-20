@@ -325,6 +325,8 @@ Page-specific styles go in the component's `<style scoped>`.
   description for the product and for each variant (Arabic inputs are `dir="rtl"`, English `dir="ltr"`). The brand is optional.
   Typing a product description copies it, as it is typed, to the variants that still show the product's text in that language;
   a variant edited on its own keeps its text, and variant edits never go back to the product.
+  The dialog is wide (up to 1200px; full width on a phone): the two titles share one row and the Arabic and English
+  descriptions (product and variant) share one row, `.inv-pair`; below 600px they stack.
 - **One product per name + brand:** a product can't be added twice (case, spacing and Arabic letter forms ignored).
   The English title is the name; no brand matches products without one.
   The form warns early and offers the existing product; the API enforces it (409 `duplicate_product`).

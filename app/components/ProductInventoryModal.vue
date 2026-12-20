@@ -471,15 +471,18 @@ onBeforeUnmount(() => {
             id="inv-product-descriptions" class="inv-wide" :title="`${t('invDescriptions')} *`" :summary="productDescriptionsSummary"
             :invalid="anyError('product', ['descriptionAr', 'descriptionEn'])" :open="foldOpen('product:descriptions')" @update:open="setFold('product:descriptions', $event)"
           >
-              <label v-for="field in DESCRIPTION_FIELDS" :key="field.key" :class="['inv-field', { invalid: fieldError('product', field.key) }]">
-                <span>{{ t(field.label) }} *</span>
-                <textarea
-                  :value="store.draft.product[field.key]" rows="4" maxlength="10000" :dir="field.dir" :lang="field.lang"
-                  :aria-invalid="!!fieldError('product', field.key)"
-                  @input="store.setDescription(field.key, ($event.target as HTMLTextAreaElement).value)"
-                />
-                <small v-if="fieldError('product', field.key)" class="inv-error">{{ fieldError('product', field.key) }}</small>
-              </label>
+              <!-- Arabic and English side by side in one row (they stack on a phone). -->
+              <div class="inv-pair">
+                <label v-for="field in DESCRIPTION_FIELDS" :key="field.key" :class="['inv-field', { invalid: fieldError('product', field.key) }]">
+                  <span>{{ t(field.label) }} *</span>
+                  <textarea
+                    :value="store.draft.product[field.key]" rows="4" maxlength="10000" :dir="field.dir" :lang="field.lang"
+                    :aria-invalid="!!fieldError('product', field.key)"
+                    @input="store.setDescription(field.key, ($event.target as HTMLTextAreaElement).value)"
+                  />
+                  <small v-if="fieldError('product', field.key)" class="inv-error">{{ fieldError('product', field.key) }}</small>
+                </label>
+              </div>
           </FoldSection>
           <!-- No photos or videos of the product's own: its photo is the first photo of its first variant. -->
           <p class="inv-field inv-wide inv-note inv-cover-note"><ImageIcon :size="14" />{{ t('invProductPhotoFromVariant') }}</p>
@@ -643,12 +646,14 @@ onBeforeUnmount(() => {
               :invalid="anyError(variant.key, ['descriptionAr', 'descriptionEn'])" :open="foldOpen(`${variant.key}:descriptions`, false)"
               @update:open="setFold(`${variant.key}:descriptions`, $event)"
             >
-              <label v-for="field in DESCRIPTION_FIELDS" :key="field.key" :class="['inv-field', { invalid: fieldError(variant.key, field.key) }]">
-                <span>{{ t(field.label) }} *</span>
-                <textarea v-model="variant[field.key]" rows="3" maxlength="5000" :dir="field.dir" :lang="field.lang" :aria-invalid="!!fieldError(variant.key, field.key)" />
-                <small v-if="fieldError(variant.key, field.key)" class="inv-error">{{ fieldError(variant.key, field.key) }}</small>
-                <small v-else-if="variant[field.key] === store.draft.product[field.key]" class="inv-hint">{{ t('invDescriptionFollows') }}</small>
-              </label>
+              <div class="inv-pair">
+                <label v-for="field in DESCRIPTION_FIELDS" :key="field.key" :class="['inv-field', { invalid: fieldError(variant.key, field.key) }]">
+                  <span>{{ t(field.label) }} *</span>
+                  <textarea v-model="variant[field.key]" rows="3" maxlength="5000" :dir="field.dir" :lang="field.lang" :aria-invalid="!!fieldError(variant.key, field.key)" />
+                  <small v-if="fieldError(variant.key, field.key)" class="inv-error">{{ fieldError(variant.key, field.key) }}</small>
+                  <small v-else-if="variant[field.key] === store.draft.product[field.key]" class="inv-hint">{{ t('invDescriptionFollows') }}</small>
+                </label>
+              </div>
             </FoldSection>
 
             <div class="inv-field inv-wide">
@@ -694,7 +699,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .inv-backdrop { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: 16px; background: var(--scrim); backdrop-filter: blur(3px); }
-.inv-modal { width: min(820px, 100%); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--panel); color: var(--text); box-shadow: var(--shadow); animation: inv-pop var(--dur-base) var(--ease-out); }
+.inv-modal { width: min(1200px, 100%); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--panel); color: var(--text); box-shadow: var(--shadow); animation: inv-pop var(--dur-base) var(--ease-out); }
 .inv-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 20px 22px 14px; }
 .inv-header p { margin: 0 0 2px; color: var(--muted); font-size: 12.5px; }
 .inv-header h2 { margin: 0; font-size: 19px; }
@@ -734,6 +739,8 @@ onBeforeUnmount(() => {
 .inv-form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .inv-body { display: grid; align-content: start; gap: 16px; flex: 1; min-height: 0; padding: 18px 22px 20px; overflow-y: auto; }
 .inv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+/* The Arabic and English descriptions (product and variant) share one row, two equal columns. */
+.inv-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
 /* Folded groups (FoldSection): the colour (wider) with the optional style and size beside it; price, quantity, set of. */
 /* Colour and style, then size and label (two by two). */
 .inv-look { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
@@ -848,7 +855,7 @@ onBeforeUnmount(() => {
   .inv-modal { max-height: 100dvh; border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
   .inv-header, .inv-body { padding-inline: 16px; }
   .inv-tabs { grid-template-columns: repeat(4, minmax(0, 1fr)); padding-inline: 16px; }
-  .inv-grid, .inv-look, .inv-trio { grid-template-columns: 1fr; }
+  .inv-grid, .inv-look, .inv-trio, .inv-pair { grid-template-columns: 1fr; }
   .inv-sku-entry { grid-template-columns: 1fr; }
   .inv-sku-actions { justify-content: flex-end; }
   .inv-footer { padding-inline: 16px; }
