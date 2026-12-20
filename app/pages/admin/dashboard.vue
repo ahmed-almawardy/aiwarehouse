@@ -300,9 +300,9 @@ onBeforeUnmount(() => {
       <div class="dashboard-toolbar">
         <div class="dashboard-date"><CalendarDays :size="15" /> {{ rangeLabel }}</div>
         <div class="dashboard-toolbar-actions">
-          <NuxtLink v-if="canManageMerchants" to="/admin/merchants" class="dashboard-merchants-link">{{ t('merchants') }} <ArrowUpRight :size="14" class="rtl-flip" /></NuxtLink>
-          <span class="dashboard-live-status" :class="{ connected: realtimeConnected }"><i />{{ realtimeConnected ? t('live') : t('reconnecting') }}</span>
-          <NuxtLink v-if="canViewUsers" to="/admin/users" class="dashboard-merchants-link"><Users :size="14" />{{ t('users') }} <ArrowUpRight :size="14" class="rtl-flip" /></NuxtLink>
+<!--          <NuxtLink v-if="canManageMerchants" to="/admin/merchants" class="dashboard-merchants-link">{{ t('merchants') }} <ArrowUpRight :size="14" class="rtl-flip" /></NuxtLink>-->
+<!--          <span class="dashboard-live-status" :class="{ connected: realtimeConnected }"><i />{{ realtimeConnected ? t('live') : t('reconnecting') }}</span>-->
+<!--          <NuxtLink v-if="canViewUsers" to="/admin/users" class="dashboard-merchants-link"><Users :size="14" />{{ t('users') }} <ArrowUpRight :size="14" class="rtl-flip" /></NuxtLink>-->
           <button class="dashboard-refresh" :disabled="loading || refreshing || stockAnalyticsLoading" @click="refreshDashboard"><RefreshCw :size="15" :class="{ 'spin-refresh': refreshing || stockAnalyticsLoading }" />{{ t('refresh') }}</button>
         </div>
       </div>
@@ -424,19 +424,19 @@ onBeforeUnmount(() => {
                 <div v-else class="analytics-empty">{{ t('noAnalyticsData') }}</div>
               </article>
 
-              <article class="analytics-card">
-                <div class="analytics-card-heading"><div><h3>{{ t('productsByMerchantTitle') }}</h3><p>{{ t('productsByMerchantHint') }}</p></div></div>
-                <div class="analytics-legend"><span><i class="legend-received" />{{ t('received') }}</span><span><i class="legend-sold" />{{ t('sold') }}</span></div>
-                <div v-if="productChartRows.length" class="analytics-rank-chart">
-                  <HoverBarChart
-                    horizontal :rows="productBarRows" index="key" :series="receivedSoldSeries" :height="rankChartHeight(productBarRows.length)"
-                    :title="row => row.product_name" :format-value="formatAnalyticsNumber" :aria-label="t('productsByMerchantTitle')"
-                    @pick="row => selectProductDrilldown(row.product_id)"
-                  />
-                  <p v-if="activeProductId" class="analytics-chart-active">{{ productBarRows.find(row => row.product_id === activeProductId)?.product_name }}</p>
-                </div>
-                <div v-else class="analytics-empty">{{ t('noAnalyticsData') }}</div>
-              </article>
+<!--              <article class="analytics-card analytics-card-scroll-y">-->
+<!--                <div class="analytics-card-heading"><div><h3>{{ t('productsByMerchantTitle') }}</h3><p>{{ t('productsByMerchantHint') }}</p></div></div>-->
+<!--                <div class="analytics-legend"><span><i class="legend-received" />{{ t('received') }}</span><span><i class="legend-sold" />{{ t('sold') }}</span></div>-->
+<!--                <div v-if="productChartRows.length" class="analytics-rank-chart">-->
+<!--                  <HoverBarChart-->
+<!--                    horizontal :rows="productBarRows" index="key" :series="receivedSoldSeries" :height="rankChartHeight(productBarRows.length)"-->
+<!--                    :title="row => row.product_name" :format-value="formatAnalyticsNumber" :aria-label="t('productsByMerchantTitle')"-->
+<!--                    @pick="row => selectProductDrilldown(row.product_id)"-->
+<!--                  />-->
+<!--                  <p v-if="activeProductId" class="analytics-chart-active">{{ productBarRows.find(row => row.product_id === activeProductId)?.product_name }}</p>-->
+<!--                </div>-->
+<!--                <div v-else class="analytics-empty">{{ t('noAnalyticsData') }}</div>-->
+<!--              </article>-->
 
               <article class="analytics-card">
                 <div class="analytics-card-heading"><div><h3>{{ t('merchantBatchesTitle') }}</h3><p>{{ t('merchantBatchesHint') }}</p></div></div>
@@ -453,7 +453,7 @@ onBeforeUnmount(() => {
               </article>
             </div>
 
-            <article class="analytics-card analytics-detail-card" v-reveal>
+            <article class="analytics-card analytics-detail-card  analytics-detail-table-card" v-reveal>
               <div class="analytics-card-heading">
                 <div><h3>{{ t('batchDrilldown') }}</h3><p>{{ drilldownTitle }}</p></div>
                 <button v-if="activeProductId || activeMerchantId" type="button" class="analytics-clear-selection" @click="clearAnalyticsDrilldown">{{ t('clearSelection') }}</button>
@@ -464,7 +464,7 @@ onBeforeUnmount(() => {
                   <tbody>
                     <template v-for="group in drilldownRows" :key="`${group.product_id}-${group.merchant_id || 'no-merchant'}`">
                       <tr v-for="batch in group.batches" :key="batch.product_prop_id">
-                        <td>{{ group.product_name }}</td>
+                        <td> <span class="product-name-truncate"> {{ group.product_name }} </span></td>
                         <td>{{ group.merchant_id ? group.merchant_name : t('noMerchant') }}</td>
                         <td><span class="analytics-batch-color" :style="batch.color_hex ? { backgroundColor: batch.color_hex } : undefined" /><span>{{ batch.color_name || t('batch') }}</span><small>{{ batch.product_prop_id.slice(0, 8) }}</small></td>
                         <td class="analytics-number received-number">{{ formatAnalyticsNumber(batch.received) }}</td>
@@ -517,7 +517,19 @@ onBeforeUnmount(() => {
 .analytics-series-line>small{color:var(--muted);font-size:11px}  .analytics-series-line>b{color:var(--muted);font-size:11px;text-align:end;font-variant-numeric:tabular-nums}
 
 .analytics-track i{display:block;height:100%;border-radius:10px}
+.analytics-detail-table-card {
+  height: 500px;
+  overflow-y: auto;
+  margin-bottom: 15px;
+}
 
+.product-name-truncate{
+  display: inline-block;
+  width:300px !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .analytics-empty{display:grid;min-height:90px;place-items:center;color:var(--muted-2);font-size:12px;text-align:center}  .analytics-detail-card{margin-top:13px}  .analytics-table-wrap{max-width:100%;overflow:auto}  .analytics-table{width:100%;border-collapse:collapse;min-width:650px}  .analytics-table th{padding:10px 11px;background:var(--panel-2);color:var(--muted-2);font-size:11px;font-weight:800;text-align:start;white-space:nowrap}  .analytics-table td{padding:10px 11px;border-bottom:1px solid var(--line);color:var(--muted);font-size:12px;white-space:nowrap}  .analytics-table td strong{display:block;color:var(--text);font-size:12px}.analytics-table td small{display:block;margin-top:3px;color:var(--muted-2);font-size:11px}  .analytics-table td:nth-child(3){display:table-cell}  .analytics-table td:nth-child(3)>span:not(.analytics-batch-color){vertical-align:middle}  .analytics-batch-color{display:inline-block;width:9px;height:9px;margin-inline-end:6px;border:1px solid var(--line-strong);border-radius:50%;vertical-align:middle}  .analytics-number{font-variant-numeric:tabular-nums;font-weight:800}  .received-number{color:var(--accent-text)!important}  .sold-number{color:var(--success)!important}
 @media(max-width:1080px){.analytics-filter-panel{align-items:flex-end}.analytics-presets{order:0}.analytics-chart-grid{grid-template-columns:1fr}.analytics-timeline-card{grid-column:auto}}
 @media(max-width:680px){.stock-analytics-heading{align-items:flex-start;flex-direction:column}.analytics-filter-panel{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end}.analytics-presets{grid-column:1/-1}.analytics-field{min-width:0}.analytics-apply{width:100%}.analytics-kpis{grid-template-columns:1fr 1fr}.analytics-kpi-products{grid-column:1/-1}.analytics-card{padding:13px}.analytics-card-heading{flex-direction:column}.analytics-selected-period{white-space:normal}
