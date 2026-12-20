@@ -342,7 +342,7 @@ onBeforeUnmount(() => {
                 <strong :title="title(item)"><bdi>{{ title(item) }}</bdi></strong>
                 <small><bdi>{{ [item.brand, item.category].filter(Boolean).join(' · ') || item.sku }}</bdi></small>
                 <small v-if="item.sku" dir="ltr">{{ item.sku }}</small>
-                <ImportBadge :kind="importBadges.productBadge(item.id)"/>
+                <small> <ImportBadge :kind="importBadges.productBadge(item.id)"/> </small>
               </span></span>
               <span class="item-count"><small>{{ t('variants') }}</small>{{ formatNumber(item.product_props?.length) }}</span>
               <span class="balance"><b :class="{ empty: !totalUnits(item) }">{{ totalUnits(item) ? formatNumber(totalUnits(item)) + ' ' + t('units') : t('soldOut') }}</b></span>
