@@ -10,7 +10,7 @@ skipUnlessLive()
 
 const API = process.env.E2E_API_BASE || 'http://127.0.0.1:8000'
 const stamp = Date.now().toString(36).toUpperCase()
-const name = `E2E Variants ${stamp}`
+const name = `E2E Variants ${stamp} with a long title that would otherwise push the album controls outside the viewport`
 const RED = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64')
 let firstPhoto = ''
 
@@ -18,7 +18,7 @@ async function createProduct(page: Page) {
   const merchants = await (await page.request.get(`${API}/api/v1/admin/merchants`)).json()
   const amazon = merchants.items.find((item: { name: string }) => item.name === 'Amazon Egypt')
   const variant = (color: string, hex: string, sku: string) => ({
-    price: '10.00', quantity: color === 'Blue' ? 0 : 2, color_name: color, color_hex: hex, description_ar: 'وصف', description_en: 'About', photo_count: 2,
+    price: '10.00', quantity: color === 'Blue' ? 0 : 2, color_name: color, color_hex: hex, description_ar: 'وصف', description_en: 'About', photo_count: 6,
     merchant_skus: [{ merchant_id: amazon.id, sku }],
   })
   const payload = {
@@ -27,12 +27,39 @@ async function createProduct(page: Page) {
   }
   const form = new FormData()
   form.append('payload', JSON.stringify(payload))
-  for (let index = 0; index < 6; index++) form.append('variant_photos', new Blob([RED], { type: 'image/png' }), `v${index}.png`)
+  for (let index = 0; index < 18; index++) form.append('variant_photos', new Blob([RED], { type: 'image/png' }), `v${index}.png`)
   const created = await page.request.post(`${API}/api/v1/products/inventory`, { multipart: form })
   expect(created.status(), await created.text()).toBe(201)
   const product = (await created.json()).product
   firstPhoto = product.product_props[0].photos[0].url
   expect(product.cover_url).toBe(firstPhoto) // the first photo of the first variant
+}
+
+async function checkPhotos(page: Page, rtl = false) {
+  await page.locator('.variant-sheet .ma-mini').first().click()
+  const album = page.locator('.ma-sheet')
+  await expect(album.locator('.ma-tile')).toHaveCount(6)
+  await expect(album.locator('.ma-close')).toBeInViewport()
+  await expect(album.locator('.ma-tile').first()).toBeInViewport({ ratio: 0.98 })
+  const track = album.locator('.ma-grid.photo')
+  await track.hover()
+  const width = await track.evaluate(el => el.clientWidth)
+  await page.mouse.wheel(rtl ? -width : width, 0)
+  await expect(album.locator('.ma-tile').nth(1)).toBeInViewport({ ratio: 0.98 })
+  await album.locator('.ma-controls button').first().click()
+  await expect(album.locator('.ma-head span')).toHaveText('1 / 6')
+  await album.locator('.ma-controls button').last().click()
+  await expect(album.locator('.ma-head span')).toHaveText('2 / 6')
+  await page.keyboard.press(rtl ? 'ArrowRight' : 'ArrowLeft')
+  await expect(album.locator('.ma-head span')).toHaveText('1 / 6')
+  await album.locator('.ma-controls button').first().click()
+  await expect(album.locator('.ma-tile').last()).toBeInViewport({ ratio: 0.98 })
+  await album.locator('.ma-tile').last().click()
+  await expect(page.locator('.lightbox-count')).toHaveText('6 / 6')
+  await page.locator('.lightbox-nav.next').click()
+  await expect(page.locator('.lightbox-count')).toHaveText('1 / 6')
+  await page.keyboard.press('Escape')
+  await album.locator('.ma-close').click()
 }
 
 test('the product photo is its first variant\'s first photo; all variants are visible immediately', async ({ page }) => {
@@ -64,6 +91,18 @@ test('the product photo is its first variant\'s first photo; all variants are vi
     el.offsetWidth === el.parentElement!.clientWidth && el.offsetHeight === el.parentElement!.clientHeight
   )).toBe(true)
   await expect(page.locator('.product-batch-skus')).toContainText('Amazon Egypt')
+  await expect(page.locator('.variant-prices')).toContainText('Average stock price')
+  await expect(page.locator('.variant-prices dd').last()).toContainText('10.00')
+  const separators = page.locator('.variant-sheet [data-slot="border"]')
+  expect(await separators.count()).toBeGreaterThanOrEqual(6)
+  await expect(separators.first()).toBeVisible()
+  const code = await page.locator('.product-batch-barcode code').innerText()
+  const pending = page.waitForEvent('download')
+  await page.locator('.variant-download').click()
+  const file = await pending
+  expect(file.suggestedFilename()).toBe(code + '.svg')
+  expect(await file.failure()).toBeNull()
+  await checkPhotos(page)
   await page.locator('.back-variants').click()
   await expect(filter).toHaveValue(`VR-G-${stamp}`)
   await productsTab.click()
@@ -103,6 +142,7 @@ test('in Arabic the variant workspace fits a phone', async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.locator('.variant.columns').first().click()
   await expect(page.locator('.identity')).toHaveCount(0)
+  await checkPhotos(page, true)
   await page.keyboard.press('Escape')
   await expect(page.locator('.identity')).toBeVisible()
   await page.locator('#products-tab').click()

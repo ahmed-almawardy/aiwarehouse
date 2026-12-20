@@ -567,6 +567,10 @@ async def test_every_new_variant_gets_its_own_barcode(world):
     assert prop["barcode"] and prop["barcode"] not in codes
     image = await world.client.get(prop["barcode_image"])
     assert image.status_code == 200 and image.headers["content-type"].startswith("image/svg+xml") and prop["barcode"] in image.text
+    assert image.headers["content-disposition"].startswith("inline;")
+    download = await world.client.get(prop["barcode_image"], params={"download": "true"})
+    assert download.status_code == 200 and download.content == image.content
+    assert download.headers["content-disposition"] == f'attachment; filename="{prop["barcode"]}.svg"'
     # scanning a variant's barcode finds its product
     async with world.factory() as db:
         assert await db.scalar(select(func.count()).select_from(ProductBarcode).where(ProductBarcode.product_prop_id.is_not(None))) == 3

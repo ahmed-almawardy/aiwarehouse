@@ -5,7 +5,7 @@
  * - One photo: the parent shows it as a plain image (this component is only used from two photos on).
  * - One video: a still frame with a play button; a click plays it in the viewer.
  * - Several: the thumbnails are grouped in a small square album that scrolls when there are many. A click opens the
- *   album like the iPhone Photos app (a sheet that grows out of the small album with every item in a grid); a click
+ *   album like the iPhone Photos app (a sheet that grows out of the small album with a photo carousel or video grid); a click
  *   outside the sheet, the X or Escape closes it.
  * - A photo opened from the sheet opens in the normal lightbox (paging through the album's photos); a video opens in a
  *   player with the same paging.
@@ -26,7 +26,7 @@ const props = withDefaults(defineProps<{
   size?: number
 }>(), { kind: 'photo', size: 52 })
 
-const { t } = useAppPreferences()
+const { t, direction } = useAppPreferences()
 const lightbox = useLightbox()
 const root = ref<HTMLElement | null>(null)
 const sheetOpen = ref(false)
@@ -39,7 +39,19 @@ let opener: HTMLElement | null = null
 const count = computed(() => props.items.length)
 const frame = (url: string) => `${url}#t=0.1` // shows a still frame instead of a black box before playing
 
+const track = ref<HTMLElement | null>(null)
+const position = ref(0)
+function syncPosition() {
+  const el = track.value
+  if (el?.clientWidth) position.value = Math.round(Math.abs(el.scrollLeft) / el.clientWidth)
+}
+function move(delta: number) {
+  const index = (position.value + delta + count.value) % count.value
+  track.value?.children[index]?.scrollIntoView({ block: 'nearest', inline: 'start' })
+}
+
 function openSheet() {
+  position.value = 0
   const box = root.value?.getBoundingClientRect()
   if (box) { // the sheet grows out of the small album, like the iPhone
     fromVars.value = {
@@ -75,6 +87,12 @@ function onKey(event: KeyboardEvent) {
     return
   }
   if (lightbox.state.value) return // a photo is open: the lightbox owns Escape and the arrows
+  if (sheetOpen.value && props.kind === 'photo' && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    move((event.key === 'ArrowRight') !== (direction.value === 'rtl') ? 1 : -1)
+    return
+  }
   if (event.key === 'Escape' && sheetOpen.value) {
     event.preventDefault()
     event.stopImmediatePropagation() // the dialog underneath must not close too
@@ -98,7 +116,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
 <template>
   <div v-if="count" ref="root" :class="['ma', kind]" :style="{ '--ma-size': `${size}px` }">
     <!-- one video: its first frame and a play button -->
-    <button v-if="count === 1" type="button" class="ma-one" :aria-label="`${t('albumPlay')}: ${label}`" :title="t('albumPlay')" @click="pick(0)">
+    <button v-if="count === 1 && kind === 'video'" type="button" class="ma-one" :aria-label="`${t('albumPlay')}: ${label}`" :title="t('albumPlay')" @click="pick(0)">
       <video :src="frame(items[0]!.url)" muted preload="metadata" playsinline tabindex="-1" aria-hidden="true" />
       <span class="ma-play" aria-hidden="true"><Play :size="16" fill="currentColor" /></span>
     </button>
@@ -125,12 +143,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
         <section ref="sheet" class="ma-sheet" role="dialog" aria-modal="true" :aria-label="label" tabindex="-1" :style="fromVars">
           <header class="ma-head">
             <strong dir="auto">{{ label }}</strong>
-            <span>{{ count }}</span>
+            <span dir="ltr" aria-live="polite">{{ kind === 'photo' ? (position + 1) + ' / ' + count : count }}</span>
             <button type="button" class="ma-close" :aria-label="t('lightboxClose')" :title="t('lightboxClose')" @click="closeSheet"><X :size="18" /></button>
           </header>
-          <div :class="['ma-grid', kind]">
+          <div ref="track" :class="['ma-grid', kind]" @scroll.passive="syncPosition">
             <button
               v-for="(item, index) in items" :key="item.id" type="button" class="ma-tile"
+              :tabindex="kind === 'video' || index === position ? 0 : -1"
               :aria-label="`${label} ${index + 1}`" @click="pick(index)"
             >
               <img v-if="kind === 'photo'" :src="item.url" :alt="`${label} ${index + 1}`" loading="lazy" draggable="false">
@@ -140,6 +159,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
               </template>
             </button>
           </div>
+          <footer v-if="kind === 'photo' && count > 1" class="ma-controls">
+            <button type="button" :aria-label="t('lightboxPrev')" @click="move(-1)"><ChevronLeft class="flip-rtl" :size="20" /></button>
+            <button type="button" :aria-label="t('lightboxNext')" @click="move(1)"><ChevronRight class="flip-rtl" :size="20" /></button>
+          </footer>
         </section>
       </div>
 
@@ -169,8 +192,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
 .ma-play { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; background: rgb(0 0 0 / .22); pointer-events: none; }
 
 /* the big album */
-.ma-backdrop { position: fixed; inset: 0; z-index: 350; display: grid; place-items: center; padding: 16px; background: rgb(8 10 14 / .46); backdrop-filter: blur(10px) saturate(1.1); animation: ma-fade var(--dur-base, .18s) ease-out; }
-.ma-sheet { display: grid; grid-template-rows: auto minmax(0, 1fr); width: min(560px, 100%); max-height: min(78vh, 640px); overflow: hidden; border: 1px solid var(--line); border-radius: 22px; background: var(--panel); color: var(--text); box-shadow: var(--shadow, 0 24px 70px rgb(0 0 0 / .35)); animation: ma-grow .3s cubic-bezier(.2, .85, .25, 1); outline: none; }
+.ma-backdrop { position: fixed; inset: 0; z-index: 350; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); place-items: center; padding: 16px; background: rgb(8 10 14 / .46); backdrop-filter: blur(10px) saturate(1.1); animation: ma-fade var(--dur-base, .18s) ease-out; }
+.ma-sheet { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; width: min(720px, 100%); max-height: 100%; overflow: hidden; border: 1px solid var(--line); border-radius: 22px; background: var(--panel); color: var(--text); box-shadow: var(--shadow, 0 24px 70px rgb(0 0 0 / .35)); animation: ma-grow .3s cubic-bezier(.2, .85, .25, 1); outline: none; }
 .ma-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px 12px; border-bottom: 1px solid var(--line); }
 .ma-head strong { flex: 1; min-width: 0; overflow: hidden; font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
 .ma-head span { color: var(--muted); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -178,6 +201,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
 .ma-close:hover { background: var(--panel-2); }
 .ma-close:focus-visible, .ma-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ma-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 3px; overflow-y: auto; overscroll-behavior: contain; }
+.ma-grid.photo { display: flex; min-height: 0; height: min(62dvh, 640px); gap: 0; padding: 0; overflow: auto hidden; scroll-snap-type: x mandatory; scrollbar-width: thin; }
+.ma-grid.photo .ma-tile { flex: 0 0 100%; width: 100%; height: 100%; aspect-ratio: auto; scroll-snap-align: start; background: var(--panel-2); cursor: zoom-in; }
+.ma-grid.photo .ma-tile img { object-fit: contain; transform: none; }
+.ma-controls { display: flex; justify-content: space-between; padding: 8px 16px; border-top: 1px solid var(--line); }
+.ma-controls button { display: grid; place-items: center; width: 44px; height: 44px; color: var(--accent); background: var(--panel-2); border: 1px solid var(--line); border-radius: 50%; cursor: pointer; }
+.ma-controls button:hover { border-color: var(--accent); }
 .ma-grid.video { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 8px; }
 .ma-tile { position: relative; display: block; aspect-ratio: 1; padding: 0; overflow: hidden; border: 0; border-radius: 4px; background: var(--panel-3); cursor: pointer; }
 .ma-grid.video .ma-tile { aspect-ratio: 16 / 9; border-radius: 10px; background: #000; }

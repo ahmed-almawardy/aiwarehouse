@@ -342,7 +342,9 @@ onBeforeUnmount(() => {
                 <strong :title="title(item)"><bdi>{{ title(item) }}</bdi></strong>
                 <small><bdi>{{ [item.brand, item.category].filter(Boolean).join(' · ') || item.sku }}</bdi></small>
                 <small v-if="item.sku" dir="ltr">{{ item.sku }}</small>
-                <small> <ImportBadge :kind="importBadges.productBadge(item.id)"/> </small>
+                <small>
+                <ImportBadge :kind="importBadges.productBadge(item.id)"/>
+                </small>
               </span></span>
               <span class="item-count"><small>{{ t('variants') }}</small>{{ formatNumber(item.product_props?.length) }}</span>
               <span class="balance"><b :class="{ empty: !totalUnits(item) }">{{ totalUnits(item) ? formatNumber(totalUnits(item)) + ' ' + t('units') : t('soldOut') }}</b></span>
@@ -437,9 +439,12 @@ onBeforeUnmount(() => {
             </div>
             <article v-if="batch" :key="batch.id" class="sheet variant-sheet" @keydown.esc="returnToList">
               <button class="back-variants" @click="returnToList"><ArrowLeft :size="18" class="rtl-flip"/>{{ t('productBatches') }}</button>
-              <h3>{{ variantTitle(batch) }} · {{ formatNumber(batch.quantity) }} {{ t('units') }}</h3>
-              <span>{{ t('inventoryVariantPrice') }} · {{ formatMoney(batch.price, batch.currency) }}</span>
-              <p v-if="batch.quantity && batch.stock_price != null">{{ t('inventoryLatestPrice') }} · {{ formatMoney(batch.stock_price, batch.currency) }}</p>
+              <h3><bdi>{{ variantTitle(batch) }}</bdi> · {{ formatNumber(batch.quantity) }} {{ t('units') }}</h3>
+              <dl class="variant-prices">
+                <div><dt>{{ t('inventoryVariantPrice') }}</dt><dd><bdi>{{ formatMoney(batch.price, batch.currency) }}</bdi></dd></div>
+                <div><dt>{{ t('inventoryAveragePrice') }}</dt><dd><bdi>{{ batch.avg_price == null ? '—' : formatMoney(batch.avg_price, batch.currency) }}</bdi></dd></div>
+              </dl>
+              <USeparator />
               <div class="product-batch-meta">
                 <span><bdi>{{ batch.color_name }}</bdi> · {{ batch.color_hex }}</span>
                 <span>{{ formatDate(batch.created_at) }}</span>
@@ -458,64 +463,83 @@ onBeforeUnmount(() => {
                 </div>
               </dl>
 
-              <!--                  Photos and videos -->
-              <div v-if="batch.photo_url || batchPhotoItems(product, batch).length || batchVideoItems(product, batch).length" class="product-batch-media">
-                <MediaAlbum
-                  v-if="batchPhotoItems(product, batch).length > 1" :items="batchPhotoItems(product, batch)"
-                  :label="`${product.name} · ${batch.color_name}`" :size="96"
-                />
-                <img
-                  v-else-if="batch.photo_url || batch.photos?.length"
-                  v-lightbox="`product-${product.id}`"
-                  class="product-batch-photo"
-                  :src="api.apiUrl(batch.photo_url || batch.photos![0]!.url)"
-                  :alt="`${product.name} · ${batch.color_name}`"
-                  loading="lazy"
-                >
-                <MediaAlbum
-                  v-if="batchVideoItems(product, batch).length" kind="video" :items="batchVideoItems(product, batch)"
-                  :label="`${product.name} · ${batch.color_name} · ${t('invVideos')}`" :size="96"
-                />
-              </div>
-<!--                  AI Photos and videos -->
-              <div v-if="aiPhotoItems(product, batch).length || aiVideoItems(product, batch).length" class="product-batch-ai">
-                <span class="detail-block-title"><Sparkles :size="14" />{{ t('variantAiMedia') }}</span>
+              <!-- Photos and videos -->
+              <template v-if="batch.photo_url || batchPhotoItems(product, batch).length || batchVideoItems(product, batch).length">
+                <USeparator />
                 <div class="product-batch-media">
-                  <MediaAlbum v-if="aiPhotoItems(product, batch).length" :items="aiPhotoItems(product, batch)" :label="`${batch.color_name} · ${t('generatedImages')}`" :size="80" />
-                  <MediaAlbum v-if="aiVideoItems(product, batch).length" kind="video" :items="aiVideoItems(product, batch)" :label="`${batch.color_name} · ${t('generatedVideos')}`" :size="80" />
+                  <MediaAlbum
+                    v-if="batchPhotoItems(product, batch).length > 1" :items="batchPhotoItems(product, batch)"
+                    :label="`${product.name} · ${batch.color_name}`" :size="96"
+                  />
+                  <img
+                    v-else-if="batch.photo_url || batch.photos?.length"
+                    v-lightbox="`product-${product.id}`"
+                    class="product-batch-photo"
+                    :src="api.apiUrl(batch.photo_url || batch.photos![0]!.url)"
+                    :alt="`${product.name} · ${batch.color_name}`"
+                    loading="lazy"
+                  >
+                  <MediaAlbum
+                    v-if="batchVideoItems(product, batch).length" kind="video" :items="batchVideoItems(product, batch)"
+                    :label="`${product.name} · ${batch.color_name} · ${t('invVideos')}`" :size="96"
+                  />
                 </div>
-              </div>
+              </template>
+              <!-- AI photos and videos -->
+              <template v-if="aiPhotoItems(product, batch).length || aiVideoItems(product, batch).length">
+                <USeparator />
+                <div class="product-batch-ai">
+                  <span class="detail-block-title"><Sparkles :size="14" />{{ t('variantAiMedia') }}</span>
+                  <div class="product-batch-media">
+                    <MediaAlbum v-if="aiPhotoItems(product, batch).length" :items="aiPhotoItems(product, batch)" :label="`${batch.color_name} · ${t('generatedImages')}`" :size="80" />
+                    <MediaAlbum v-if="aiVideoItems(product, batch).length" kind="video" :items="aiVideoItems(product, batch)" :label="`${batch.color_name} · ${t('generatedVideos')}`" :size="80" />
+                  </div>
+                </div>
+              </template>
 
-              <ul v-if="batch.merchant_skus?.length" class="product-batch-skus" :aria-label="t('invMerchantSkus')">
-                <li v-for="entry in batch.merchant_skus" :key="entry.id || entry.sku">
-                  <Tag :size="12" />
-                  <code dir="ltr">{{ entry.sku }}</code>
-                  <bdi>{{ entry.merchant_name || entry.merchant_id }}</bdi>
-                </li>
-              </ul>
+              <template v-if="batch.merchant_skus?.length">
+                <USeparator />
+                <ul class="product-batch-skus" :aria-label="t('invMerchantSkus')">
+                  <li v-for="entry in batch.merchant_skus" :key="entry.id || entry.sku">
+                    <Tag :size="12" />
+                    <code dir="ltr">{{ entry.sku }}</code>
+                    <bdi>{{ entry.merchant_name || entry.merchant_id }}</bdi>
+                  </li>
+                </ul>
+              </template>
 
               <!-- Every variant has its own CODE-128 barcode, created with the variant (the image is drawn on first request). -->
-              <div v-if="batch.barcode && batch.barcode_image" class="product-batch-barcode">
-                <span class="product-batch-barcode-art">
-                  <img :src="api.apiUrl(batch.barcode_image)" :alt="`${t('barcode')} ${batch.barcode}`" loading="lazy">
-                </span>
-                <span class="product-batch-barcode-copy">
-                  <small>{{ t('barcode') }}</small>
-                  <code dir="ltr">{{ batch.barcode }}</code>
-                </span>
-              </div>
+              <template v-if="batch.barcode && batch.barcode_image">
+                <USeparator />
+                <div class="product-batch-barcode">
+                  <span class="product-batch-barcode-art">
+                    <img :src="api.apiUrl(batch.barcode_image)" :alt="`${t('barcode')} ${batch.barcode}`" loading="lazy">
+                  </span>
+                  <span class="product-batch-barcode-copy">
+                    <small>{{ t('barcode') }}</small>
+                    <code dir="ltr">{{ batch.barcode }}</code>
+                    <a class="variant-download" :href="api.apiUrl(batch.barcode_image + '?download=true')" :download="batch.barcode + '.svg'">
+                      <Download :size="16" />{{ t('downloadBarcode') }}
+                    </a>
+                  </span>
+                </div>
+              </template>
 
-              <div v-if="batch.description_ar || batch.description_en" class="product-batch-descriptions">
-                <p v-if="batch.description_ar" class="product-batch-description" lang="ar" dir="rtl">{{ batch.description_ar }}</p>
-                <p v-if="batch.description_en" class="product-batch-description" lang="en" dir="ltr">{{ batch.description_en }}</p>
-              </div>
+              <template v-if="batch.description_ar || batch.description_en">
+                <USeparator />
+                <div class="product-batch-descriptions">
+                  <p v-if="batch.description_ar" class="product-batch-description" lang="ar" dir="rtl">{{ batch.description_ar }}</p>
+                  <p v-if="batch.description_en" class="product-batch-description" lang="en" dir="ltr">{{ batch.description_en }}</p>
+                </div>
+              </template>
 
-
+              <USeparator />
               <div class="product-batch-total">
                 <span>{{ t('inventoryValueTitle') }}</span>
                 <strong>{{ formatBatchTotal(batch) }}</strong>
               </div>
 
+              <USeparator />
               <div class="product-batch-merchants">
                 <span v-for="allocation in batch.merchant_stocks || []" :key="allocation.merchant_id">
                   <bdi>{{ allocation.merchant_name || allocation.merchant_id }}</bdi>: {{ formatNumber(allocation.quantity) }}
@@ -694,6 +718,12 @@ div.columns{background:var(--panel-2);position:sticky;top:0;z-index:1;color:var(
 .sheet{padding:var(--pad);min-height:250px;overflow-wrap:anywhere}
 .record .variant-sheet{flex:1 1 0;width:100%;min-height:0;box-sizing:border-box;padding-top:0}
 .variant-sheet .back-variants{position:sticky;top:0;z-index:2;display:flex;width:100%;min-height:56px;background:var(--panel);border-bottom:var(--rule)}
+.variant-prices{display:flex;flex-wrap:wrap;gap:14px 40px}
+.variant-prices dt,.product-batch-barcode-copy small{color:var(--muted);font-size:14px}
+.variant-prices dd{margin:4px 0 0;font-weight:600;font-variant-numeric:tabular-nums}
+.variant-sheet .variant-download{width:fit-content;color:var(--accent);font-size:14px;min-height:42px}
+.variant-download:hover{text-decoration:underline}
+.variant-sheet :deep([data-slot="border"]){border-color:var(--line)}
 .variant-sheet h3{font-size:17px;font-weight:600;line-height:1.45}
 .sheet>*+*{margin-top:18px}
 .sheet p{line-height:1.75;white-space:pre-line}

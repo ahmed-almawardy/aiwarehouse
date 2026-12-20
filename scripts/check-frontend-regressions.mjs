@@ -72,7 +72,7 @@ assert.match(productsPage, /v-if="canManage && selection\.size" type="button" cl
 assert.match(productsPage, /v-if="canManage" type="button" class="vr-tool"[^>]*[\s\S]*?@click="selectAllVariants"/, 'Select all (every page of the search) is Admin/Dev only')
 const catalogList = read('app/components/ProductCatalogList.vue')
 assert.doesNotMatch(catalogList, /api\.(create|update|delete|stock|copy|upload|withdraw)\w*\(/, 'the shared catalogue list never writes')
-assert.match(catalogList, /v-if="batch\.barcode && batch\.barcode_image" class="product-batch-barcode"/, 'every variant card in the inventory list shows its barcode')
+assert.match(catalogList, /v-if="batch\.barcode && batch\.barcode_image">\s*<USeparator \/>\s*<div class="product-batch-barcode"/, 'every variant card in the inventory list shows its barcode')
 
 const addInventory = read('app/pages/admin/productInventory.vue')
 assert.match(addInventory, /v-if="canManage" type="button" class="add-product-button"/, 'adding products is Admin/Dev only')

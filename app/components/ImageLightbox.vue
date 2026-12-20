@@ -10,6 +10,7 @@ const { t, direction } = useAppPreferences()
 
 const zoomed = ref(false)
 const origin = ref('50% 50%')
+const strip = ref<HTMLElement | null>(null)
 const closeButton = ref<HTMLButtonElement | null>(null)
 let returnFocus: HTMLElement | null = null
 let touchStartX: number | null = null
@@ -52,7 +53,10 @@ function onTouchEnd(event: TouchEvent) {
   if (Math.abs(delta) > 50) step((delta < 0) !== rtl.value ? 1 : -1)
 }
 
-watch(() => state.value?.index, () => { zoomed.value = false })
+watch(() => state.value?.index, () => {
+  zoomed.value = false
+  strip.value?.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}, { flush: 'post' })
 watch(() => Boolean(state.value), async (open) => {
   if (!import.meta.client) return
   if (open) {
@@ -102,7 +106,7 @@ watch(() => Boolean(state.value), async (open) => {
         <button v-if="many" type="button" class="lightbox-nav prev" :aria-label="t('lightboxPrev')" @click="step(-1)"><ChevronLeft class="flip-rtl" :size="26" /></button>
         <button v-if="many" type="button" class="lightbox-nav next" :aria-label="t('lightboxNext')" @click="step(1)"><ChevronRight class="flip-rtl" :size="26" /></button>
 
-        <nav v-if="many" class="lightbox-strip" :aria-label="t('lightboxTitle')">
+        <nav v-if="many" ref="strip" class="lightbox-strip" :aria-label="t('lightboxTitle')">
           <button v-for="(item, index) in state.items" :key="item.src" type="button" :class="{ active: index === state.index }" :aria-label="item.alt || `${index + 1}`" :aria-current="index === state.index" @click="go(index)">
             <img :src="item.src" alt="" loading="lazy">
           </button>
@@ -113,7 +117,7 @@ watch(() => Boolean(state.value), async (open) => {
 </template>
 
 <style scoped>
-.lightbox { position: fixed; inset: 0; z-index: 10000; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: rgb(6 7 10 / .92); backdrop-filter: blur(6px); color: #f4f2ec; }
+.lightbox { position: fixed; inset: 0; z-index: 10000; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; background: rgb(6 7 10 / .92); backdrop-filter: blur(6px); color: #f4f2ec; }
 .lightbox-bar { display: flex; align-items: center; gap: 14px; padding: 12px 16px; }
 .lightbox-count { flex: none; padding: 3px 10px; border-radius: 99px; background: rgb(255 255 255 / .1); font-size: 12.5px; font-weight: 650; }
 .lightbox-caption { flex: 1; min-width: 0; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; font-weight: 600; }
@@ -131,7 +135,7 @@ watch(() => Boolean(state.value), async (open) => {
 .lightbox-nav { position: absolute; top: 50%; width: 46px; height: 46px; transform: translateY(-50%); border-radius: 50%; }
 .lightbox-nav.prev { inset-inline-start: 14px; }
 .lightbox-nav.next { inset-inline-end: 14px; }
-.lightbox-strip { display: flex; justify-content: center; gap: 8px; padding: 10px 16px 16px; overflow-x: auto; }
+.lightbox-strip { display: flex; justify-content: safe center; gap: 8px; padding: 10px 16px 16px; overflow-x: auto; }
 .lightbox-strip button { flex: none; width: 54px; height: 54px; padding: 0; border: 2px solid transparent; border-radius: 10px; overflow: hidden; background: none; opacity: .55; cursor: pointer; transition: opacity .15s, border-color .15s; }
 .lightbox-strip button.active, .lightbox-strip button:hover { opacity: 1; border-color: #f4f2ec; }
 .lightbox-strip img { width: 100%; height: 100%; object-fit: cover; }

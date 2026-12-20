@@ -952,6 +952,7 @@ async def delete_product_media_item(
 async def product_prop_barcode_svg(
     product_id: UUID,
     prop_id: UUID,
+    download: bool = False,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -966,7 +967,10 @@ async def product_prop_barcode_svg(
         path = write_code128_svg(barcode.value, str(prop_id))
         barcode.file_path = str(path)
         await db.commit()
-    return FileResponse(path, media_type="image/svg+xml", filename=f"{barcode.value}.svg", content_disposition_type="inline")
+    return FileResponse(
+        path, media_type="image/svg+xml", filename=f"{barcode.value}.svg",
+        content_disposition_type="attachment" if download else "inline",
+    )
 
 
 @router.get("/{product_id}/barcode.svg")
