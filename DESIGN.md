@@ -50,9 +50,13 @@ Page-specific styles go in the component's `<style scoped>`.
 - **Page heading:** one compact row (the title and the status pills), 12px above the page. The chevron beside the title folds it
   away on every page and is remembered with the menu (`aiwarehouse_nav` cookie, so the server renders it folded). The title then
   sits in the top bar, inside the button that opens it again; where there is no room only its chevron shows. A page always has
-  exactly one `<h1>`.
-- **Top bar:** one row above 680px, and nothing over anything: the breadcrumb takes the room that is left and hides when it does
-  not fit; the theme's name and "Sound on" become icons at 1440px and below.
+  exactly one `<h1>` (with the top bar folded too, it is there for screen readers only).
+- **Top bar:** see-through: `--topbar-bg` (the page's colour at 62%) with a blur, no line and no shadow. At the top of a page it
+  has no surface of its own; what scrolls under it shows through. The title and e-mail keep 4.5:1 even over a black or white
+  photo, and a halo of the page's colour helps the small grey text.
+  The arrow on its lower edge folds it away on every page (same cookie); folded, only the arrow is left, hanging from the top of
+  the page, with a dot while there are unread notifications. One row above 680px, and nothing over anything: the breadcrumb
+  takes the room that is left and hides when it does not fit; the theme's name and "Sound on" become icons at 1440px and below.
 - **Buttons:**
   - Primary: accent fill, 36–40px tall, `--radius-sm`.
   - Secondary: `--panel` background with a `--line` border.
@@ -156,7 +160,7 @@ Page-specific styles go in the component's `<style scoped>`.
   Search variants by colour, size, merchant, SKU or barcode, filter by stock, or sort by quantity. Open a variant
   for allocations, media and barcodes. The separate Products page still handles bulk actions.
   - **One scroll:** the page scrolls, never a pane inside it. The product's bar (← Products, Edit and Delete; from an opened
-    variant ← Products, ← Product variants and the product's name) sticks under the top bar, whose height `AdminShell`
+    variant ← Products, ← Product variants and the product's name) sticks under the top bar, whose height (0 when folded) `AdminShell`
     publishes as `--admin-topbar-h`. A product and a new page of products start at their top.
   - **Spacing:** 4 · 8 · 12 · 16 · 24 · 32px (`--space-1…6`), panes padded 16–24px (`--pad`). Toolbar fields and buttons are
     44px tall (40px inside a pane) with an 11px radius. Product rows: 48px photo, the name on two lines at most, brand ·

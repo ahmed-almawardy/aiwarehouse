@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { Languages, LockKeyhole, Mail, Phone, ShieldCheck } from '@lucide/vue'
 import { useAppPreferences } from '../composables/useAppPreferences'
+import { useEarlyTyping } from '../composables/useEarlyTyping'
 import { friendlyError } from '../utils/friendlyError'
 
 useSeoMeta({ title: 'Create account — AI Warehouse', description: 'Register for a AI Warehouse workspace account.' })
@@ -11,6 +12,7 @@ const phone = ref('')
 const email = ref('')
 const password = ref('')
 const confirmPassword = ref('')
+useEarlyTyping({ phone, email, password, 'confirm-password': confirmPassword })
 const busy = ref(false)
 const error = ref('')
 const submitted = ref(false)

@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { Languages, LockKeyhole, Mail, ShieldCheck } from '@lucide/vue'
 import { useAppPreferences } from '../composables/useAppPreferences'
 import { useCurrentUser } from '../composables/useCurrentUser'
+import { useEarlyTyping } from '../composables/useEarlyTyping'
 import { friendlyError } from '../utils/friendlyError'
 
 useSeoMeta({ title: 'Sign in — AI Warehouse', description: 'Sign in to your AI Warehouse workspace.' })
@@ -13,6 +14,7 @@ const currentUser = useCurrentUser()
 const { t, locale, setLocale } = useAppPreferences()
 const email = ref('')
 const password = ref('')
+useEarlyTyping({ email, password })
 const busy = ref(false)
 const error = ref('')
 const logoutRetryPending = ref(false)

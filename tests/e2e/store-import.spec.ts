@@ -206,6 +206,7 @@ test('a whole store is imported through the browser, checked, fixed and saved fo
   // Products › Reports & tools › Send to website: every ticked variant, with its product.
   await page.goto('/admin/products')
   await page.getByRole('searchbox').fill(TITLE)
+  await expect(page.getByText('Showing 1–2 of 2')).toBeVisible() // the search is in: until then its rows are the newest of the whole list
   const rows = page.locator('.wd-row', { hasText: TITLE })
   await expect(rows).toHaveCount(2)
   for (const row of await rows.all()) await row.locator('.vr-check').check()

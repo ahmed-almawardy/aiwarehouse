@@ -54,6 +54,15 @@ test('admin dashboard presents its metrics', async ({ page }) => {
   await expect(page.locator('.analytics-kpi-received strong')).toHaveText('0')
 })
 
+test('what is typed at sign-in before the page finishes loading is kept', async ({ page }) => {
+  await page.route('**/_nuxt/*.js', async (route) => { await new Promise(done => setTimeout(done, 1500)); await route.continue() }) // a slow connection
+  await page.goto('/login', { waitUntil: 'commit' })
+  await page.locator('#email').fill(LIVE.admin)
+  await page.locator('#password').fill(LIVE.password)
+  await page.locator('button[type="submit"]').click() // enabled once the page has loaded, with nothing typed again
+  await page.waitForURL('**/admin/**')
+})
+
 test('the site has its logo and its icons', async ({ page }) => {
   await page.goto('/login')
   await expect(page.locator('.brand-mark svg')).toBeVisible()
@@ -96,6 +105,48 @@ test('the page heading folds into the top bar, and stays folded on every page', 
   await expect(title).toHaveCount(1)
 })
 
+test('the top bar lets the page show through, and folds away to its arrow on every page', async ({ page }) => {
+  await signIn(page, LIVE.admin)
+  await page.goto('/admin/products')
+  const bar = page.locator('.admin-topbar')
+  const row = page.locator('#admin-topbar-row')
+  const title = page.getByRole('heading', { level: 1 })
+  const list = page.locator('.wd-card')
+  await expect(list).toBeVisible()
+  const surface = await bar.evaluate(element => {
+    const style = getComputedStyle(element)
+    return { solid: Number(/([\d.]+)\)$/.exec(style.backgroundColor)![1]), blur: style.backdropFilter, line: style.borderBottomWidth }
+  })
+  expect(surface.solid).toBeLessThan(.7)
+  expect(surface).toMatchObject({ blur: 'blur(14px)', line: '0px' })
+  const top = (await list.boundingBox())!.y
+  await page.getByRole('button', { name: 'Hide the top bar' }).press('Enter')
+  const show = page.getByRole('button', { name: /^Show the top bar/ })
+  await expect(show).toBeFocused() // one button for both: the keyboard stays on it
+  await expect(show).toHaveAttribute('aria-expanded', 'false')
+  await expect(row).toBeHidden()
+  await expect.poll(async () => (await list.boundingBox())!.y).toBeLessThanOrEqual(top - 60) // the page moved up
+  // Kept in a cookie: the server already sends the next page folded.
+  expect(await (await page.request.get('/admin/stock-in')).text()).toMatch(/id="admin-topbar-row"[^>]*style="display:\s?none/)
+  await page.goto('/admin/stock-in')
+  await expect(row).toBeHidden()
+  await page.getByRole('button', { name: 'Hide the page heading' }).click()
+  await expect(title).toHaveCount(1) // both folded: a screen reader still gets the title
+  await expect(title).toHaveText('Stock In')
+  await show.click()
+  await expect(bar.getByRole('button', { name: 'Stock In', exact: true })).toBeVisible()
+  await expect(title).toHaveCount(1)
+  // The browser drops the cookie while the page is open: everything unfolds, and nothing breaks.
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+  await page.context().clearCookies({ name: 'aiwarehouse_nav' })
+  await expect(page.locator('.admin-page-heading')).toBeVisible()
+  await page.getByRole('button', { name: 'Hide the top bar' }).click()
+  await expect(row).toBeHidden()
+  expect(errors).toEqual([])
+})
+
 test('the top bar stays on one row at every desktop width, with nothing over anything', async ({ page }) => {
   await signIn(page, LIVE.admin)
   await page.goto('/admin/products')
@@ -107,10 +158,11 @@ test('the top bar stays on one row at every desktop width, with nothing over any
     const heights = await bar.locator('.admin-topbar-actions > *').evaluateAll(items => items.map(item => item.getBoundingClientRect().height))
     expect(Math.max(...heights), `controls at ${width}px`).toBeLessThanOrEqual(48)
     const overlaps = await bar.evaluate(element => {
-      const items = [...element.querySelectorAll<HTMLElement>('.admin-breadcrumb > *, .admin-topbar-actions > *, .admin-account > *')]
+      const items = [...element.querySelectorAll<HTMLElement>('.admin-breadcrumb > *, .admin-topbar-actions > *, .admin-account > *, .admin-topbar-fold')]
         .filter(item => item.offsetParent).map(item => ({ name: item.className || item.tagName, box: item.getBoundingClientRect() }))
       return items.flatMap((a, index) => items.slice(index + 1)
-        .filter(b => Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left) > 1).map(b => `${a.name} / ${b.name}`))
+        .filter(b => Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left) > 1 && Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top) > 1)
+        .map(b => `${a.name} / ${b.name}`))
     })
     expect(overlaps, `overlaps at ${width}px`).toEqual([])
   }

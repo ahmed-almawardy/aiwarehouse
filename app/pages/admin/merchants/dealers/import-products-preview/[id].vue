@@ -430,7 +430,7 @@ onBeforeUnmount(() => {
 .ip-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* The list and the selected product side by side; the list scrolls on its own and stays in view. */
 .ip-layout { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 16px; align-items: start; padding-bottom: 90px; }
-.ip-list { position: sticky; top: 84px; display: grid; gap: 8px; max-height: calc(100dvh - 200px); padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); overflow: hidden; grid-template-rows: auto minmax(0, 1fr) auto; }
+.ip-list { position: sticky; top: calc(var(--admin-topbar-h, 72px) + 12px); display: grid; gap: 8px; max-height: calc(100dvh - var(--admin-topbar-h, 72px) - 128px); padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); overflow: hidden; grid-template-rows: auto minmax(0, 1fr) auto; }
 .ip-search { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--muted); }
 .ip-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; outline: none; }
 .ip-list ul { display: grid; gap: 6px; margin: 0; padding: 2px; overflow-y: auto; list-style: none; align-content: start; }

@@ -16,7 +16,7 @@ const CLOSE_EASE = 'cubic-bezier(.2, .8, .2, 1)' // leaves at once, no slow star
 
 /** The properties that make up the box of the block, collapsed to 0 when it is closed. */
 const BOX = [
-  'height', 'paddingTop', 'paddingBottom', 'marginTop', 'marginBottom', 'borderTopWidth', 'borderBottomWidth',
+  'height', 'minHeight', 'paddingTop', 'paddingBottom', 'marginTop', 'marginBottom', 'borderTopWidth', 'borderBottomWidth',
 ] as const
 
 const running = new WeakMap<HTMLElement, Animation>()

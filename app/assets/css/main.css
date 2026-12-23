@@ -631,7 +631,7 @@ html[data-theme] .nav-item.active svg, html[data-theme] .admin-nav-link.active s
 html[data-theme] .nav-dot, html[data-theme] .nav-current-dot,
 html[data-theme] .sidebar-footer svg { color:var(--sidebar-accent) !important; }
 html[data-theme] .nav-dot, html[data-theme] .nav-current-dot { background:var(--accent) !important; box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 18%,transparent); }
-html[data-theme] .topbar, html[data-theme] .admin-topbar {
+html[data-theme] .topbar {
   color:var(--text) !important; background:var(--topbar-bg) !important; border-color:var(--line) !important;
   box-shadow:0 8px 24px rgba(17,32,54,.035) !important; backdrop-filter:blur(18px);
 }
@@ -666,7 +666,6 @@ html[data-theme] .admin-nav-link { min-height:46px; border-radius:12px; padding:
 html[data-theme] .admin-nav-link.active { box-shadow:inset 3px 0 var(--accent) !important; }
 html[dir="rtl"][data-theme] .admin-nav-link.active { box-shadow:inset -3px 0 var(--accent) !important; }
 html[data-theme] .admin-main { min-width:0; }
-html[data-theme] .admin-topbar { position:sticky; top:0; z-index:30; min-height:72px; height:auto; padding:0 clamp(18px,3vw,42px); }
 html[data-theme] .admin-content { width:100%; max-width:1640px; margin:0 auto; padding:16px clamp(18px,3vw,46px) 58px; }
 html[data-theme] .admin-state-card { border:1px solid var(--line) !important; border-radius:18px !important; background:var(--panel) !important; box-shadow:var(--shadow) !important; }
 html[data-theme] .admin-notification-button, html[data-theme] .admin-sound-toggle { background:var(--panel) !important; color:var(--text) !important; border-color:var(--line-strong) !important; }
@@ -912,10 +911,8 @@ html[dir="rtl"] .theme-picker-menu { inset-inline-end:0; }
   html[data-theme] .admin-shell { display:block; }
   html[data-theme] .admin-sidebar { position:relative; height:auto; min-height:unset; padding:15px 16px; }
   html[data-theme] .admin-content { padding:14px 15px 38px; }
-  html[data-theme] .admin-topbar { min-height:60px; padding:0 15px; }
   /* Phones: the top bar wraps instead of widening the page, and its popovers open full-width under it
      (anchored to the actions row, not to their small trigger, so they never run off-screen). */
-  html[data-theme] .admin-topbar { flex-wrap:wrap; row-gap:8px; padding-block:10px; }
   html[data-theme] .admin-breadcrumb:not(.docked) > * { display:none; }
   html[data-theme] .admin-topbar-actions { position:relative; flex:1 1 100%; min-width:0; flex-wrap:wrap; justify-content:flex-end; row-gap:8px; }
   html[data-theme] :is(.theme-picker, .admin-notification-wrap) { position:static; }
@@ -944,7 +941,6 @@ html table.vc-sr-only { table-layout:fixed !important; max-width:1px !important;
 /* 2026 redesign polish: calm surfaces, readable type, clear focus and consistent rhythm. */
 html[data-theme] body { font-family: var(--font-sans); letter-spacing: -.01em; }
 html[data-theme] :is(.sidebar,.admin-sidebar) { background:var(--sidebar) !important; border-inline-end:1px solid var(--line) !important; box-shadow:none !important; }
-html[data-theme] :is(.topbar,.admin-topbar) { background:var(--topbar-bg) !important; border-color:var(--line) !important; box-shadow:0 1px 0 rgba(20,35,50,.025); }
 html[data-theme] :is(.metric-card,.users-overview,.users-total-panel,.users-breakdown,.product-list-card,.product-detail-panel,.detail-meta-grid,.detail-description,.media-section,.barcode-section,.product-editor-modal,.admin-state-card,.activity-report-card,.memory-modal,.notification-item,.admin-notification-panel,.product-card,.message-bubble,.composer) { box-shadow:var(--shadow) !important; }
 html[data-theme] :is(.metric-card,.users-overview,.users-total-panel,.users-breakdown,.product-list-card,.product-detail-panel,.detail-meta-grid,.detail-description,.media-section,.barcode-section,.product-editor-modal,.admin-state-card,.activity-report-card,.memory-modal,.notification-item,.admin-notification-panel,.product-card,.message-bubble,.composer) { border-color:var(--line) !important; }
 html[data-theme] :is(input,textarea,select,.preference-select) { background:var(--input-bg) !important; color:var(--text) !important; border-color:var(--line-strong) !important; }

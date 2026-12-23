@@ -181,6 +181,11 @@ test('the products fade out before the opened one fades in, and come back where 
   await expect.poll(under).toBeLessThanOrEqual(10) // it starts at its top…
   await page.mouse.wheel(0, 200)
   await expect.poll(under).toBe(0) // …and the way back stays under the top bar
+  await page.getByRole('button', { name: 'Hide the top bar' }).click()
+  await expect.poll(async () => (await bar.boundingBox())!.y).toBeLessThanOrEqual(24) // folded: it moves up with the page
+  await page.mouse.wheel(0, 300)
+  await expect.poll(async () => (await bar.boundingBox())!.y).toBe(0)
+  await page.getByRole('button', { name: /^Show the top bar/ }).click()
   await page.locator('.variant.columns').first().click()
   await bar.getByRole('button', { name: 'Products', exact: true }).click() // from a variant too
   await expect(rows.first()).toBeFocused()

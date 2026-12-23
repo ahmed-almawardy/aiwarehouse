@@ -329,6 +329,11 @@ for (const file of ['app/pages/assistant.vue', 'app/pages/admin/dashboard.vue', 
 assert.match(read('app/pages/assistant.vue'), /latinDigits\(message\.content\)/, 'assistant text is shown with English digits')
 // Top bar: one row at every width, and its buttons never shrink under the account.
 assert.match(read('app/components/AdminShell.vue'), /\.admin-topbar-actions\{flex:none\}\.admin-topbar-actions \.app-preferences-control\{flex-wrap:nowrap\}/)
+// It is see-through (one colour for the three themes, always with a blur), and folds smoothly although it has a minimum height.
+assert.equal(read('app/assets/css/theme.css').split('--topbar-bg:').length, 2)
+assert.match(read('app/assets/css/theme.css'), /--topbar-bg: color-mix\(in srgb, var\(--bg\) 62%, transparent\);/)
+assert.match(read('app/components/AdminShell.vue'), /background:var\(--topbar-bg\);-webkit-backdrop-filter:blur\(14px\);backdrop-filter:blur\(14px\)/)
+assert.match(read('app/components/CollapseTransition.vue'), /'height', 'minHeight',/)
 // Product and variant photos open in the lightbox (one viewer in app.vue, v-lightbox on each photo).
 assert.match(read('app/app.vue'), /<ImageLightbox \/>/)
 for (const file of ['app/components/ProductCatalogList.vue', 'app/components/MediaPicker.vue', 'app/pages/admin/products.vue', 'app/pages/admin/stock-in.vue',
