@@ -147,6 +147,20 @@ Page-specific styles go in the component's `<style scoped>`.
   Both tabs retain filters when switching views. Selecting a different product resets the variant filters.
   Search variants by colour, size, merchant, SKU or barcode, filter by stock, or sort by quantity. Open a variant
   for allocations, media and barcodes. The separate Products page still handles bulk actions.
+  - **One scroll:** the page scrolls, never a pane inside it. The tabs dock sticks under the top bar on screens at least
+    681px wide and 700px tall, and a variant's back bar sticks under it (under the top bar on phones). `AdminShell` publishes
+    its top bar's height as `--admin-topbar-h` for such bars. Each tab comes back where it was left; a product opened from
+    the list, a new page of products and a click on the open tab start at the top of the tabs.
+  - **Spacing:** 4 · 8 · 12 · 16 · 24 · 32px (`--space-1…6`), panes padded 16–24px (`--pad`). Toolbar fields and buttons are
+    44px tall (40px inside a pane) with an 11px radius. Product rows: 48px photo, the name on two lines at most, brand ·
+    category and SKU on one line; the figures end-aligned in their columns. Below 760px each product is a card with its
+    three figures labelled. The product's three totals are equal columns (two, then one, below 550px).
+  - **Colours at a glance:** the Variants column shows the count and one dot per colour (the first six, then "+N"); a
+    colour sold out in every variant is a hollow dot.
+  - **Mixed scripts:** variant titles and brand · category are joined by `<Joined>` in `ProductCatalogList.vue`. Each part is
+    isolated (`<bdi>`), so «بيج · Foldable · S» reads in the page's order in English and Arabic.
+  - **A variant's sheet:** its blocks (each with its rule) flow into up to three columns of at least 300px, top to bottom,
+    then across; on a phone they form one column.
 - **Negative numbers**: only a Stock In's unit price may be negative (a credit from the merchant); every other price and
   every quantity stays 0 or more. A credit lowers the variant's stock value and average price like any stock row.
 - **Add product tabs** (`ProductInventoryModal.vue`): **Product**, one tab per variant (its photo or colour and its number) and **Add
@@ -343,6 +357,19 @@ Page-specific styles go in the component's `<style scoped>`.
 - **Accounting sheet** (`AccountingSheet.vue`) looks like a spreadsheet: grey column letters and row numbers, a cell-reference bar, and an accent outline on the selected cell.
   - Bad cells get a red tint and a red corner mark; a cell whose column was missing from the file is hatched.
   - Keys: arrows (mirrored in Arabic), Tab, Enter or F2 to edit, Escape to cancel, Delete to clear.
+- **Accounting result** (`CalcPanel.vue`) replaces a monthly sheet, so it reads like one: sales − fees = net sales − commission −
+  tax − purchase = profit along one line (a receipt down the page on a phone), then a row per product in the same order.
+  - The months are pills at the top, like the tabs of a workbook. The numbers on the page stay until the new ones are there (dimmed).
+  - `PurchasePriceField.vue` is the only thing typed there: Enter and leaving the field save, Enter goes to the next one, a click
+    selects the price, Escape gives it up. Its arrow, or an emptied field, goes back to the Stock In price. What went wrong is said
+    under the field. Orange means "probably not what you paid".
+  - Profit is green, a loss red; nothing else is coloured. The theme greys every `td`, `small` and `p` of the admin pages
+    (`main.css`), so the colour sits on the element inside them (`td > bdi`).
+  - A table above 1240px; below it a card per product with as many amounts side by side as fit, so the profit is never off the screen.
+  - What needs a look stands above the table with its remedy in it: link the SKUs, type the prices, add the missing fees column.
+- **Picking from a list** (`ColumnPickerModal.vue`): every row is one big target with its examples; the useful ones are ticked, and
+  the button says how many. Linking (`LinkSkuModal.vue`) goes one at a time, the likeliest first, and always offers Undo.
+- **Long windows** (`.ac-modal`): the title and the buttons stay in view, the rest scrolls.
 - **Long lists inside a card** use `MiniPager`: a product's variants (5 a page), from `useStockRows()`.
 - **Two languages per product:** Add/Edit product asks for an English and an Arabic title, and an Arabic and an English
   description for the product and for each variant (Arabic inputs are `dir="rtl"`, English `dir="ltr"`). The brand is optional.
@@ -480,6 +507,11 @@ Page-specific styles go in the component's `<style scoped>`.
 | Stock in / Add stock | إدخال مخزون / ضيف مخزون |
 | Stock out / Withdraw | صرف المخزون / اسحب |
 | Opening stock | رصيد افتتاحي |
+| Sales / net sales | المبيعات / صافي المبيعات |
+| Purchase price | سعر الشراء |
+| Fees / commission / tax | الرسوم / العمولة / الضريبة |
+| Profit / loss | الربح / الخسارة |
+| Link (a SKU to a product) | اربط |
 
 - Don't translate backend parsing keyword lists (colour, merchant and command aliases). They aren't UI text.
 

@@ -13,7 +13,9 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
+from app.services.accounting_calc import new_line
 from app.speedups import accounting, compiled_status, stock_aggregation, text
 
 SPEEDUPS = Path(__file__).resolve().parents[1] / "app" / "speedups"
@@ -208,13 +210,23 @@ def test_accounting_xlsx_unusual_files_fall_back_to_openpyxl():
         assert files.read_table("x.xlsx", data) == (["Name"], [["5"]])  # read by openpyxl instead
 
 
-def test_accounting_values_match_source():
+def _source_in_zone(zone):
+    """The accounting source with the same local time zone as the compiled module (accounting_values sets it once)."""
     pure = _source("accounting")
+    for module in (accounting, pure):
+        module.set_zone(zone)
+    return pure
+
+
+def test_accounting_values_match_source():
+    pure = _source_in_zone(ZoneInfo("Africa/Cairo"))
     rng = random.Random(5)
-    pieces = ["0", "1", "9", "12", "2026", ".", ",", "-", "+", " ", "(", ")", "EGP", "١٢", "٫", "٬", "/", ":", "T", "pm", "Dec", "e",
-              "yes", "نعم", "x", "2026-12-10", "10/12/2026", "31/02/2026", "14:30", "1,599.00"]
+    pieces = ["0", "1", "9", "12", "2026", ".", ",", "-", "+", " ", " ", "(", ")", "EGP", "١٢", "٫", "٬", "/", ":", "T", "Z", "pm", "Dec", "e",
+              "yes", "نعم", "x", "2026-12-10", "10/12/2026", "31/02/2026", "14:30", "1,599.00", " UTC", " PDT", "31 Oct 2026", " 10:02:03 PM", "أكتوبر", "+02:00"]
     for _ in range(20000):
         sample = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 5)))
+        for kind in (3, 4):
+            assert accounting.stored_date(kind, sample) == pure.stored_date(kind, sample), sample
         for name in ("parse_decimal", "parse_integer", "parse_date", "parse_datetime", "parse_boolean"):
             results = []
             for module in (accounting, pure):
@@ -249,10 +261,16 @@ def test_accounting_rules_upload_and_writer_match_source():
     raw = [[rng.choice([None, "", "  a ", 3, 2.5, 1e-05, True, date(2026, 1, 2), datetime(2026, 1, 2, 3, 4, 5), "x\x00y"])
             for _ in range(rng.randint(0, 6))] for _ in range(500)]
     assert accounting.shape_rows([list(row) for row in raw]) == pure.shape_rows([list(row) for row in raw])
+    # The header under a report's notes: by the names the sheet knows, else the first row that looks like one.
+    pieces = [None, None, "Note", "sku", "Qty ", "5", "A long note", "Date"]
+    for _ in range(3000):
+        table = [[rng.choice(pieces) for _ in range(rng.randint(1, 6))] for _ in range(rng.randint(1, 8))]
+        names = frozenset(rng.sample(["sku", "qty", "date", "price"], rng.randint(0, 4)))
+        assert accounting.shape_rows([list(row) for row in table], True, names) == pure.shape_rows([list(row) for row in table], True, names)
     header, body, width = accounting.shape_rows(raw)
-    present, defaults = [("a", 0), ("b", 1)], [("b", "2026-12-10"), ("z", "now")]
-    cells = accounting.build_cells(body, present, defaults)
-    assert cells == pure.build_cells(body, present, defaults)
+    present, defaults, dated = [("a", 0), ("b", 1), ("c", 2)], [("b", "2026-12-10"), ("z", "now")], [("a", 3), ("c", 4)]
+    cells = accounting.build_cells(body, present, defaults, dated)
+    assert cells == pure.build_cells(body, present, defaults, dated)
     assert accounting.json_objects(cells) == pure.json_objects(cells)
     import json
     assert [json.loads(text) for text in accounting.json_objects(cells)] == cells
@@ -273,27 +291,51 @@ def test_accounting_calc_matches_source():
         index["brand"][["samsung", "lg"][number % 2]].add(prop)
     columns = [SimpleNamespace(id=key, data_type=kind, required=True, nullable=True, name=key)
                for key, kind in (("sku", "string"), ("brand", "string"), ("qty", "integer"), ("price", "decimal"), ("fees", "decimal"),
-                                 ("cost", "decimal"), ("date", "datetime"))]
+                                 ("cost", "decimal"), ("date", "datetime"), ("type", "string"), ("total", "decimal"), ("title", "string"))]
     rows = [{"sku": rng.choice([f"SKU-{n}" for n in range(14)] + [" sku-1 ", ""]), "brand": rng.choice(["Samsung", "LG", "x"]),
-             "qty": rng.choice(["1", "2", "-1", "0", "x", ""]), "price": rng.choice(["100", "99.5", "1,000", "", "x"]),
-             "fees": rng.choice(["", "5", "-2.5"]), "cost": rng.choice(["50", "", "40.25"]),
-             "date": rng.choice(["2026-01-0" + str(d) for d in range(1, 10)] + ["", "10/01/2026 2:30 pm", "bad"])} for _ in range(4000)]
+             "qty": rng.choice(["1", "2", "-1", "0", "x", ""]), "price": rng.choice(["100", "99.5", "1,000", "-100", "", "x"]),
+             "fees": rng.choice(["", "5", "-2.5"]), "more": rng.choice(["", "0", "-1.25", "4"]), "cost": rng.choice(["50", "", "40.25"]),
+             "type": rng.choice(["Order", "order ", "Refund", "Service Fee", "Transfer", "", "طلب"]), "total": rng.choice(["", "12.5", "-3", "x"]),
+             "title": rng.choice(["", "A cable", "To your account ending with: 123", "Storage"]),
+             "date": rng.choice(["2026-01-0" + str(d) for d in range(1, 10)] + ["2026-02-03", "", "10/01/2026 2:30 pm", "bad"])} for _ in range(4000)]
+    columns.append(SimpleNamespace(id="more", data_type="decimal", required=True, nullable=True, name="more"))
     rules = [("sku", "merchant_sku"), ("brand", "brand")]
-    for settings in (("qty", "price", True, "fees", False, None, True, "date"), (None, "price", False, "fees", True, "cost", True, None)):
+    january = (datetime(2026, 1, 1), datetime(2026, 2, 1))
+    seen_reasons = set()
+    for settings, period in (
+        (("qty", "price", True, ("fees",), False, False, None, True, "date", None, None, None, "sku"), None),
+        ((None, "price", False, ("fees",), False, True, "cost", True, None, None, None, None, "sku"), None),
+        (("qty", "price", False, ("fees", "more"), True, False, None, True, "date", "type", "total", "title", "sku"), None),
+        (("qty", "price", False, ("fees", "more"), True, False, None, True, "date", "type", "total", "title", "sku"), january),
+        (("qty", "price", False, (), False, True, "cost", False, "date", "type", None, None, "sku"), january),
+    ):
         results = []
         for module in (accounting, pure):
-            sales, excluded, counts = module.collect_sales(rows, module.compile_columns(columns), rules, index, product_of, settings, 50)
+            found = module.collect_sales(rows, module.compile_columns(columns), rules, index, product_of, settings, period, 50)
+            sales = found["sales"]
             sales.sort(key=lambda sale: sale[0])
             lots = defaultdict(deque)
             for number, prop in enumerate(props):
                 for lot in range(3):
                     lots[prop].append([Decimal(random.Random(number * 10 + lot).randint(1, 9)), Decimal(80 + lot), datetime(2026, 1, 1 + lot, number)])
-            totals = defaultdict(lambda: {"rows": 0, "units": Decimal(0), "revenue": Decimal(0), "cost": Decimal(0), "fees": Decimal(0),
-                                          "estimated": Decimal(0), "props": set(), "consumed_units": Decimal(0), "consumed_cost": Decimal(0)})
-            module.cost_sales(sales, totals, lots, lambda product_id, variants: Decimal(70), {})
-            results.append((sales, excluded, counts, {key: dict(value) for key, value in totals.items()}))
+            typed = {props[0]: [(datetime(2026, 1, 1), Decimal(30)), (datetime(2026, 1, 5), Decimal(35)), (datetime(2026, 1, 8), None)],
+                     props[4]: [(datetime.min, Decimal(12))]}
+            lines = defaultdict(new_line)
+            module.cost_sales(sales, lines, lots, typed, lambda product_id, variants: Decimal(70))
+            results.append((found, {key: dict(value) for key, value in lines.items()}))
         assert results[0] == results[1]
-        assert sum(results[0][2].values()) + len(results[0][0]) == len(rows)
+        found, lines = results[0]
+        assert [list(line["values"]) for line in lines.values()] == [list(line["values"]) for line in results[1][1].values()]
+        seen_reasons |= set(found["counts"])
+        # Every row is a sale, a charge, a transfer, or left out with a reason; with a month, the dated rest is another month's.
+        accounted = sum(found["counts"].values()) + len(found["sales"]) + found["transfers"][0] + sum(charge[0] for charge in found["charges"].values())
+        assert accounted <= len(rows) if period else accounted == len(rows)
+        inside = [sale for sale in found["sales"] if sale[9]]
+        assert sum(found["fees"]) == sum(sale[6] for sale in inside) == sum(line["fees"] for line in lines.values())
+        assert sum(line["revenue"] for line in lines.values()) == sum(sale[5] for sale in inside)
+        if period:
+            assert all(period[0] <= sale[0][0] < period[1] for sale in inside) and len(inside) < len(found["sales"])
+    assert seen_reasons == {"invalid_row", "unmatched", "no_item", "bad_quantity", "bad_revenue", "missing_cost", "no_date"}
 
 
 def test_store_pages_kernel_matches_source():

@@ -27,7 +27,7 @@ def test_revision_graph_has_one_head_and_contains_schema_revisions():
     config = Config(str(BACKEND / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["20261223_0032"]
+    assert scripts.get_heads() == ["20261225_0034"]
     revisions = {revision.revision for revision in scripts.walk_revisions()}
     assert {
         "20261122_0001", "20261122_0002", "20261122_0003", "20261122_0004",
@@ -145,6 +145,8 @@ def test_frozen_baseline_contains_all_preapproval_orm_tables_and_columns():
         "merchant_stock_movements", "call_rooms", "call_participants", "call_signals", "prop_merchant_sku", "stock_receipts", "background_jobs",
         "accounting_templates", "accounting_template_columns", "accounting_uploads", "accounting_rows",
         "manufacturers", "subcategories",  # revision 20261223_0032
+        "measurement_units",  # revision 20261224_0033
+        "accounting_purchase_prices",  # revision 20261225_0034
         "product_media",  # revision 20261211_0022
         "store_imports", "store_import_items", "import_marks", "product_seen",  # revision 20261220_0029
     }
@@ -168,6 +170,7 @@ def test_frozen_baseline_contains_all_preapproval_orm_tables_and_columns():
             expected_columns -= {"style", "size", "fn_sku"}  # revision 20261219_0028
             expected_columns.discard("source_url")  # the store page it was imported from: revision 20261221_0030
             expected_columns.discard("label")  # the variant label: revision 20261222_0031
+            expected_columns -= {"shape", "material"}  # revision 20261224_0033
         if table_name == "product_barcodes":
             expected_columns.discard("product_prop_id")  # a variant's own barcode: revision 20261211_0022
         if table_name == "products":
@@ -179,6 +182,10 @@ def test_frozen_baseline_contains_all_preapproval_orm_tables_and_columns():
             expected_columns.discard("name_ar")  # the Arabic title is added by revision 20261211_0021
             expected_columns.discard("category")  # the category is added by revision 20261215_0024
             expected_columns.discard("fn_sku")  # revision 20261219_0028
+            # Measurements, packaging and fragile: revision 20261224_0033.
+            measured = ("product_length", "product_width", "product_height", "product_weight",
+                        "packaging_length", "packaging_width", "packaging_height", "packaging_weight")
+            expected_columns -= {*measured, *(f"{name}_unit" for name in measured), "units_per_carton", "packaging_type", "fragile"}
         assert created[table_name] == expected_columns, table_name
 
 

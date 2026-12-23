@@ -1,11 +1,15 @@
 """Accounting templates, their columns and rows, and file uploads. The caller owns the transaction.
 
 Matching rules and calc settings point at columns by id; deleting a column removes it from both.
+Uploading a report again (or one whose days overlap another's) does not have to count its sales twice: see ``repeated``
+in import_file.
 """
 from __future__ import annotations
 
 import asyncio
 import json
+import re
+from collections import Counter
 from uuid import UUID, uuid4
 
 from sqlalchemy import Text, cast, delete, func, select, update
@@ -16,15 +20,18 @@ from app.models.accounting import AccountingColumn, AccountingRow, AccountingTem
 from app.models.entities import Merchant, utcnow
 from app.schemas.accounting import CalcSettings, ColumnIn, ColumnUpdate, MatchRule, TemplateCreate, TemplateUpdate
 from app.services.accounting_files import read_table
-from app.services.accounting_values import MAX_CELL_LENGTH, default_text, local_now, row_problems, validate_rows
+from app.services.accounting_values import (
+    DEFAULT_NOW, DEFAULT_TODAY, MAX_CELL_LENGTH, default_text, local_now, parse_decimal, row_problems, suggest_from_values, validate_rows,
+)
 from app.services.field_errors import FieldValueError
 from app.speedups import accounting as kernel
 
-_ROLE_FIELDS = ("quantity", "revenue", "cost", "fees", "date")
-
-
-def _key(name: str) -> str:
-    return " ".join(name.split()).casefold()
+_ROLE_FIELDS = ("quantity", "revenue", "cost", "date", "type", "total")  # one column each; "fees" is a list of columns
+_key = kernel.name_key  # column names are compared without case and extra spaces
+# Columns of a marketplace report that say nothing about the sale itself: offered unticked when its columns are picked.
+_SIDE_COLUMNS = frozenset(("marketplace", "fulfillment", "fulfilment", "order city", "order state", "order postal", "tax collection model",
+                           "transaction status", "transaction release date"))
+_CHANGING = re.compile(r"\b(status|release)\b|حالة", re.I)  # columns that change in a later report of the same sale
 
 
 # ---------------------------------------------------------------- serialization
@@ -88,6 +95,11 @@ def _references(rules: list[MatchRule], calc: CalcSettings, ids: dict[str, str])
     settings = calc.model_dump()
     for field in _ROLE_FIELDS:
         settings[field] = column_id(settings[field], "calc_settings")
+    settings["fees"] = [column_id(key, "calc_settings") for key in settings["fees"]]
+    used = {settings["quantity"], settings["revenue"], settings["total"], settings["cost"] if calc.cost_source == "file" else None}
+    if used & set(settings["fees"]):
+        raise FieldValueError("A fees column cannot be the quantity, the sales, the cost or the total too: it would count twice.",
+                              field="calc_settings", reason="fee_repeated")
     return match_rules, settings
 
 
@@ -233,7 +245,9 @@ async def delete_column(db: AsyncSession, template_id, column_id) -> AccountingT
     await db.execute(update(AccountingRow).where(AccountingRow.template_id == template.id)
                      .values(cells=AccountingRow.cells.op("-")(key)))
     template.match_rules = [rule for rule in template.match_rules or [] if rule.get("column") != key]
-    template.calc_settings = {field: (None if value == key else value) for field, value in (template.calc_settings or {}).items()}
+    settings = CalcSettings(**(template.calc_settings or {})).model_dump()
+    template.calc_settings = {**settings, **{field: None for field in _ROLE_FIELDS if settings[field] == key},
+                              "fees": [fee for fee in settings["fees"] if fee != key]}
     for position, item in enumerate(item for item in template.columns if item.id != column.id):
         item.position = position
     template.updated_at = utcnow()
@@ -312,44 +326,81 @@ async def delete_rows(db: AsyncSession, template_id, row_ids: list) -> int:
 
 # ---------------------------------------------------------------- uploads
 
-def suggested_columns(filename: str, data: bytes) -> list[dict]:
-    """Columns for a new template from a sample file's header row (types from the column names)."""
-    from app.services.accounting_values import suggest_column
-    headers, _ = read_table(filename, data)
+def suggested_columns(filename: str, data: bytes) -> dict:
+    """The columns of a sample file, to pick a new template's from: their types (from the names and the values), three
+    examples of what each holds, whether it has amounts below zero, and whether it is worth ticking. ``rows``: how many
+    rows the file has."""
+    headers, body = read_table(filename, data)
     columns = []
-    for name in headers:
-        data_type, default_value = suggest_column(name)
-        columns.append({"name": name, "data_type": data_type, "required": True, "nullable": True, "default_value": default_value})
-    return columns
+    for index, name in enumerate(headers):
+        cells = [row[index] for row in body]
+        data_type, default_value = suggest_from_values(name, cells)
+        values = [value for value in cells if value]
+        columns.append({
+            "name": name, "data_type": data_type, "required": True, "nullable": True, "default_value": default_value,
+            "samples": list(dict.fromkeys(values))[:3], "selected": _key(re.sub(r"[-_/]", " ", name)) not in _SIDE_COLUMNS,
+            "negative": data_type in ("integer", "decimal") and any(parse_decimal(value) < 0 for value in values),
+        })
+    return {"columns": columns, "rows": len(body)}
 
 
-async def import_file(db: AsyncSession, template_id, filename: str, data: bytes, *, actor_user_id=None) -> dict:
+async def _repeated(db: AsyncSession, template_id, cells: list[dict], compared: list[str]) -> list[bool]:
+    """Which of the new rows are in the sheet already: the same text in every compared column. Each row of the sheet
+    answers for one new row only, so a file that has the same line twice keeps both."""
+    if not compared or not cells:
+        return [False] * len(cells)
+    _, kept = await row_cells(db, template_id)
+    known = Counter(tuple(row.get(key) or "" for key in compared) for row in kept)
+    found = []
+    for row in cells:
+        line = tuple(row.get(key) or "" for key in compared)
+        found.append(known[line] > 0)
+        known[line] -= 1
+    return found
+
+
+async def import_file(db: AsyncSession, template_id, filename: str, data: bytes, *, actor_user_id=None, repeated: str = "add") -> dict:
     """Add a file's rows to the template's sheet. Columns are matched by name (case and spaces ignored); a template
     column missing from the file is left out of each row's cells (reported on required columns); file columns the
-    template does not have are ignored. Empty cells of a column with a default get it (today, now, or the text)."""
+    template does not have are ignored. Empty cells of a column with a default get it (today, now, or the text).
+    repeated: what to do with rows the sheet has already: "add" them again, "skip" them, or "ask" (nothing is saved:
+    an error says how many there are)."""
     template = await load_template(db, template_id)
-    headers, body = await asyncio.to_thread(read_table, filename, data)  # compiled parsing, off the event loop
+    # compiled parsing, off the event loop
+    headers, body = await asyncio.to_thread(read_table, filename, data, [column.name for column in template.columns])
     where = {_key(name): index for index, name in enumerate(headers)}
     present = [(column, where[_key(column.name)]) for column in template.columns if _key(column.name) in where]
     missing = [column for column in template.columns if _key(column.name) not in where]
     known = {_key(column.name) for column in template.columns}
     extra = [name for name in headers if _key(name) not in known]
-    upload = AccountingUpload(id=uuid4(), template_id=template.id, filename=(filename or "upload")[:255], row_count=len(body),
+    now, stamp = local_now(), utcnow()
+    defaults = [(str(column.id), default_text(column.default_value, now)) for column in template.columns if column.default_value]
+    dated = [(str(column.id), kernel.KINDS[column.data_type]) for column, _ in present if column.data_type in ("date", "datetime")]
+    cells = kernel.build_cells(body, [(str(column.id), index) for column, index in present], defaults, dated)
+    skipped = 0
+    if repeated != "add":
+        # A status changes from one report to the next, and a time filled in by the upload is never the same twice.
+        compared = [str(column.id) for column, index in present if not _CHANGING.search(column.name)
+                    and not (column.default_value in (DEFAULT_TODAY, DEFAULT_NOW) and any(not row[index] for row in body))]
+        found = await _repeated(db, template.id, cells, compared)
+        skipped = sum(found)
+        if skipped and repeated == "ask":
+            raise FieldValueError(f"{skipped} of the {len(cells)} rows of this file are in the sheet already.", field="file",
+                                  reason="rows_repeated", values=[skipped, len(cells)])
+        if skipped:
+            cells = [row for row, again in zip(cells, found) if not again]
+    upload = AccountingUpload(id=uuid4(), template_id=template.id, filename=(filename or "upload")[:255], row_count=len(cells),
                               missing_columns=[column.name for column in missing], extra_columns=extra,
                               uploaded_by=UUID(str(actor_user_id)) if actor_user_id else None)
     db.add(upload)
     await db.flush()
-    now, stamp, start = local_now(), utcnow(), await _next_position(db, template.id)
-    present = [(str(column.id), index) for column, index in present]
-    defaults = [(str(column.id), default_text(column.default_value, now)) for column in template.columns if column.default_value]
-    cells = kernel.build_cells(body, present, defaults)
     if cells:
-        await _insert_rows(db, template.id, upload.id, start, cells, stamp)
+        await _insert_rows(db, template.id, upload.id, await _next_position(db, template.id), cells, stamp)
     template.updated_at = utcnow()
     await db.flush()
     _, invalid = validate_rows(template.columns, cells)
     return {
-        "upload_id": str(upload.id), "filename": upload.filename, "imported": len(cells), "invalid_rows": invalid,
+        "upload_id": str(upload.id), "filename": upload.filename, "imported": len(cells), "skipped": skipped, "invalid_rows": invalid,
         "missing_columns": upload.missing_columns,
         "missing_required": [column.name for column in missing if column.required],
         "extra_columns": extra,
@@ -373,8 +424,3 @@ async def _insert_rows(db: AsyncSession, template_id, upload_id, start: int, cel
                for offset in range(len(cells))]
     for chunk in range(0, len(records), 2000):
         await db.execute(AccountingRow.__table__.insert(), records[chunk:chunk + 2000])
-
-
-async def merchant_name(db: AsyncSession, merchant_id) -> str | None:
-    return await db.scalar(select(Merchant.name).where(Merchant.id == merchant_id))
-

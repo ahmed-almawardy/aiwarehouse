@@ -108,6 +108,9 @@ async function onSubmitted(job: SaveJob) {
   inventory.track(job)
   try {
     const { product, created } = await productDraft.runSave(job)
+    // The saved product replaces the list's copy at once: an Edit clicked right after the toast (before the reload
+    // below finishes) opens what was saved, not the old values (which a second save would write back).
+    list.value?.replaceProduct(product)
     const variants = job.draft.variants.length
     const detail = variants ? t('auditVariantCount').replace('{count}', String(variants)) : undefined
     if (created && job.sendToWebsite) {
@@ -206,7 +209,7 @@ onBeforeUnmount(() => window.removeEventListener('message', onStoreMessage))
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 14px;
+  margin: 0 0 16px;
   padding: 8px 12px;
   border-radius: 99px;
   background: var(--accent-soft);
@@ -220,7 +223,7 @@ onBeforeUnmount(() => window.removeEventListener('message', onStoreMessage))
 @keyframes page-spin { to { transform: rotate(360deg); } }
 
 .page-error {
-  margin: 0 0 14px;
+  margin: 0 0 16px;
   padding: 10px 14px;
   border-radius: var(--radius-sm);
   font-size: 13.5px;
@@ -242,8 +245,8 @@ onBeforeUnmount(() => window.removeEventListener('message', onStoreMessage))
   border: 1px solid var(--accent-border);
   background: var(--panel-2);
   color: var(--accent-text);
-  padding: 0 15px;
-  border-radius: 8px;
+  padding: 0 16px;
+  border-radius: 11px; /* the toolbar's fields */
   font-size: 14px;
   font-weight: 800;
   cursor: pointer;
@@ -255,13 +258,14 @@ onBeforeUnmount(() => window.removeEventListener('message', onStoreMessage))
 }
 
 .product-delete-icon {
-  height: 42px;
-  width: 42px;
+  flex: none;
+  height: 44px;
+  width: 44px;
   display: grid;
   place-items: center;
   padding: 0;
   border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--panel));
-  border-radius: 8px;
+  border-radius: 11px;
   background: var(--panel);
   color: var(--danger);
   cursor: pointer;

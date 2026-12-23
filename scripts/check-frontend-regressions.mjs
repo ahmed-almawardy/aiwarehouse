@@ -385,6 +385,8 @@ assert.deepEqual(accounting.suggestColumn('created_datetime'), { data_type: 'dat
 assert.deepEqual(accounting.suggestColumn('تاريخ البيع'), { data_type: 'date', default_value: 'today' })
 assert.equal(accounting.suggestColumn('Last update').data_type, 'string', '"update" is not a date')
 assert.equal(accounting.suggestColumn('SKU').data_type, 'string')
+assert.equal(accounting.suggestColumn('date/time').data_type, 'datetime')
+assert.deepEqual(['Purchase date', 'PickupDate', 'LastUpdate'].map(name => accounting.suggestColumn(name).data_type), ['date', 'date', 'string'], '"date" must be its own word at the end')
 assert.deepEqual([0, 25, 26, 27, 701, 702].map(accounting.columnLetter), ['A', 'Z', 'AA', 'AB', 'ZZ', 'AAA'])
 const template = accounting.emptyDraft()
 assert.deepEqual(Object.keys(accounting.draftProblems(template)).sort(), ['columns', 'match_rules', 'name', 'revenue'])
@@ -403,12 +405,58 @@ assert.deepEqual(Object.keys(accounting.draftProblems(template)), [`column:${typ
 template.calc_settings.cost_source = 'file'
 assert.ok(accounting.draftProblems(template).cost, 'cost from the file needs a cost column')
 assert.deepEqual(accounting.guessRoles([{ key: 'a', name: 'Qty', data_type: 'integer' }, { key: 'b', name: 'Unit Price', data_type: 'decimal' }, { key: 'c', name: 'Commission', data_type: 'decimal' }, { key: 'd', name: 'Order Date', data_type: 'date' }]),
-  { quantity: 'a', revenue: 'b', cost: null, fees: 'c', date: 'd' })
+  { quantity: 'a', revenue: 'b', revenue_mode: 'unit', cost: null, fees: ['c'], fees_mode: 'deduct', date: 'd', type: null, total: null })
+assert.deepEqual((({ quantity, revenue }) => [quantity, revenue])(accounting.guessRoles([{ key: 'p', name: 'Unit Price', data_type: 'decimal' }, { key: 'q', name: 'Units sold', data_type: 'integer' }])), ['q', 'p'], '"Unit price" is no quantity')
+template.calc_settings.tax = 101
+assert.ok(accounting.draftProblems(template).tax, 'a rate is a percentage')
+template.calc_settings.tax = 14
+template.calc_settings.fees = [typed.key]
+assert.equal(accounting.draftProblems(template).fees, 'acFeeRepeated', 'the sales column cannot be a fee too')
+template.calc_settings.fees = []
+// Amazon's transactions report: what is sold is a line total, every other amount is part of the total, with its sign.
+{
+  const report = ['date/time:datetime', 'settlement-id:string', 'type:string', 'order id:string', 'sku:string', 'description:string', 'quantity:integer', 'product-sales:decimal',
+    'shipping credits:decimal', 'promotional rebates:decimal:-', 'selling fees:decimal:-', 'fba fees:decimal:-', 'other transaction fees:decimal', 'other:decimal', 'total:decimal']
+    .map(text => { const [name, data_type, sign] = text.split(':'); return { key: name, name, data_type, negative: Boolean(sign) } })
+  const roles = accounting.guessRoles(report)
+  const fees = ['shipping credits', 'promotional rebates', 'selling fees', 'fba fees', 'other transaction fees', 'other']
+  assert.deepEqual(roles, { quantity: 'quantity', revenue: 'product-sales', revenue_mode: 'total', cost: null, fees, fees_mode: 'signed', date: 'date/time', type: 'type', total: 'total' })
+  assert.deepEqual(accounting.guessRule(report), { column: 'sku', attribute: 'any_sku' })
+  assert.deepEqual(['asin1', 'Barcode', 'item_name', 'order-id', 'Item type'].map(name => accounting.guessRule([{ key: 'k', name }])?.attribute ?? null), ['asin', 'barcode', 'product_name', null, null])
+  const chosen = accounting.applyGuess({ ...accounting.emptyCalcSettings(), revenue: 'mine', revenue_mode: 'unit', commission: 10 }, roles)
+  assert.deepEqual([chosen.revenue, chosen.revenue_mode, chosen.fees_mode, chosen.quantity, chosen.commission], ['mine', 'unit', 'signed', 'quantity', 10], 'a guess never replaces a choice')
+  const draft = { ...accounting.emptyDraft(), match_rules: [{ column: 'sku', attribute: 'any_sku' }, { column: 'total', attribute: 'brand' }], calc_settings: chosen }
+  accounting.forgetColumn(draft, 'total')
+  accounting.forgetColumn(draft, 'fba fees')
+  assert.ok(draft.match_rules.length === 1 && draft.calc_settings.total === null && draft.calc_settings.fees.length === 5 && !draft.calc_settings.fees.includes('fba fees'), 'a removed column leaves its rules and roles')
+}
+// A draft kept on the device by an older version (one fees column) opens with today's settings; anything else is no draft.
+{
+  const old = { name: 'x', columns: [], match_rules: [], nextKey: 3, calc_settings: { cost_source: 'file', quantity: null, revenue: 'b', revenue_mode: 'unit', cost: 'c', cost_mode: 'unit', fees: 'f', date: null } }
+  const draft = accounting.restoredDraft(old)
+  assert.deepEqual([draft.calc_settings.fees, draft.calc_settings.fees_mode, draft.calc_settings.tax, draft.calc_settings.cost_source], [['f'], 'deduct', 0, 'file'])
+  assert.deepEqual(accounting.restoredDraft({ ...old, calc_settings: { ...old.calc_settings, fees: null } }).calc_settings.fees, [])
+  assert.deepEqual([null, 'x', {}, { name: 'x' }].map(accounting.restoredDraft), [null, null, null, null])
+}
+// A purchase price as people type it; what is no price is refused, never guessed.
+assert.deepEqual(['53', '53.5', '1,250', '1,250.75', '53,5', 'EGP 53', '53.', ''].map(accounting.parsePrice), ['53', '53.5', '1250', '1250.75', '53.5', '53', '53', null])
+assert.equal(accounting.parsePrice(String.fromCharCode(0x0665, 0x0663)), '53', 'Arabic digits')
+assert.deepEqual(['abc', '-5', '53.555', '1e5', '12345678901'].map(accounting.parsePrice), Array(5).fill(undefined))
+assert.equal(accounting.fillText('{count} of {name}', { count: '2', name: 'A $& B' }), '2 of A $& B', 'names are put in as they are')
 const accountingMessages = (await import('../app/i18n/accounting.ts')).accountingMessages
 assert.deepEqual(Object.keys(accountingMessages.ar).sort(), Object.keys(accountingMessages.en).sort(), 'accounting texts exist in Arabic and English')
 for (const type of accounting.COLUMN_TYPES) assert.ok(accountingMessages.en[`acType_${type}`] && accountingMessages.ar[`acType_${type}`])
 for (const attribute of accounting.MATCH_ATTRIBUTES) assert.ok(accountingMessages.en[`acAttr_${attribute}`] && accountingMessages.ar[`acAttr_${attribute}`])
+for (const source of ['typed', 'stock_in', 'mixed', 'file']) assert.ok(accountingMessages.en[`acPriceSource_${source}`] && accountingMessages.ar[`acPriceSource_${source}`])
+for (const check of ['missing', 'store', 'high']) assert.ok(accountingMessages.en[`acPriceCheck_${check}`] && accountingMessages.ar[`acPriceCheck_${check}`])
+for (const key of Object.keys(accountingMessages.en)) {
+  const places = text => (text.match(/\{\w+\}/g) ?? []).sort().join()
+  assert.equal(places(accountingMessages.ar[key]), places(accountingMessages.en[key]), `${key}: the same values are put in both languages`)
+}
 assert.match(read('app/components/accounting/MerchantPickerModal.vue'), /missing\.value = !chosen\.value/, 'a template cannot be saved without a merchant')
+// The browser may send the API only GET, POST, PATCH and DELETE (CORS in backend/app/main.py).
+assert.doesNotMatch(read('app/composables/useAccountingApi.ts'), /'PUT'/)
+assert.match(read('app/components/accounting/PurchasePriceField.vue'), /@change="commit\(\)" @keydown\.enter="commit\(\)"/, 'Enter saves a price, in the last field too')
 
 
 // Photos (required, many) and videos (optional, many) on the product and on every variant; both are saved.

@@ -2,10 +2,11 @@
 /**
  * A template's sheet: its rows (a page of 100 at a time) in a spreadsheet grid. Cells are edited in place and saved at
  * once; a column header opens its settings (name, type, required, nullable, default); "+" adds a column. Upload adds a
- * file's rows (cells that break a rule turn red and their rows are left out of Calc). On the right: Download (the
- * sheet or the Calc result as .xlsx) and Calc (profit or loss per product).
+ * file's rows (cells that break a rule turn red and their rows are left out of Calc), and asks first when the sheet has
+ * some of them already. On the right: Download (the sheet or the Calc result as .xlsx) and Calc: what each product made,
+ * for one month or all, with the purchase prices to type and the file's SKUs to link to products.
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import {
   AlertTriangle, ArrowLeft, Calculator, ChevronDown, ChevronLeft, ChevronRight, Download, FileSpreadsheet, FileUp, LoaderCircle, Plus,
   Settings2, Store, Trash2, X,
@@ -15,6 +16,7 @@ import AccountingRulesEditor from '../../../components/accounting/AccountingRule
 import AccountingSheet from '../../../components/accounting/AccountingSheet.vue'
 import CalcPanel from '../../../components/accounting/CalcPanel.vue'
 import ColumnMenu from '../../../components/accounting/ColumnMenu.vue'
+import LinkSkuModal from '../../../components/accounting/LinkSkuModal.vue'
 import MerchantPickerModal from '../../../components/accounting/MerchantPickerModal.vue'
 import {
   useAccountingApi, type AccountingRow, type AccountingRowsPage, type AccountingTemplate, type AccountingUploadSummary, type CalcResult, type ColumnPatch,
@@ -26,7 +28,7 @@ import { useConfirm } from '../../../composables/useConfirm'
 import { useAutosave } from '../../../composables/useAutosave'
 import { ACCOUNTING_REASON_KEYS } from '../../../i18n/accounting'
 import { ApiError } from '../../../utils/apiError'
-import { columnLetter, draftProblems, type CalcSettings, type MatchRule } from '../../../utils/accounting'
+import { FILE_TYPES, columnLetter, draftProblems, fillText, type CalcSettings, type MatchRule } from '../../../utils/accounting'
 
 useSeoMeta({ title: 'Accounting sheet · AI Warehouse', description: 'Transactions of an accounting template and profit or loss per product.' })
 
@@ -39,6 +41,8 @@ const accountingAllowed = () => currentUser.load().then(user => canUseAccounting
 const { t, locale, intlLocale } = useAppPreferences()
 const { confirm } = useConfirm()
 const sharedNotice = useState<string>('accounting.notice', () => '')
+/** The file a new template's columns were read from: its rows are added when the sheet opens (new.vue). */
+const fileToAdd = useState<{ templateId: string; file: File } | null>('accounting.fileToAdd', () => null)
 
 const template = ref<AccountingTemplate | null>(null)
 const rows = ref<AccountingRowsPage | null>(null)
@@ -52,12 +56,15 @@ const sheet = ref<InstanceType<typeof AccountingSheet> | null>(null)
 
 const uploading = ref(false)
 const uploadSummary = ref<AccountingUploadSummary | null>(null)
+const repeated = shallowRef<{ file: File; rows: number; total: number } | null>(null) // rows the sheet has already: add them again?
 const menu = ref<{ columnId: string | null; anchor: DOMRect } | null>(null)
 const columnBusy = ref(false)
 const columnError = ref('')
 const downloadOpen = ref(false)
 const downloading = ref<'export' | 'calc' | null>(null)
 const calc = ref<{ open: boolean; loading: boolean; result: CalcResult | null; error: string }>({ open: false, loading: false, result: null, error: '' })
+const month = ref<string | null>(null)
+const linking = ref(false)
 
 const settings = ref<{ name: string; match_rules: MatchRule[]; calc_settings: CalcSettings } | null>(null)
 const settingsShowErrors = ref(false)
@@ -67,13 +74,16 @@ const pickingMerchant = ref(false)
 const merchantBusy = ref(false)
 const merchantError = ref('')
 
-useAutosave(`accounting.sheet.${id.value}`, () => ({ page: page.value, onlyInvalid: onlyInvalid.value }), saved => {
+useAutosave(`accounting.sheet.${id.value}`, () => ({ page: page.value, onlyInvalid: onlyInvalid.value, month: month.value }), saved => {
   if (typeof saved.page === 'number') page.value = saved.page
   if (typeof saved.onlyInvalid === 'boolean') onlyInvalid.value = saved.onlyInvalid
+  if (typeof saved.month === 'string') month.value = saved.month
 })
 
 const pages = computed(() => Math.max(1, Math.ceil((rows.value?.total ?? 0) / PAGE_SIZE)))
 const formatNumber = (value: number) => value.toLocaleString(intlLocale.value)
+const fill = (key: string, values: Record<string, string>) => fillText(t(key), values)
+const nameList = (names: string[]) => names.join(locale.value === 'ar' ? '، ' : ', ')
 const menuColumn = computed(() => (menu.value?.columnId ? template.value?.columns.find(column => column.id === menu.value!.columnId) ?? null : null))
 const menuIndex = computed(() => (menuColumn.value ? template.value!.columns.indexOf(menuColumn.value) : template.value?.columns.length ?? 0))
 const settingsColumns = computed(() => (template.value?.columns ?? []).map((column, index) => ({ key: column.id, label: `${columnLetter(index)} · ${column.name}` })))
@@ -201,43 +211,95 @@ async function removeColumn() {
 }
 
 /* ---------------------------------------------------------------- upload, calc, download */
-async function upload(event: Event) {
+function chooseFile(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
+  if (file) void upload(file)
+}
+/** Add a file's rows. Unless told what to do with them, rows the sheet has already are asked about first. */
+async function upload(file: File, again: 'ask' | 'add' | 'skip' = 'ask') {
+  repeated.value = null
   uploading.value = true
   uploadSummary.value = null
   error.value = ''
   try {
     const before = rows.value?.row_total ?? 0
-    uploadSummary.value = await api.upload(id.value, file)
+    uploadSummary.value = await api.upload(id.value, file, again)
     onlyInvalid.value = false
     await loadTemplate()
-    await loadRows(Math.floor(before / PAGE_SIZE))
+    await loadRows(uploadSummary.value.imported ? Math.floor(before / PAGE_SIZE) : page.value)
   } catch (cause) {
-    error.value = errorText(cause)
+    const detail = cause instanceof ApiError ? cause.detail : undefined
+    if (detail?.reason === 'rows_repeated') {
+      const [found = 0, total = 0] = (detail.values as string[]).map(Number)
+      repeated.value = { file, rows: found, total }
+      void nextTick(() => repeatedDialog.value?.querySelector<HTMLButtonElement>('.primary')?.focus())
+    } else {
+      error.value = errorText(cause)
+    }
   } finally {
     uploading.value = false
   }
 }
+const repeatedDialog = ref<HTMLElement | null>(null)
 
-async function runCalc() {
-  calc.value = { open: true, loading: true, result: null, error: '' }
+let calcRequest = 0
+let latestCalc: Promise<boolean> = Promise.resolve(true)
+const runCalc = () => (latestCalc = calculate())
+/** Work the result out (again): the one shown stays until the new one is there, and only the latest counts. */
+async function calculate(): Promise<boolean> {
+  const mine = ++calcRequest
+  calc.value.open = true
+  calc.value.loading = true
+  calc.value.error = ''
   try {
-    calc.value.result = await api.calc(id.value)
+    let result = await api.calc(id.value, month.value)
+    if (month.value && mine === calcRequest && !result.months.some(item => item.month === month.value)) { // its rows are gone
+      month.value = null
+      result = await api.calc(id.value)
+    }
+    if (mine === calcRequest) calc.value.result = result
+    return true
   } catch (cause) {
-    calc.value.error = errorText(cause)
+    if (mine !== calcRequest) return false
+    if (month.value && cause instanceof ApiError && cause.detail?.reason === 'no_date_column') { month.value = null; return calculate() }
+    Object.assign(calc.value, { error: errorText(cause), result: null })
+    return false
   } finally {
-    calc.value.loading = false
+    if (mine === calcRequest) calc.value.loading = false
   }
+}
+function openCalc() {
+  calc.value.result = null
+  linking.value = false
+  void runCalc()
+}
+function chooseMonth(chosen: string | null) {
+  month.value = chosen
+  void runCalc()
+}
+/** What a unit costs, typed beside a product: from the month on the page, or always when it shows every month. */
+async function savePrice(propIds: string[], price: string | null): Promise<string | null> {
+  try {
+    await api.setPurchasePrice(propIds, price, month.value)
+  } catch (cause) {
+    return errorText(cause) // shown under the price
+  }
+  await runCalc()
+  await latestCalc // another price may have been typed meanwhile: its result has both
+  return null
+}
+function closeLinking(changed: boolean) {
+  linking.value = false
+  if (changed) void runCalc()
 }
 
 async function download(kind: 'export' | 'calc') {
   downloadOpen.value = false
   downloading.value = kind
   try {
-    await api.download(id.value, kind, locale.value, `${template.value?.name || 'sheet'}.xlsx`)
+    await api.download(id.value, kind, locale.value, `${template.value?.name || 'sheet'}.xlsx`, kind === 'calc' ? month.value : null)
   } catch (cause) {
     if (kind === 'calc' && calc.value.open) calc.value.error = errorText(cause)
     else error.value = errorText(cause)
@@ -249,13 +311,29 @@ const closeDownloads = (event: MouseEvent) => { if (!(event.target as HTMLElemen
 
 /* ---------------------------------------------------------------- settings */
 const settingsDialog = ref<HTMLElement | null>(null)
+let backToCalc = false // opened from the result: closing them shows it again
 function openSettings() {
   if (!template.value) return
+  backToCalc = calc.value.open
   calc.value.open = false
   void nextTick(() => settingsDialog.value?.querySelector<HTMLInputElement>('input')?.focus())
-  settings.value = { name: template.value.name, match_rules: template.value.match_rules.map(rule => ({ ...rule })), calc_settings: { ...template.value.calc_settings } }
+  settings.value = {
+    name: template.value.name, match_rules: template.value.match_rules.map(rule => ({ ...rule })),
+    calc_settings: { ...template.value.calc_settings, fees: [...template.value.calc_settings.fees] },
+  }
   settingsShowErrors.value = false
   settingsError.value = ''
+}
+
+function closeSettings() {
+  settings.value = null
+  if (backToCalc) void runCalc() // the merchant may have been changed: that is saved at once
+}
+/** Escape closes the settings only: not the merchants over them, nor the result that comes back under them. */
+function escapeSettings(event: KeyboardEvent) {
+  if (pickingMerchant.value) return
+  event.stopPropagation()
+  closeSettings()
 }
 
 async function saveSettings() {
@@ -268,7 +346,8 @@ async function saveSettings() {
   try {
     template.value = await api.updateTemplate(id.value, { name: settings.value.name.trim(), match_rules: settings.value.match_rules, calc_settings: settings.value.calc_settings })
     settings.value = null
-    notice.value = t('acSettingsSaved')
+    if (backToCalc) openCalc()
+    else notice.value = t('acSettingsSaved')
   } catch (cause) {
     settingsError.value = errorText(cause)
   } finally {
@@ -303,7 +382,13 @@ async function deleteTemplate() {
 
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 onMounted(() => {
-  void accountingAllowed().then(allowed => { if (allowed) void load() }) // others see AdminShell's "access restricted" card
+  void accountingAllowed().then(async allowed => { // others see AdminShell's "access restricted" card
+    if (!allowed) return
+    await load()
+    const added = fileToAdd.value
+    fileToAdd.value = null
+    if (added?.templateId === id.value && template.value) await upload(added.file)
+  })
   document.addEventListener('mousedown', closeDownloads)
   if (notice.value) noticeTimer = setTimeout(() => { notice.value = '' }, 6000)
 })
@@ -326,7 +411,7 @@ onBeforeUnmount(() => { document.removeEventListener('mousedown', closeDownloads
       <div v-if="template" class="sp-actions">
         <label class="ac-btn sp-upload" :class="{ busy: uploading }">
           <LoaderCircle v-if="uploading" class="ac-spin" :size="15" /><FileUp v-else :size="15" />{{ uploading ? t('acUploading') : t('acUpload') }}
-          <input type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" :disabled="uploading" :aria-label="t('acUpload')" @change="upload">
+          <input type="file" :accept="FILE_TYPES" :disabled="uploading" :aria-label="t('acUpload')" @change="chooseFile">
         </label>
         <button type="button" class="ac-btn" @click="openSettings"><Settings2 :size="15" />{{ t('acSettings') }}</button>
         <div class="sp-download">
@@ -340,7 +425,7 @@ onBeforeUnmount(() => { document.removeEventListener('mousedown', closeDownloads
           </div>
           </CollapseTransition>
         </div>
-        <button type="button" class="ac-btn primary sp-calc" :title="t('acCalcHint')" @click="runCalc"><Calculator :size="16" />{{ t('acCalc') }}</button>
+        <button type="button" class="ac-btn primary sp-calc" :title="t('acCalcHint')" @click="openCalc"><Calculator :size="16" />{{ t('acCalc') }}</button>
       </div>
     </div>
 
@@ -351,9 +436,10 @@ onBeforeUnmount(() => { document.removeEventListener('mousedown', closeDownloads
         <div>
           <strong>{{ t('acUploaded').replace('{count}', formatNumber(uploadSummary.imported)).replace('{name}', uploadSummary.filename) }}</strong>
           <ul>
+            <li v-if="uploadSummary.skipped">{{ fill('acUploadSkipped', { count: formatNumber(uploadSummary.skipped) }) }}</li>
             <li v-if="uploadSummary.invalid_rows" class="sp-bad">{{ t('acUploadInvalid').replace('{count}', formatNumber(uploadSummary.invalid_rows)) }}</li>
-            <li v-if="uploadSummary.missing_columns.length" :class="{ 'sp-bad': uploadSummary.missing_required.length }">{{ t('acUploadMissing').replace('{names}', uploadSummary.missing_columns.join('، ')) }}</li>
-            <li v-if="uploadSummary.extra_columns.length">{{ t('acUploadExtra').replace('{names}', uploadSummary.extra_columns.join('، ')) }}</li>
+            <li v-if="uploadSummary.missing_columns.length" :class="{ 'sp-bad': uploadSummary.missing_required.length }">{{ t('acUploadMissing').replace('{names}', nameList(uploadSummary.missing_columns)) }}</li>
+            <li v-if="uploadSummary.extra_columns.length">{{ t('acUploadExtra').replace('{names}', nameList(uploadSummary.extra_columns)) }}</li>
           </ul>
         </div>
         <button type="button" class="ac-icon-btn sp-dismiss" :aria-label="t('close')" @click="uploadSummary = null"><X :size="14" /></button>
@@ -400,17 +486,34 @@ onBeforeUnmount(() => { document.removeEventListener('mousedown', closeDownloads
       :loading="calc.loading"
       :error="calc.error"
       :downloading="downloading === 'calc'"
+      :save-price="savePrice"
       @close="calc.open = false"
       @download="download('calc')"
       @settings="openSettings"
       @problems="calc.open = false; onlyInvalid || toggleProblems()"
+      @month="chooseMonth"
+      @link="linking = true"
     />
+    <LinkSkuModal v-if="linking && calc.result" :template-id="id" :skus="calc.result.unlinked" @close="closeLinking" @refresh="runCalc" />
 
-    <div v-if="settings && template" class="ac-backdrop" @click.self="settings = null" @keydown.esc="!pickingMerchant && (settings = null)">
+    <div v-if="repeated" class="ac-backdrop" @click.self="repeated = null" @keydown.esc="repeated = null">
+      <section ref="repeatedDialog" class="ac-modal" role="alertdialog" aria-modal="true" aria-labelledby="sp-repeated-title" aria-describedby="sp-repeated-text">
+        <header><h2 id="sp-repeated-title">{{ t('acRepeatedTitle') }}</h2>
+          <button type="button" class="ac-icon-btn" :aria-label="t('close')" @click="repeated = null"><X :size="16" /></button></header>
+        <p id="sp-repeated-text" class="ac-modal-body sp-repeated">{{ fill(repeated.rows === repeated.total ? 'acRepeatedAll' : 'acRepeatedText', { repeated: formatNumber(repeated.rows), count: formatNumber(repeated.total), name: repeated.file.name }) }}</p>
+        <footer>
+          <button type="button" class="ac-btn" @click="upload(repeated.file, 'add')">{{ t('acRepeatedEvery') }}</button>
+          <button v-if="repeated.rows < repeated.total" type="button" class="ac-btn primary" @click="upload(repeated.file, 'skip')">{{ fill('acRepeatedNew', { count: formatNumber(repeated.total - repeated.rows) }) }}</button>
+          <button v-else type="button" class="ac-btn primary" @click="repeated = null">{{ t('acRepeatedNone') }}</button>
+        </footer>
+      </section>
+    </div>
+
+    <div v-if="settings && template" class="ac-backdrop" @click.self="closeSettings" @keydown.esc="escapeSettings">
       <section ref="settingsDialog" class="ac-modal wide" role="dialog" aria-modal="true" aria-labelledby="sp-settings-title">
         <header>
-          <div><h2 id="sp-settings-title">{{ t('acSettings') }}</h2><p>{{ t('acMatchingHint') }}</p></div>
-          <button type="button" class="ac-icon-btn" :aria-label="t('close')" @click="settings = null"><X :size="16" /></button>
+          <h2 id="sp-settings-title">{{ t('acSettings') }}</h2>
+          <button type="button" class="ac-icon-btn" :aria-label="t('close')" @click="closeSettings"><X :size="16" /></button>
         </header>
         <div class="ac-modal-body">
           <div class="sp-settings-top">
@@ -430,7 +533,7 @@ onBeforeUnmount(() => { document.removeEventListener('mousedown', closeDownloads
         </div>
         <footer>
           <button type="button" class="ac-btn danger sp-delete" @click="deleteTemplate"><Trash2 :size="15" />{{ t('acDeleteTemplate') }}</button>
-          <button type="button" class="ac-btn" @click="settings = null">{{ t('cancel') }}</button>
+          <button type="button" class="ac-btn" @click="closeSettings">{{ t('cancel') }}</button>
           <button type="button" class="ac-btn primary" :disabled="settingsBusy" @click="saveSettings"><LoaderCircle v-if="settingsBusy" class="ac-spin" :size="15" />{{ t('acApply') }}</button>
         </footer>
       </section>
@@ -472,6 +575,7 @@ onBeforeUnmount(() => { document.removeEventListener('mousedown', closeDownloads
 .sp-summary { justify-content: space-between; }
 .sp-summary ul { font-weight: 550; }
 .sp-bad { color: var(--danger); }
+.sp-repeated { margin: 0; line-height: 1.7; }
 .sp-empty { margin-top: -1px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--radius-md) var(--radius-md); background: var(--panel); }
 .sp-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; }
 .sp-pager { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; }

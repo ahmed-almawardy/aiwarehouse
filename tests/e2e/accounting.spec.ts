@@ -1,6 +1,7 @@
 /**
- * Accounting, end to end: a template read from a sample file and linked to a merchant (required), an upload whose bad
- * cells turn red, editing cells and columns in the sheet, Calc (profit or loss per product) and the downloads.
+ * Accounting, end to end: a template whose columns are picked from a sample file, linked to a merchant (required), an
+ * upload whose bad cells turn red, editing cells and columns in the sheet, Calc (profit or loss per product) and the
+ * downloads. A marketplace's own report: accounting-marketplace.spec.ts.
  */
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
@@ -56,7 +57,13 @@ test('a template is read from a sample file and must be linked to a merchant', a
 
   await page.getByLabel('Template name *').fill(templateName)
   await page.locator('.ac-file-btn input[type="file"]').setInputFiles(csv('Order Date,SKU,Qty,Unit Price,Fees,Last update\n2026-12-01,A,1,10,0,x\n', 'sample.csv'))
-  await expect(page.getByRole('status').filter({ hasText: '6 columns read from sample.csv.' })).toBeVisible()
+  // Its columns are offered with some of their values; the sample's rows are not wanted here.
+  const columns = page.getByRole('dialog', { name: 'Pick the columns' })
+  await expect(columns.getByRole('checkbox', { checked: true })).toHaveCount(7) // six columns, and "also add its rows"
+  await columns.getByRole('checkbox', { name: 'Also add its rows (1) when the template is saved' }).uncheck()
+  await columns.getByRole('button', { name: 'Add columns (6)' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Columns added from sample.csv: 6.' })).toBeVisible()
+  await expect(page.locator('.ac-pending')).toHaveCount(0)
   const rows = page.locator('.ac-col-row')
   await expect(rows).toHaveCount(6)
   // "...Date" becomes a date column with today as default; "Last update" stays text.
@@ -67,15 +74,19 @@ test('a template is read from a sample file and must be linked to a merchant', a
   await expect(rows.nth(1).getByRole('button', { name: 'Required' })).toHaveAttribute('aria-pressed', 'true')
   await expect(rows.nth(1).getByRole('button', { name: 'Nullable', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await rows.nth(1).getByRole('button', { name: 'Not nullable' }).click()
-  await rows.nth(2).getByLabel('Type').selectOption('integer')
-  await rows.nth(3).getByLabel('Type').selectOption('decimal')
+  // The sample's values told the types of the amounts.
+  await expect(rows.nth(2).getByLabel('Type')).toHaveValue('integer')
+  await expect(rows.nth(3).getByLabel('Type')).toHaveValue('decimal')
+  await expect(rows.nth(4).getByLabel('Type')).toHaveValue('decimal')
   await rows.nth(4).getByRole('button', { name: 'Optional' }).click()
-  // A first matching rule (the SKU column = this merchant's SKU) and the calculation columns were guessed.
+  // A first matching rule (the SKU column = a SKU we have) and the calculation columns were guessed.
   const matching = page.locator('[data-section="matching"]')
   await expect(matching.getByLabel('File column')).toHaveValue(/c\d+/)
   await expect(matching.getByLabel('File column').locator('option:checked')).toHaveText('B · SKU')
-  await expect(matching.getByLabel('Product detail')).toHaveValue('merchant_sku')
+  await expect(matching.getByLabel('Product detail')).toHaveValue('any_sku')
   await expect(page.getByLabel('Selling price / revenue *').locator('option:checked')).toHaveText('D · Unit Price')
+  await expect(page.locator('.ac-fees li')).toHaveText(['E · Fees'])
+  await expect(page.getByRole('button', { name: 'Always deducted' })).toHaveAttribute('aria-pressed', 'true')
 
   await page.getByRole('button', { name: 'Save template' }).click()
   const picker = page.getByRole('dialog', { name: 'Link a merchant to the template' })
@@ -141,7 +152,8 @@ test('an upload marks bad cells red; cells and columns are edited in the sheet; 
   await expect(row).toContainText('7,600.00')
   await expect(row).toContainText('5,000.00')
   await expect(row.locator('.ac-calc-profit')).toContainText('2,580.00')
-  await expect(panel.locator('.ac-calc-left')).toContainText('1 Match no product')
+  await expect(row.locator('.pp input')).toHaveValue('1000.00') // from Stock In
+  await expect(panel.locator('.cr-unlinked')).toContainText('SKUs not linked to a product: 1')
   const calcFile = page.waitForEvent('download')
   await panel.getByRole('button', { name: 'Calc result (.xlsx)' }).click()
   expect((await calcFile).suggestedFilename()).toBe(`${templateName} - Profit.xlsx`)
@@ -182,6 +194,10 @@ test('the sheet and its settings in Arabic; the merchant can be changed', async 
   await page.locator('.sp-upload input[type="file"]').setInputFiles({
     name: 'roundtrip.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer,
   })
+  // The same rows again: asked about, then added because the person says so.
+  const again = page.getByRole('alertdialog', { name: 'فيه صفوف موجودة في الشيت قبل كده' })
+  await expect(again).toContainText('كل صفوف roundtrip.xlsx (4) موجودة في الشيت قبل كده.')
+  await again.getByRole('button', { name: 'ضيف كل الصفوف' }).click()
   await expect(page.getByRole('status').filter({ hasText: 'اتضاف 4 صف من roundtrip.xlsx.' })).toBeVisible()
   await expect(page.locator('.sp-chip').filter({ hasText: '8 صف' })).toBeVisible()
   await expect(page.locator('td[aria-invalid="true"]')).toHaveCount(0)

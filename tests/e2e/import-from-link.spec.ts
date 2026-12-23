@@ -126,7 +126,7 @@ test('a store link opens Add product filled in; the product is created only when
   await expect(dialog.getByLabel('Category *')).toHaveValue('Storage Boxes')
   await dialog.getByRole('button', { name: 'Add product' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: productName, exact: true })).toBeVisible({ timeout: 30_000 }) // saved in the background, then listed
+  await expect(page.getByRole('button', { name: `View product details ${productName}`, exact: true })).toBeVisible({ timeout: 30_000 }) // saved in the background, then listed
 
   const products = await (await page.request.get(`${API}/api/v1/products?limit=20`)).json()
   const product = (products.items ?? products).find((item: { name: string }) => item.name === productName)

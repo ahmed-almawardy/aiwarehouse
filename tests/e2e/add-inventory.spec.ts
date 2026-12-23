@@ -805,6 +805,7 @@ test('photos (required) and videos (optional): many of each, a switcher, preview
 })
 
 test('optional product details survive add and edit, and subcategories follow the category', async ({ page }) => {
+  test.setTimeout(60_000) // an add, a reload and two edits with saves: ~20 s alone, more beside a busy worker
   const name = 'Finish ' + stamp
   const manufacturer = 'Workshop ' + stamp
   const subcategory = 'Cases ' + stamp
@@ -892,7 +893,8 @@ test('optional product details survive add and edit, and subcategories follow th
   await dialog.getByRole('tab', { name: 'Product', exact: true }).click()
   await dialog.getByLabel('Finish Type').fill('Polished')
   await dialog.getByRole('button', { name: 'Save changes' }).click()
-  await expect(page.getByRole('status').filter({ hasText: name + ' was updated.' })).toBeVisible()
+  // Saved in the background (the product, then the changed variant): the toast can take longer than 5 seconds under load.
+  await expect(page.getByRole('status').filter({ hasText: name + ' was updated.' })).toBeVisible({ timeout: 15_000 })
   await page.getByRole('button', { name: 'Edit product' }).click()
   await fold.click()
   await expect(dialog.getByLabel('Finish Type')).toHaveValue('Polished')

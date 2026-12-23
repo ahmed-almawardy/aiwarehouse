@@ -7,23 +7,20 @@ and the uploads they came from. Profit or loss per product is calculated from th
   from the file the row came from (so a required column is reported on that row); an empty string is an empty cell.
 * ``match_rules`` pair a file column with a product attribute (barcode, product name, merchant SKU …): a row belongs
   to the product that matches every rule. ``calc_settings`` say which columns hold the quantity, revenue, cost and
-  fees, and where the cost comes from (our Stock In prices or the file).
+  fees, where the cost comes from (our purchase prices or the file), and the commission and tax rates.
+* ``accounting_purchase_prices`` hold what a variant costs us when it is typed in Accounting; without one, Calc uses the
+  variant's Stock In prices.
 """
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from uuid import UUID as PyUUID, uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
 from app.models.entities import utcnow
-
-COLUMN_TYPES = ("string", "integer", "decimal", "date", "datetime", "boolean")
-MATCH_ATTRIBUTES = (
-    "merchant_sku", "any_sku", "barcode", "product_name", "brand", "product_description",
-    "variant_color", "variant_description", "product_id", "variant_id",
-)
 
 
 class AccountingTemplate(Base):
@@ -90,4 +87,17 @@ class AccountingRow(Base):
     position: Mapped[int] = mapped_column(Integer, nullable=False)
     cells: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class AccountingPurchasePrice(Base):
+    """The purchase price of one unit of a variant, typed in Accounting, from ``starts_on`` until its next one: a price
+    typed for a month never changes the profit of the months before it. ``price`` NULL: the Stock In prices again."""
+    __tablename__ = "accounting_purchase_prices"
+    __table_args__ = (CheckConstraint("price >= 0", name="ck_accounting_purchase_prices_nonnegative"),)
+
+    prop_id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("product_props.id", ondelete="CASCADE"), primary_key=True)
+    starts_on: Mapped[date] = mapped_column(Date, primary_key=True)
+    price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    updated_by: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)

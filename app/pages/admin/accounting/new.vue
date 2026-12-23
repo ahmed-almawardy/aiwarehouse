@@ -1,13 +1,15 @@
 <script setup lang="ts">
 /**
- * New accounting template: its columns (type, required/optional, nullable/not nullable, default), how rows match
- * products, and how Calc works. "Save template" checks everything, then asks for the merchant (required) and opens
- * the new template's sheet. The draft is auto-saved on this device.
+ * New accounting template: its columns (picked from a merchant's file, or added by hand; type, required/optional,
+ * nullable/not nullable, default), how rows match products, and how Calc works. "Save template" checks everything, then
+ * asks for the merchant (required) and opens the new template's sheet, which adds the rows of the file the columns were
+ * read from. The draft is auto-saved on this device (the file is not: after a refresh its rows are uploaded by hand).
  */
-import { computed, nextTick, reactive, ref } from 'vue'
-import { ArrowDown, ArrowLeft, ArrowUp, FileUp, LoaderCircle, Plus, Save, Trash2 } from '@lucide/vue'
+import { computed, nextTick, reactive, ref, shallowRef } from 'vue'
+import { ArrowDown, ArrowLeft, ArrowUp, FileUp, LoaderCircle, Plus, Save, Trash2, X } from '@lucide/vue'
 import AdminShell from '../../../components/AdminShell.vue'
 import AccountingRulesEditor from '../../../components/accounting/AccountingRulesEditor.vue'
+import ColumnPickerModal from '../../../components/accounting/ColumnPickerModal.vue'
 import MerchantPickerModal from '../../../components/accounting/MerchantPickerModal.vue'
 import { useAccountingApi } from '../../../composables/useAccountingApi'
 import { useAppPreferences } from '../../../composables/useAppPreferences'
@@ -15,21 +17,25 @@ import { useAutosave } from '../../../composables/useAutosave'
 import { ACCOUNTING_REASON_KEYS } from '../../../i18n/accounting'
 import { ApiError } from '../../../utils/apiError'
 import {
-  COLUMN_TYPES, DEFAULT_NOW, DEFAULT_TODAY, columnLetter, templatePayload, draftProblems, emptyDraft, guessRoles, isTemplateDraft, newColumn,
-  renameColumn, type ColumnType, type DraftColumn, type MatchAttribute,
+  COLUMN_TYPES, DEFAULT_NOW, DEFAULT_TODAY, FILE_TYPES, applyGuess, columnLetter, templatePayload, draftProblems, emptyDraft, forgetColumn, guessRoles, guessRule,
+  newColumn, renameColumn, restoredDraft, type ColumnType, type DraftColumn, type FileColumn,
 } from '../../../utils/accounting'
 
 useSeoMeta({ title: 'New accounting template · AI Warehouse', description: 'Create an accounting template.' })
 
 const api = useAccountingApi()
-const { t } = useAppPreferences()
+const { t, intlLocale } = useAppPreferences()
 const createdNotice = useState<string>('accounting.notice', () => '')
+/** The file whose rows the new template's sheet adds when it opens (pages/admin/accounting/[id].vue). */
+const fileToAdd = useState<{ templateId: string; file: File } | null>('accounting.fileToAdd', () => null)
 const draft = reactive(emptyDraft())
 const showErrors = ref(false)
 const serverErrors = reactive<Record<string, string>>({})
 const reading = ref(false)
 const readNotice = ref('')
 const readError = ref('')
+const found = ref<{ file: File; columns: FileColumn[]; rows: number } | null>(null)
+const pending = shallowRef<{ file: File; rows: number } | null>(null)
 const picking = ref(false)
 const saving = ref(false)
 const saveError = ref('')
@@ -37,10 +43,11 @@ const confirmDiscard = ref(false)
 const form = ref<HTMLElement | null>(null)
 const nudging = ref(false)
 
-const autosave = useAutosave('accounting.newTemplate', () => draft, saved => { if (isTemplateDraft(saved)) Object.assign(draft, saved) })
+const autosave = useAutosave('accounting.newTemplate', () => draft, saved => { Object.assign(draft, restoredDraft(saved)) })
 
 const problems = computed<Record<string, string>>(() => ({ ...(showErrors.value ? draftProblems(draft) : {}), ...serverErrors }))
 const columnOptions = computed(() => draft.columns.map((column, index) => ({ key: column.key, label: `${columnLetter(index)} · ${column.name.trim() || '—'}` })))
+const number = (value: number) => value.toLocaleString(intlLocale.value)
 const problem = (key: string) => (problems.value[key] ? t(problems.value[key]!) : '')
 
 /* ---------------------------------------------------------------- columns */
@@ -72,12 +79,10 @@ function move(index: number, step: number) {
 }
 function removeColumn(index: number) {
   const [column] = draft.columns.splice(index, 1)
-  if (!column) return
-  draft.match_rules = draft.match_rules.filter(rule => rule.column !== column.key)
-  for (const role of ['quantity', 'revenue', 'cost', 'fees', 'date'] as const) if (draft.calc_settings[role] === column.key) draft.calc_settings[role] = null
+  if (column) forgetColumn(draft, column.key)
 }
 
-/** A sample file's header row becomes the columns (types from their names); roles and a first rule are guessed. */
+/** A file's columns are shown to pick from (its header is found under a report's notes). */
 async function readColumns(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -86,31 +91,28 @@ async function readColumns(event: Event) {
   reading.value = true
   readError.value = readNotice.value = ''
   try {
-    const { columns } = await api.columnsFromFile(file)
-    const existing = new Set(draft.columns.map(column => column.name.trim().toLowerCase()))
-    for (const item of columns) {
-      if (existing.has(item.name.trim().toLowerCase())) continue
-      draft.columns.push({ ...newColumn(draft, item.name), data_type: item.data_type, default_value: item.default_value })
-    }
-    const guessed = guessRoles(draft.columns)
-    for (const [role, key] of Object.entries(guessed)) {
-      const field = role as keyof typeof guessed
-      if (key && !draft.calc_settings[field]) (draft.calc_settings as unknown as Record<string, string>)[field] = key
-    }
-    if (!draft.match_rules.length) {
-      const pick = (pattern: RegExp, attribute: MatchAttribute) => {
-        const column = draft.columns.find(item => pattern.test(item.name.toLowerCase()))
-        return column ? { column: column.key, attribute } : null
-      }
-      const rule = pick(/sku/, 'merchant_sku') ?? pick(/barcode|ean|upc|باركود/, 'barcode') ?? pick(/product|item|name|المنتج|الصنف/, 'product_name')
-      if (rule) draft.match_rules = [rule]
-    }
-    readNotice.value = t('acColumnsRead').replace('{count}', String(columns.length)).replace('{name}', file.name)
+    found.value = { file, ...await api.columnsFromFile(file) }
   } catch (cause) {
     readError.value = errorText(cause)
   } finally {
     reading.value = false
   }
+}
+
+/** The picked columns are added; what each is for (sales, fees, SKU …) is guessed from its name and amounts. */
+function addPicked(columns: FileColumn[], withRows: boolean) {
+  const file = found.value!.file
+  const negative = new Set<string>()
+  for (const item of columns) {
+    const column = { ...newColumn(draft, item.name), data_type: item.data_type, default_value: item.default_value, typeChosen: true } // its values told the type
+    if (item.negative) negative.add(column.key)
+    draft.columns.push(column)
+  }
+  draft.calc_settings = applyGuess(draft.calc_settings, guessRoles(draft.columns.map(column => ({ ...column, negative: negative.has(column.key) }))))
+  if (!draft.match_rules.length) draft.match_rules = [guessRule(draft.columns)].filter(rule => rule !== null)
+  if (withRows) pending.value = { file, rows: found.value!.rows }
+  readNotice.value = t('acColumnsRead').replace('{count}', number(columns.length)).replace('{name}', file.name)
+  found.value = null
 }
 
 /* ---------------------------------------------------------------- save */
@@ -148,6 +150,7 @@ async function create(merchantId: string) {
     const template = await api.createTemplate(templatePayload(draft, merchantId))
     await autosave.clear()
     createdNotice.value = t('acTemplateCreated').replace('{name}', template.name)
+    fileToAdd.value = pending.value && { templateId: template.id, file: pending.value.file }
     await navigateTo(`/admin/accounting/${template.id}`)
   } catch (cause) {
     const reason = cause instanceof ApiError ? String(cause.detail?.reason ?? '') : ''
@@ -168,6 +171,8 @@ async function create(merchantId: string) {
 async function discard() {
   if (!confirmDiscard.value) { confirmDiscard.value = true; return }
   Object.assign(draft, emptyDraft())
+  pending.value = null
+  readNotice.value = ''
   showErrors.value = false
   confirmDiscard.value = false
   for (const key of Object.keys(serverErrors)) delete serverErrors[key]
@@ -188,18 +193,20 @@ async function discard() {
         </label>
       </section>
 
-      <section class="ac-card">
+      <section class="ac-card ac-columns">
         <div class="ac-card-head">
           <div><h2>{{ t('acColumns') }}</h2><p>{{ t('acColumnsHint') }}</p></div>
           <div class="ac-card-actions">
             <label class="ac-btn small ac-file-btn" :title="t('acReadFromFileHint')">
               <LoaderCircle v-if="reading" class="ac-spin" :size="15" /><FileUp v-else :size="15" />{{ t('acReadFromFile') }}
-              <input type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" :disabled="reading" @change="readColumns">
+              <input type="file" :accept="FILE_TYPES" :disabled="reading" @change="readColumns">
             </label>
             <button type="button" class="ac-btn small" @click="addColumn"><Plus :size="15" />{{ t('acAddColumn') }}</button>
           </div>
         </div>
         <Transition name="notice-fade"><p v-if="readNotice" class="ac-notice" role="status">{{ readNotice }}</p></Transition>
+        <p v-if="pending" class="ac-pending"><FileUp :size="15" /><span>{{ t('acPendingRows').replace('{count}', number(pending.rows)).replace('{name}', pending.file.name) }}</span>
+          <button type="button" class="ac-btn small" @click="pending = null"><X :size="13" />{{ t('acPendingRowsCancel') }}</button></p>
         <p v-if="readError" class="ac-alert" role="alert">{{ readError }}</p>
 
         <div v-if="draft.columns.length" class="ac-col-head" aria-hidden="true">
@@ -257,6 +264,7 @@ async function discard() {
       </div>
     </form>
 
+    <ColumnPickerModal v-if="found" :name="found.file.name" :columns="found.columns" :rows="found.rows" :existing="draft.columns.map(column => column.name)" @close="found = null" @confirm="addPicked" />
     <MerchantPickerModal v-if="picking" :busy="saving" :error="saveError" @close="picking = false" @confirm="create" />
   </AdminShell>
 </template>
@@ -268,6 +276,9 @@ async function discard() {
 .ac-name { max-width: 520px; }
 .ac-file-btn { position: relative; overflow: hidden; }
 .ac-file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.ac-pending { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 0 14px; padding: 8px 14px; border: 1px dashed var(--line-strong); border-radius: var(--radius-md); font-size: 13px; font-weight: 600; }
+.ac-pending svg { flex: none; color: var(--accent-text); }
+.ac-pending .ac-btn { margin-inline-start: auto; }
 /* Fixed widths for the two-way choices, so the header lines up with every row (in both languages). */
 .ac-col-head, .ac-col-row { display: grid; grid-template-columns: 34px minmax(160px, 1.4fr) minmax(130px, .9fr) 176px 196px minmax(140px, .9fr) 116px; gap: 10px; align-items: start; }
 .ac-col-row .ac-seg { width: 100%; }
@@ -279,7 +290,7 @@ async function discard() {
 .ac-col-letter { min-height: 40px; display: grid; place-items: center; border-radius: var(--radius-sm); background: var(--panel); color: var(--muted); font-size: 12px; font-weight: 800; }
 .ac-col-row .ac-seg { min-height: 40px; align-items: center; }
 .ac-default { display: grid; gap: 6px; }
-.ac-default select, .ac-default input { min-height: 40px; padding: 0 10px; border-radius: var(--radius-sm); font: inherit; font-size: 13px; }
+.ac-default select, .ac-default input { min-height: 40px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; font-size: 13px; }
 .ac-col-actions { display: flex; gap: 4px; min-height: 40px; align-items: center; }
 .ac-mobile-label { display: none; }
 .ac-cols-empty { padding: 26px 10px; }
@@ -287,7 +298,9 @@ async function discard() {
 .ac-footer .ac-error { margin-inline-end: auto; }
 .nudge [aria-invalid='true'], .nudge [data-invalid='true'] { animation: motion-nudge .34s var(--ease-out); }
 html[dir='rtl'] .flip-rtl { transform: scaleX(-1); }
-@media (max-width: 1100px) {
+/* By the room the card really has (the menu beside it can be open or folded): stacked before a row runs off the page. */
+.ac-columns { container: ac-columns / inline-size; }
+@container ac-columns (max-width: 1035px) {
   .ac-col-head { display: none; }
   .ac-col-row { grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr); }
   .ac-col-row > :nth-child(n+4) { grid-column: 2 / -1; }
@@ -296,7 +309,7 @@ html[dir='rtl'] .flip-rtl { transform: scaleX(-1); }
   .ac-col-row .ac-seg { min-width: 0; }
   .ac-col-row .ac-seg button { min-width: 0; padding-block: 4px; white-space: normal; line-height: 1.25; }
 }
-@media (max-width: 560px) {
+@container ac-columns (max-width: 460px) {
   /* Phones: each setting of a column on its own line, beside the column's letter. */
   .ac-col-row { grid-template-columns: 34px minmax(0, 1fr); }
   .ac-col-row > :nth-child(n+2) { grid-column: 2; }

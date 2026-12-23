@@ -218,7 +218,8 @@ class Product(Base):
     __table_args__ = (
         ForeignKeyConstraint(["subcategory_id", "category"], ["subcategories.id", "subcategories.category"],
                              name="fk_products_subcategory"),
-        *(CheckConstraint(f"({k} IS NULL AND {k}_unit IS NULL) OR ({k} > 0 AND {k} IS NOT NULL AND {k}_unit IS NOT NULL AND btrim({k}_unit) <> '')", name=f"ck_{k}_pair")
+        # trim(): the same as PostgreSQL's btrim() here, and known to every database the tests build the schema in.
+        *(CheckConstraint(f"({k} IS NULL AND {k}_unit IS NULL) OR ({k} > 0 AND {k} IS NOT NULL AND {k}_unit IS NOT NULL AND trim({k}_unit) <> '')", name=f"ck_{k}_pair")
           for k in ('product_length', 'product_width', 'product_height', 'product_weight', 'packaging_length', 'packaging_width', 'packaging_height', 'packaging_weight')),
         CheckConstraint("units_per_carton > 0", name="ck_units_per_carton"),
         # Product lists are ordered newest first (created_at DESC, id DESC).

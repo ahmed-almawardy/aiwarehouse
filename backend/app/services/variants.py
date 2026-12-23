@@ -1,7 +1,7 @@
 """The Products page: one row per variant (not per stock row, unlike the withdrawals ledger).
 
 Each row shows the variant's photo, its product and color, price (its newest stock row's unit price; 0 without one or when the quantity is 0), quantity, when it was added and who added it.
-The average price is the mean unit price of the units in stock (services/stock_pricing.py) (services/stock_pricing.py).
+The average price is the mean unit price of the units in stock (services/stock_pricing.py).
 """
 from __future__ import annotations
 
@@ -24,7 +24,8 @@ from app.services.product_aggregates import serialize_merchant_skus
 from app.services.stock_pricing import newest_stock_prices, variant_averages
 
 
-def _conditions(search: str | None, stock_status: str | None) -> list:
+def search_conditions(search: str | None, stock_status: str | None = None) -> list:
+    """What a variant search looks in: names, brand, colour, SKUs and barcodes; stock_status: in_stock or sold_out."""
     conditions = []
     if search and search.strip():
         term = f"%{search.strip()}%"
@@ -48,7 +49,7 @@ async def list_variants(
     """Variants newest first. ``with_total=False`` fetches one extra row instead of counting (read-only accounts).
     ``with_stock`` (Admin / Dev, for Reports & tools): each row also has its units not held by a merchant
     (``unassigned_quantity``) and its merchant SKUs."""
-    conditions = _conditions(search, stock_status)
+    conditions = search_conditions(search, stock_status)
     options = [selectinload(ProductProp.barcodes)]
     if with_stock:
         options += [selectinload(ProductProp.merchant_stocks),

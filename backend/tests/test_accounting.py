@@ -141,7 +141,7 @@ async def test_columns_can_be_read_from_a_sample_file(world):
     response = await world.client.post("/api/v1/accounting/columns/from-file", files={"file": ("sample.csv", sample.encode(), "text/csv")})
     assert response.status_code == 200
     assert [(c["name"], c["data_type"], c["default_value"]) for c in response.json()["columns"]] == [
-        ("Order Date", "date", "today"), ("SKU", "string", None), ("created_datetime", "datetime", "now"), ("Qty", "string", None)]
+        ("Order Date", "date", "today"), ("SKU", "string", None), ("created_datetime", "datetime", "now"), ("Qty", "integer", None)]
     bad = await world.client.post("/api/v1/accounting/columns/from-file", files={"file": ("sample.pdf", b"%PDF", "application/pdf")})
     assert bad.status_code == 422 and bad.json()["detail"]["reason"] == "file_type"
 
@@ -257,7 +257,8 @@ async def test_calc_takes_cost_from_stock_in_oldest_first(world):
     assert Decimal(item["cost"]) == (cost + refund).quantize(Decimal("0.01"))
     assert Decimal(item["profit"]) == (revenue - cost - refund - 50).quantize(Decimal("0.01"))
     assert result["totals"]["rows_used"] == 4 and result["totals"]["profit"] == item["profit"]
-    assert result["excluded"] | {"rows": None} == {"invalid_rows": 1, "unmatched_rows": 1, "ambiguous_rows": 0, "other_rows": 0, "total": 2, "rows": None}
+    assert result["excluded"] | {"rows": None} == {"invalid_rows": 1, "unmatched_rows": 1, "empty_rows": 0, "ambiguous_rows": 0, "undated_rows": 0,
+                                                   "other_rows": 0, "total": 2, "rows": None}
     assert {(row["number"], row["reason"]) for row in result["excluded"]["rows"]} == {(3, "unmatched"), (4, "invalid_row")}
 
     # Calc never touches stock
@@ -320,7 +321,7 @@ async def test_downloads_are_excel_files_and_never_formulas(world):
     calc = await world.client.get(f"/api/v1/accounting/templates/{template['id']}/calc.xlsx", params={"lang": "ar"})
     assert calc.status_code == 200
     names = load_workbook(io.BytesIO(calc.content)).sheetnames
-    assert names == ["الملخص", "الربح لكل منتج", "صفوف متحسبتش"]
+    assert names == ["الملخص", "الربح لكل منتج", "لكل SKU", "صفوف متحسبتش"]
 
 
 @needs_db

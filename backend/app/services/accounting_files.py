@@ -4,6 +4,9 @@ Every cell becomes text: Excel dates as 2026-12-10, date-times as 2026-12-10 14:
 Downloads write typed values (numbers, dates) for valid cells, and text for the rest; text is never written as a
 formula, so a cell like "=HYPERLINK(...)" from an uploaded file stays plain text.
 
+Reports can start with notes above their header (Amazon's transactions report has eight lines of them): they are
+skipped, see header_row in the kernel.
+
 The per-cell work is in the compiled kernel (app/speedups/accounting.py): .xlsx sheets are read by scanning their XML
 (openpyxl locates the parts and reads any file the scan does not handle), and downloads are written as SpreadsheetML
 directly, without building a cell object per value.
@@ -13,7 +16,10 @@ from __future__ import annotations
 import csv
 import io
 import zipfile
+from collections import Counter
 from datetime import datetime, timezone
+from decimal import Decimal
+from itertools import islice
 
 from openpyxl import load_workbook
 from openpyxl.packaging.manifest import Manifest
@@ -30,6 +36,7 @@ from app.speedups import accounting as kernel
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_ROWS = 50_000
+_READ_ROWS = MAX_ROWS + 1 + kernel.HEADER_WINDOW  # the rows, their header and the notes above it: enough to tell a file is too long
 MAX_COLUMNS = 200
 MAX_XML_BYTES = 256 * 1024 * 1024  # a larger sheet part is streamed by openpyxl instead of read at once
 _XLSX_MAGIC = b"PK\x03\x04"
@@ -59,13 +66,27 @@ def _decode(data: bytes) -> str:
     return data.decode("latin-1")
 
 
+def _csv_rows(text: str, delimiter: str):
+    return csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, skipinitialspace=True)
+
+
+def _delimiter(text: str) -> str:
+    """The separator of a CSV file: the one that splits most of its first lines into the same number of columns (the
+    quotes are always the standard ones, so a title like 12"" Stand, foldable never moves the columns after it)."""
+    best, best_score = ",", 0
+    for delimiter in ",;\t|":
+        for width, count in Counter(len(row) for row in islice(_csv_rows(text[:65536], delimiter), 200)).items():
+            if (width - 1) * count > best_score:
+                best, best_score = delimiter, (width - 1) * count
+    return best
+
+
 def _read_csv(data: bytes) -> list[list]:
     text = _decode(data)
     try:
-        dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t|")
-    except csv.Error:
-        dialect = csv.excel
-    return list(csv.reader(io.StringIO(text), dialect))
+        return list(_csv_rows(text, _delimiter(text)))
+    except csv.Error as exc:
+        raise _file_error("This file could not be read. Save it as .xlsx or .csv and try again.", "file_unreadable") from exc
 
 
 def _xml_part(archive: zipfile.ZipFile, path: str) -> str:
@@ -99,7 +120,7 @@ def _scan_xlsx(data: bytes) -> list[list]:
         if "xl/styles.xml" in files:
             stylesheet = Stylesheet.from_tree(fromstring(archive.read("xl/styles.xml")))
             date_styles, timedelta_styles = frozenset(stylesheet.date_formats), frozenset(stylesheet.timedelta_formats)
-        return kernel.xlsx_sheet_rows(_xml_part(archive, sheet_path), shared, date_styles, timedelta_styles, None, MAX_ROWS + 1)
+        return kernel.xlsx_sheet_rows(_xml_part(archive, sheet_path), shared, date_styles, timedelta_styles, None, _READ_ROWS)
 
 
 def _openpyxl_rows(data: bytes) -> list[list]:
@@ -113,7 +134,7 @@ def _openpyxl_rows(data: bytes) -> list[list]:
         rows = []
         for row in sheet.iter_rows(values_only=True):
             rows.append(list(row))
-            if len(rows) > MAX_ROWS + 1:
+            if len(rows) > _READ_ROWS:
                 break
         return rows
     finally:
@@ -128,18 +149,19 @@ def _read_xlsx(data: bytes) -> tuple[list[list], bool]:
         return _openpyxl_rows(data), False
 
 
-def read_table(filename: str, data: bytes) -> tuple[list[str], list[list[str | None]]]:
-    """Header names and data rows (text cells) of an uploaded .csv or .xlsx file; its first non-empty row is the header."""
+def read_table(filename: str, data: bytes, names=()) -> tuple[list[str], list[list[str | None]]]:
+    """Header names and data rows (text cells) of an uploaded .csv, .txt, .tsv or .xlsx file. The header is its first row
+    that is not empty, or the first one under a report's notes. names: the column names the sheet knows, to find it by them."""
     if len(data) > MAX_FILE_BYTES:
         raise _file_error("The file is larger than 10 MB.", "file_too_large")
     name = (filename or "").casefold()
     if name.endswith(".xlsx") or data[:4] == _XLSX_MAGIC:
         raw_rows, as_text = _read_xlsx(data)
-    elif name.endswith((".csv", ".txt")):
+    elif name.endswith((".csv", ".txt", ".tsv")):
         raw_rows, as_text = _read_csv(data), False
     else:
         raise _file_error("Upload an .xlsx or .csv file.", "file_type")
-    header, body, width = kernel.shape_rows(raw_rows, as_text)
+    header, body, width = kernel.shape_rows(raw_rows, as_text, frozenset(kernel.name_key(known) for known in names))
     if header is None:
         raise _file_error("The file has no rows.", "file_empty")
     if width > MAX_COLUMNS:
@@ -155,8 +177,9 @@ _MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _PACKAGE_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
 _XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
-# Cell styles (cellXfs order): 0 plain, 1 header (bold, grey), 2 problem (red fill), 3 date, 4 date and time, 5 bold, 6 loss (red bold)
-HEADER, PROBLEM, DATE, DATETIME, BOLD, LOSS = 1, 2, 3, 4, 5, 6
+# Cell styles (cellXfs order): 0 plain, 1 header (bold, grey), 2 problem (red fill), 3 date, 4 date and time, 5 bold,
+# 6 money (1,234.50), 7 money in bold, 8 a loss (money, red and bold), 9 percentage, 10 percentage in bold
+HEADER, PROBLEM, DATE, DATETIME, BOLD, MONEY, MONEY_BOLD, LOSS, PERCENT, PERCENT_BOLD = range(1, 11)
 _STYLES = (
     _XML + f'<styleSheet xmlns="{_MAIN}">'
     '<numFmts count="2"><numFmt numFmtId="164" formatCode="yyyy-mm-dd"/><numFmt numFmtId="165" formatCode="yyyy-mm-dd hh:mm:ss"/></numFmts>'
@@ -168,13 +191,17 @@ _STYLES = (
     '<fill><patternFill patternType="solid"><fgColor rgb="00FDE2E1"/><bgColor indexed="64"/></patternFill></fill></fills>'
     '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
     '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-    '<cellXfs count="7"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+    '<cellXfs count="11"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
     '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>'
     '<xf numFmtId="0" fontId="0" fillId="3" borderId="0" xfId="0" applyFill="1"/>'
     '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
     '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
     '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
-    '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>'
+    '<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+    '<xf numFmtId="4" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>'
+    '<xf numFmtId="4" fontId="2" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>'
+    '<xf numFmtId="10" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+    '<xf numFmtId="10" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/></cellXfs>'
     '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'
 )
 _UNSAFE_TITLE = str.maketrans("[]:*?/\\", "       ")
@@ -282,30 +309,91 @@ def sheet_workbook(template_name: str, columns, rows, problem_labels: dict[str, 
     return book.save()
 
 
+# The columns of the result, in the order of the monthly sheet it replaces: what was sold, for how much, what it cost,
+# the fees, and what is left after them, the commission and the tax. kind: how the number is written.
+_CALC_COLUMNS = (
+    ("units", "plain", 11), ("revenue", "money", 14), ("unit_cost", "money", 16), ("cost", "money", 16), ("fees", "money", 14),
+    ("net_sales", "money", 14), ("commission", "money", 14), ("tax", "money", 14), ("net_after", "money", 18), ("profit", "money", 14),
+    ("profit_rate", "percent", 14), ("margin", "percent", 12), ("estimated_units", "plain", 14),
+)
+
+
+def _amount_cells(entry: dict, bold: bool = False) -> list[tuple]:
+    """The amounts of a product, a variant or the totals as (value, style) cells; a loss is red."""
+    cells = []
+    for key, kind, _ in _CALC_COLUMNS:
+        value = entry[key]
+        if kind == "plain" or value is None:
+            cells.append((value, BOLD if bold else 0))
+        elif kind == "percent":
+            cells.append((Decimal(value) / 100, PERCENT_BOLD if bold else PERCENT))
+        else:
+            cells.append((Decimal(value), LOSS if key == "profit" and Decimal(value) < 0 else MONEY_BOLD if bold else MONEY))
+    return cells
+
+
+def _add_table(book: _Book, title: str, header: list[str], rows: list[list], widths) -> None:
+    cells = [[(name, HEADER) for name in header], *rows]
+    book.add(title, kernel.rows_xml(cells, 1), row_count=len(cells), column_count=len(header), freeze=True, widths=widths)
+
+
 def calc_workbook(result: dict, labels: dict[str, str], right_to_left: bool = False) -> bytes:
-    """The Calc result as an .xlsx file: a summary, profit or loss per product, and the rows left out."""
+    """The Calc result as an .xlsx file: a summary, what each product made (one row per product, like the monthly
+    sheet, with the totals under them), the same for every SKU, the SKUs no product has, and the rows left out."""
     book = _Book(right_to_left)
-    totals = result["totals"]
-    summary = [[(labels[key], BOLD), (str(result[key]), 0)] for key in ("template", "merchant", "cost_source", "generated_at")]
-    summary.append([])
-    for key in ("rows_used", "units", "revenue", "cost", "fees", "profit", "margin"):
-        value = float(totals[key]) if totals[key] is not None else None
-        summary.append([(labels[key], BOLD), (value, LOSS if key == "profit" and value < 0 else 0)])
-    summary.append([])
-    summary += [[(labels[key], BOLD), (result["excluded"][key], 0)] for key in ("invalid_rows", "unmatched_rows", "ambiguous_rows")]
-    book.add(labels["summary"], kernel.rows_xml(summary, 1), row_count=len(summary), column_count=2, widths=(34, 22))
+    totals, month = result["totals"], result["month"] or labels["all_months"]
+    rates = {"commission": result["commission_rate"], "tax": result["tax_rate"]}
+    names = {key: f"{labels[key]} ({rates[key]:g}%)" if rates.get(key) else labels[key] for key, _, _ in _CALC_COLUMNS}
 
-    keys = ("product", "brand", "variants", "rows", "units", "revenue", "cost", "fees", "profit", "margin", "estimated_units")
-    products = [[(labels[key], HEADER) for key in keys]]
-    for item in result["products"]:
-        values = [item["name"], item["brand"] or "", ", ".join(item["variants"]), item["rows"], item["units"],
-                  float(item["revenue"]), float(item["cost"]), float(item["fees"]), float(item["profit"]),
-                  float(item["margin"]) if item["margin"] is not None else None, item["estimated_units"]]
-        products.append([(value, LOSS if key == "profit" and value < 0 else 0) for key, value in zip(keys, values)])
-    book.add(labels["by_product"], kernel.rows_xml(products, 1), row_count=len(products), column_count=len(keys), freeze=True,
-             widths=(34, 18, 26, 8, 10, 14, 14, 12, 14, 10, 14))
+    def money(name: str, value: str, bold: bool = False) -> list[tuple]:
+        return [(name, BOLD if bold else 0), (Decimal(value), MONEY_BOLD if bold else MONEY)]
 
-    excluded = [[(labels["row"], HEADER), (labels["reason"], HEADER)]]
-    excluded += [[(item["number"], 0), (labels.get(item["reason"], item["reason"]), 0)] for item in result["excluded"]["rows"]]
-    book.add(labels["excluded"], kernel.rows_xml(excluded, 1), row_count=len(excluded), column_count=2, widths=(10, 60))
+    def profit(name: str, value: str) -> list[tuple]:
+        return [(name, BOLD), (Decimal(value), LOSS if Decimal(value) < 0 else MONEY_BOLD)]
+
+    def share(key: str) -> list[tuple]:
+        return [(labels[key], BOLD), (Decimal(totals[key]) / 100 if totals[key] is not None else None, PERCENT)]
+
+    summary = [
+        [(labels["template"], BOLD), (result["template"], 0)], [(labels["merchant"], BOLD), (result["merchant"], 0)],
+        [(labels["month"], BOLD), (month, 0)], [(labels["cost_source"], BOLD), (result["cost_source"], 0)],
+        [(labels["generated_at"], BOLD), (kernel.parse_datetime(result["generated_at"]).replace(microsecond=0), DATETIME)], [],  # local time
+        [(labels["rows_used"], BOLD), (totals["rows_used"], 0)], [(labels["units"], BOLD), (totals["units"], 0)],
+        money(labels["revenue"], totals["revenue"], True),
+        *(money(f"  {item['name']}", item["amount"]) for item in result["fee_columns"]),
+        *(money(names[key], totals[key], True) for key in ("fees", "net_sales", "commission", "tax", "net_after", "cost")),
+        profit(labels["profit"], totals["profit"]), share("profit_rate"), share("margin"), [],
+    ]
+    if result["charges"]:
+        summary += [*(money(f"  {item['label'] or labels['no_label']}", item["amount"]) for item in result["charges"]),
+                    money(labels["charges"], result["charges_total"], True), profit(labels["profit_after_charges"], result["profit_after_charges"]), []]
+    if result["file_total"]:
+        summary += [money(labels["file_total"].format(name=result["file_total"]["name"]), result["file_total"]["amount"]),
+                    money(labels["file_difference"], result["file_total"]["difference"])]
+    if result["transfers"]["rows"]:
+        summary.append(money(labels["transfers"], result["transfers"]["amount"]))
+    summary += [[(labels[key], 0), (result["excluded"][key], 0)]
+                for key in ("invalid_rows", "unmatched_rows", "empty_rows", "ambiguous_rows", "undated_rows", "other_rows")]
+    book.add(labels["summary"], kernel.rows_xml(summary, 1), row_count=len(summary), column_count=2, widths=(44, 26))
+
+    amounts, widths = [names[key] for key, _, _ in _CALC_COLUMNS], [width for _, _, width in _CALC_COLUMNS]
+    products = [[(month, 0), (_name(item, right_to_left), 0), (item["category"] or "", 0), (", ".join(item["skus"]), 0), *_amount_cells(item)]
+                for item in result["products"]]
+    if products:
+        products.append([(labels["total"], BOLD), ("", 0), ("", 0), ("", 0), *_amount_cells({**totals, "unit_cost": None}, True)])
+    _add_table(book, labels["by_product"], [labels["month"], labels["product"], labels["category"], labels["skus"], *amounts], products,
+               (12, 40, 20, 34, *widths))
+    lines = [[(_name(item, right_to_left), 0), (line["variant"], 0), (", ".join(line["skus"]), 0), *_amount_cells(line)]
+             for item in result["products"] for line in item["lines"]]
+    _add_table(book, labels["by_sku"], [labels["product"], labels["variant"], labels["skus"], *amounts], lines, (40, 26, 34, *widths))
+    if result["unlinked"]:
+        _add_table(book, labels["unlinked"], [labels[key] for key in ("skus", "label", "rows", "units", "revenue", "fees", "net_sales")], [
+            [(item["sku"], 0), (item["label"], 0), (item["rows"], 0), (item["units"], 0), *((Decimal(item[key]), MONEY) for key in ("revenue", "fees", "net_sales"))]
+            for item in result["unlinked"]], (30, 50, 8, 10, 14, 14, 14))
+    _add_table(book, labels["excluded"], [labels["row"], labels["reason"]],
+               [[(item["number"], 0), (labels.get(item["reason"], item["reason"]), 0)] for item in result["excluded"]["rows"]], (10, 60))
     return book.save()
+
+
+def _name(item: dict, arabic: bool) -> str:
+    return item["name_ar"] or item["name"] if arabic else item["name"]

@@ -2,13 +2,15 @@
 .ac-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 16px; }
 .ac-search { flex: 1 1 260px; display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--input-bg); color: var(--muted); }
 .ac-search input { flex: 1; min-width: 0; border: 0 !important; background: transparent !important; box-shadow: none !important; outline: none; color: var(--text); font: inherit; }
+/* One focus ring, around the whole search box (html[data-theme]: over the theme's ring on the field itself). */
+html[data-theme] .ac-search input:is(:focus, :focus-visible) { outline: none !important; box-shadow: none !important; }
+.ac-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .ac-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 0 15px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--panel); color: var(--text); font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; white-space: nowrap; text-decoration: none; transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .ac-btn:hover:not(:disabled) { border-color: var(--accent-border); color: var(--accent-text); }
 .ac-btn:disabled { opacity: .55; cursor: not-allowed; }
 .ac-btn.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-contrast, #111); }
 .ac-btn.primary:hover:not(:disabled) { filter: brightness(1.06); color: var(--accent-contrast, #111); }
 .ac-btn.danger { border-color: var(--danger); color: var(--danger); }
-.ac-btn.ghost { border-color: transparent; background: transparent; }
 .ac-btn.small { min-height: 32px; padding: 0 10px; font-size: 12.5px; }
 .ac-icon-btn { width: 34px; height: 34px; display: inline-grid; place-items: center; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--muted); cursor: pointer; }
 .ac-icon-btn:hover:not(:disabled) { color: var(--accent-text); border-color: var(--accent-border); }
@@ -22,10 +24,12 @@
 .ac-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .ac-field { display: grid; align-content: start; gap: 6px; min-width: 0; color: var(--muted); font-size: 13px; font-weight: 650; }
 .ac-field > span { color: var(--muted); }
-.ac-field input, .ac-field select, .ac-input, .ac-select { width: 100%; min-height: 40px; padding: 0 11px; border-radius: var(--radius-sm); font: inherit; font-size: 13.5px; color: var(--text); }
+.ac-field input, .ac-field select { width: 100%; min-height: 40px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; font-size: 13.5px; color: var(--text); }
 .ac-field.invalid > span { color: var(--danger); }
+/* An empty field with dir="auto" lays its hint out left to right: in Arabic the hint keeps the page's direction. */
+html[dir='rtl'] :is(.ac-search, .ac-field, .ac-default) input[dir='auto']:placeholder-shown { direction: rtl; }
 /* A wrong field: red border, tint and focus ring (html[data-theme]: the theme styles inputs with !important too). */
-html[data-theme] :is(.ac-invalid, .ac-field [aria-invalid='true'], .ac-invalid-wrap input) {
+html[data-theme] :is(.ac-field [aria-invalid='true'], .ac-invalid-wrap input) {
   border-color: var(--danger) !important; background: color-mix(in srgb, var(--danger-soft) 55%, var(--input-bg)) !important;
 }
 html[data-theme] :is(.ac-field [aria-invalid='true'], .ac-invalid-wrap input):focus {
@@ -48,6 +52,10 @@ html[data-theme] .ac-error, .ac-error { display: flex; align-items: flex-start; 
 .ac-backdrop { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 18px; background: rgb(0 0 0 / .45); backdrop-filter: blur(2px); animation: motion-fade var(--dur-base) var(--ease-out) both; }
 .ac-modal { width: min(520px, 100%); max-height: calc(100dvh - 36px); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); box-shadow: 0 30px 80px rgb(0 0 0 / .3); animation: motion-lift .32s var(--ease-out) both; }
 .ac-modal.wide { width: min(980px, 100%); }
+/* The title and the buttons of a long window stay in view while the rest scrolls. */
+.ac-modal header, .ac-modal footer { position: sticky; z-index: 2; background: var(--panel); }
+.ac-modal header { top: 0; }
+.ac-modal footer { bottom: 0; }
 .ac-modal header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 22px 12px; border-bottom: 1px solid var(--line); }
 .ac-modal header h2 { margin: 0; font-size: 17px; font-weight: 800; }
 .ac-modal header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }

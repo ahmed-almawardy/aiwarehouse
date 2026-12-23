@@ -9,6 +9,7 @@ Rules of a column (see models/accounting.py):
 """
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -16,12 +17,22 @@ from zoneinfo import ZoneInfo
 from app.core.config import settings
 from app.speedups import accounting as kernel  # compiled with Cython when built; the parsers and checks live there
 
+logger = logging.getLogger(__name__)
 MAX_CELL_LENGTH = kernel.MAX_CELL_LENGTH
 DEFAULT_TODAY, DEFAULT_NOW = "today", "now"
 
-_SEPARATORS = re.compile(r"[\s_\-.]+")
-# Words that end in "date" but are not dates ("Last update" stays text).
-_NOT_DATES = ("update", "mandate", "validate", "candidate", "accommodate", "consolidate", "liquidate", "sedate")
+_SEPARATORS = re.compile(r"[\s_\-./]+|(?<=[a-z])(?=[A-Z])")  # between words: spaces, _ - . / and OrderDate's capital
+# Words that end in "date" but are not dates ("Last update" stays text; "Pickup date" and "Purchase date" are dates).
+_NOT_DATES = ("update", "mandate", "validate", "candidate", "accommodate", "consolidate", "liquidate")
+
+_NUMBER = re.compile(r"^[+-]?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$")
+_QUANTITY = re.compile(r"\b(qty|quantity|units?|pieces|pcs)\b|كمية|عدد", re.I)
+_PRICE = re.compile(r"\b(price|cost|amount|value|sales|revenue|fees?)\b|سعر|تكلفة|مبلغ|قيمة", re.I)  # "Unit price" is no quantity
+_MONEY = re.compile(r"\b(price|cost|amount|total|net|sales|revenue|fees?|commissions?|credits?|rebates?|refunds?|tax|vat|charges?|other|balance|paid)\b"
+                    r"|سعر|تكلفة|مبلغ|إجمالي|اجمالي|صافي|مبيعات|إيراد|رسوم|عمولة|ضريبة|خصم", re.I)
+# Numbers that are names, not amounts: they stay text whatever they look like.
+_CODE = re.compile(r"\b(id|ids|sku|asin|ean|upc|gtin|barcode|code|codes|postal|post ?code|zip|phone|mobile|reference|ref|no|number)\b"
+                   r"|رقم|كود|باركود|تليفون|موبايل|بريدي", re.I)
 
 parse_decimal, parse_integer = kernel.parse_decimal, kernel.parse_integer
 parse_date, parse_datetime, parse_boolean, is_blank = kernel.parse_date, kernel.parse_datetime, kernel.parse_boolean, kernel.is_blank
@@ -30,19 +41,53 @@ parse_date, parse_datetime, parse_boolean, is_blank = kernel.parse_date, kernel.
 def suggest_column(name: str) -> tuple[str, str | None]:
     """Type and default value a column gets when it is first added: "...date" -> date (today), "...datetime" ->
     datetime (now), anything else -> string. Arabic names starting with "تاريخ" are dates too."""
-    compact = _SEPARATORS.sub("", name or "").casefold()
-    if compact.endswith(("datetime", "timestamp")):
+    words = [word.casefold() for word in _SEPARATORS.split(name or "") if word]
+    if "".join(words).endswith(("datetime", "timestamp")):
         return "datetime", DEFAULT_NOW
-    if (compact.endswith("date") and not compact.endswith(_NOT_DATES)) or (name or "").strip().startswith("تاريخ"):
+    last = words[-1] if words else ""
+    if (last.endswith("date") and not last.endswith(_NOT_DATES)) or (name or "").strip().startswith("تاريخ"):
         return "date", DEFAULT_TODAY
     return "string", None
 
 
-def local_now() -> datetime:
+def suggest_from_values(name: str, cells: list[str | None]) -> tuple[str, str | None]:
+    """Type and default value of a column read from a sample file: from its name (suggest_column), else from what it
+    holds: whole numbers under a quantity's name, numbers under an amount's name (or with decimals or a minus sign).
+    Codes (SKU, order id, postal code …) stay text even when they are digits only. A date column whose cells are mostly
+    no dates is text, and one the file leaves empty in places gets no default: a date would be made up there."""
+    data_type, default_value = suggest_column(name)
+    values = [value for value in cells if value]
+    if not values:
+        return data_type, default_value
+    if data_type != "string":
+        dates = sum(kernel.value_ok(kernel.KINDS[data_type], value) for value in values)
+        return ("string", None) if dates * 2 < len(values) else (data_type, default_value if len(values) == len(cells) else None)
+    words = " ".join(_SEPARATORS.sub(" ", name or "").split())
+    plain = [value.translate(kernel.DIGITS).strip() for value in values]
+    if _CODE.search(words) or not all(_NUMBER.match(value) for value in plain):
+        return "string", None
+    whole = not any("." in value for value in plain)
+    if _QUANTITY.search(words) and not _PRICE.search(words):
+        return ("integer" if whole else "decimal"), None
+    if _MONEY.search(words) or _PRICE.search(words) or not whole or any(value.startswith("-") for value in plain):
+        return "decimal", None
+    return "string", None
+
+
+def _local_zone() -> ZoneInfo | None:
     try:
-        return datetime.now(ZoneInfo(settings.report_timezone)).replace(tzinfo=None, microsecond=0)
+        return ZoneInfo(settings.report_timezone)
     except Exception:  # pragma: no cover - unknown zone name
-        return datetime.now().replace(microsecond=0)
+        logger.warning("REPORT_TIMEZONE %r is no time zone: Accounting reads the times of a file in UTC.", settings.report_timezone)
+        return None
+
+
+LOCAL_ZONE = _local_zone()
+kernel.set_zone(LOCAL_ZONE)  # a file's times written with their zone ("… PM UTC") are kept in the business's time
+
+
+def local_now() -> datetime:
+    return datetime.now(LOCAL_ZONE).replace(tzinfo=None, microsecond=0)
 
 
 def default_text(default_value: str | None, now: datetime | None = None) -> str | None:

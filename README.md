@@ -26,6 +26,7 @@ bun run build
 Restart the backend and frontend. The Compose startup command handles the Alembic upgrade when rebuilding the stack.
 Revision `20261223_0032` keeps existing products and adds the lookup tables, fields and audit changes.
 Downgrading to `20261222_0031` deletes the four new columns and lookup tables.
+Revision `20261225_0034` adds the table of typed purchase prices (Accounting). Downgrading it deletes those prices only.
 
 ## Verification
 
@@ -216,27 +217,47 @@ normal way.
 
 ## 9. Accounting (profit or loss per product)
 
-**Accounting** in the side menu (Admin and Dev) imports the transaction files your merchants send (.xlsx or .csv) and works out the profit or loss of each product.
+**Accounting** in the side menu (Admin and Dev) takes the transaction files your merchants send (.xlsx, .csv, .txt or .tsv) and works out what each product made: sales, fees, net sales, purchase, commission, tax and profit, for one month or for all.
 
-1. **New template**: name it, then add its columns by hand or with **Read columns from a file** (the header row of a sample file).
-   - **Type**: a column named "…date" (or "تاريخ …") becomes a date column with today as its default. "…datetime" becomes date and time, with now as its default. Anything else is text. You can change any type.
+**With Amazon's transactions report, every month:** upload the report as you downloaded it, press **Calc**, choose the month, type the purchase prices that changed, and download the result. The first time also needs a template and the SKUs linked, once:
+
+1. **New template**: name it, then add its columns by hand or with **Read columns from a file**.
+   - **Read columns from a file** lists the file's columns with some of their values. The ones worth calculating with are ticked (in Amazon's report not the marketplace, the fulfillment, the order's city, state and postal code, the transaction status and the release date). Notes above the header are skipped. The file's rows can come along: they are added when the template is saved.
+   - **Type**: guessed from the name and the values. A column named "…date" (or "تاريخ …") is a date with today as its default, "…datetime" or "date/time" a date and time with now. Whole numbers in a quantity column are a whole number, amounts a number; codes (SKU, order id, barcode, postal code) stay text. You can change any type.
    - **Required / optional**: whether the column must be in the uploaded file.
    - **Nullable / not nullable**: whether its cells may be empty. New columns are required and nullable.
    - **Default**: filled into empty cells on upload (today, now, or a fixed text).
-   - **Matching**: each rule pairs a file column with a product detail (this merchant's SKU, any SKU, barcode, product name, brand, description, variant colour…). A row counts for the product that matches every rule; upper/lower case and spaces don't matter.
-   - **Calculation**: which columns hold the quantity, the selling price (per unit or line total), the fees and the date. Cost comes either from **our Stock In prices** or from **a cost column in the file**. Stock In costing takes the oldest stock rows first, in date order. Units sold beyond the recorded stock are costed at the last known price and flagged as estimated. Returns (negative quantities) are costed at the average cost so far.
+   - **Matching**: each rule pairs a file column with a product detail (a SKU of any merchant, this merchant's SKU, Amazon ASIN, barcode, product name, brand, description, variant colour…). A row counts for the product that matches every rule; upper/lower case and spaces don't matter.
+   - **Calculation**: guessed from the columns, and yours to change:
+     - the quantity, and the selling price (per unit) or sales (line total);
+     - **Fees and credits**: any number of columns, either **with their sign in the file** (−29.64 is taken, 6.67 is given back, as in Amazon's report) or **always deducted**;
+     - where the purchase price comes from: **us** or a column in the file;
+     - **Commission %** of the net sales, and **Tax %** of the net sales less the purchase (0 when there is none; on a loss the tax is negative, as the formula in a sheet gives);
+     - the transaction date (needed for months), the transaction type and the **total in the file**.
    - **Save template** checks every field first, then asks for the **merchant** the template belongs to. A merchant is required.
 2. **Sheet**: the template's rows in a spreadsheet grid, 100 rows per page.
-   - **Upload file** adds a file's rows. Columns are matched by name, and file columns the template doesn't have are ignored.
+   - **Upload file** adds a file's rows. Columns are matched by name, and file columns the template doesn't have are ignored. Times written with their zone ("31 Oct 2026 10:02:03 PM UTC") are kept in local time (`REPORT_TIMEZONE`, Cairo by default), so a sale lands in the month you count it in.
+   - Rows the sheet has already are asked about before anything is saved: add only the new rows, add every row, or nothing. A changed status or release date does not make a row new, and a line the file itself has twice stays two lines.
    - Cells that break a rule are red, with the reason on hover, and their rows are left out of Calc until fixed.
    - Edit a cell by typing, Enter, F2 or double-click. A column header opens its settings, and "+" adds a column.
-   - **Download** gives the sheet or the Calc result as .xlsx. **Calc** shows profit or loss per product and the rows left out, with the reason.
+   - **Download** gives the sheet or the Calc result as .xlsx.
+3. **Calc**: the sum from the sales to the profit, then a row per product that opens into its SKUs.
+   - **Months** are buttons at the top. Sales of other months still use the oldest stock first, so no unit is costed twice.
+   - **Link SKUs**: Amazon's report has your own SKUs and no ASIN, while an imported product is saved with its ASIN. Say which product each SKU is (the closest names are offered first, or search), or link them all at once from Amazon's **All Listings** or **Inventory** report, which has each SKU with its ASIN. The SKU is added to the variant for the template's merchant, so this is done once.
+   - **Purchase price**: type it in the table (Enter goes to the next one) and the profit follows. Typed while a month is open, it counts from that month on and the months before it keep theirs (a product that had no real purchase price takes it for them too); typed under "All months", it counts always. The arrow in the field goes back to the Stock In price.
+   - A price that is probably not what you paid is marked: the variant has no stock row, its stock came with a store import (that is the store's selling price), or it is not below the selling price.
+   - Without a typed price, our Stock In prices are used: the oldest stock rows first, in date order. Units sold beyond the recorded stock are costed at the last known price and flagged as estimated.
+   - **Refunds** (by the transaction type, a negative quantity or a line total below zero) give the units and the price back. A returned unit is costed at the typed price, else at the average cost so far.
+   - **Account charges** with no product (advertising, storage, subscription) are listed under the table with the profit after them. **Transfers** to the bank are shown and never counted.
+   - The net sales are checked against the file's own total: a difference means a fees column is missing.
+   - Every amount is rounded to piasters once per product, halves up; its SKUs, the products and the totals add up exactly.
+   - **Calc result (.xlsx)**: a summary, the products in the order of a monthly sheet (month, product, category, SKUs, units, sales, purchase price, total purchase, fees, net sales, commission, tax, net after them, profit, profit %), the same per SKU, the SKUs no product has, and the rows left out.
 
-**Speed:** reading the file, checking every cell, building the rows, Calc and both downloads run in the compiled accounting kernel (`backend/app/speedups/accounting.py`, built with Cython in the Docker image; the same code runs as plain Python without a build). .xlsx sheets are read by a direct scan of their XML, rows are written with PostgreSQL `COPY`, and downloads are written as Excel XML directly. On a 50,000-row file, an upload takes about a second, and the sheet page, Calc and each download take well under a second. Arabic downloads open right to left.
+**Speed:** reading the file, checking every cell, building the rows, Calc and both downloads run in the compiled accounting kernel (`backend/app/speedups/accounting.py`, built with Cython in the Docker image; the same code runs as plain Python without a build). .xlsx sheets are read by a direct scan of their XML, rows are written with PostgreSQL `COPY`, and downloads are written as Excel XML directly. A 40,000-row Amazon report (8 MB) uploads in about 2 seconds, and Calc takes about as long. Arabic downloads open right to left.
 
-Limits: 10 MB and 50,000 rows per file, and 200 columns. Only the first sheet of an .xlsx file is read, and old .xls files must be saved as .xlsx first. Dates are read as 2026-12-10 or 10/12/2026 (day first). Calc never changes stock.
+Limits: 10 MB and 50,000 rows per file, and 200 columns. Only the first sheet of an .xlsx file is read, and old .xls files must be saved as .xlsx first. Dates are read as 2026-12-10, 10/12/2026 (day first) or 10 Dec 2026. Calc never changes stock.
 
-The tables are created by migration `20261210_0020`, which runs when the API starts.
+The tables are created by the migrations `20261210_0020` and `20261225_0034` (purchase prices), which run when the API starts. Templates saved before `20261225_0034` keep working: their one fees column is still always deducted.
 
 ## 10. Import a product from a link (Amazon, Noon, Jumia)
 

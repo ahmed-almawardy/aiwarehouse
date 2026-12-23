@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** The inventory page supplies write actions. The list and variant inspector share a single product response. */
-import { computed, onBeforeUnmount, onMounted, nextTick, ref, watch } from 'vue'
+import { computed, h, onBeforeUnmount, onMounted, nextTick, ref, watch, type FunctionalComponent } from 'vue'
 import { measurements, unitKey } from '~/utils/dimensions'
 import ImportBadge from './ImportBadge.vue'
 import { useImportBadges } from '~/composables/useImportBadges'
@@ -105,6 +105,24 @@ const aiVideoItems = (product: AdminProduct, batch: ProductPropBatch) => (batch.
 const totalUnits = (product: AdminProduct) =>
   product.total_quantity ?? (product.product_props || []).reduce((sum, batch) => sum + (batch.quantity || 0), 0)
 
+/** Short parts (a colour, a size, a brand…) joined with " · " in the page's direction, each one isolated: an Arabic
+ *  colour beside English sizes keeps its place ("بيج · Foldable · S") in English and in Arabic. */
+const Joined: FunctionalComponent<{ parts: Array<string | null | undefined> }> = ({ parts }) =>
+  parts.filter(Boolean).flatMap((part, index) => index ? [' · ', h('bdi', part!)] : [h('bdi', part!)])
+Joined.props = ['parts']
+
+/** Each product's colours in the list: one dot per colour (the first six), hollow when that colour is sold out. */
+const palettes = computed(() => new Map(products.value.map(item => {
+  const colours = new Map<string, boolean>()
+  for (const variant of item.product_props || []) {
+    const hex = (variant.color_hex || '').toLowerCase()
+    if (/^#[0-9a-f]{3,8}$/.test(hex)) colours.set(hex, colours.get(hex) || variant.quantity > 0)
+  }
+  const dots = [...colours].map(([hex, stocked]) => ({ hex, stocked }))
+  return [item.id, { dots: dots.slice(0, 6), more: Math.max(0, dots.length - 6) }] as const
+})))
+const paletteOf = (id: string) => palettes.value.get(id) ?? { dots: [], more: 0 }
+
 /* Loading -------------------------------------------------------------------------------------- */
 
 async function loadProducts(isRefresh = false): Promise<void> {
@@ -149,16 +167,32 @@ const product = computed(() => products.value.find(p => p.id === selectedId.valu
 type InventoryTab = 'products' | 'variants'
 const activeTab = ref<InventoryTab>('products')
 const tabBar = ref<HTMLElement>()
+const root = ref<HTMLElement>()
+/* The page itself scrolls (no panes with scrollbars of their own): each tab comes back where it was left, while a
+   product opened from the list, or the tab that is already open, starts at the top of the tabs. Instant, not the
+   page's smooth scrolling: the content has already changed under it. */
+const scrollMemory: Partial<Record<InventoryTab, number>> = {}
+/** Bring the element's top just under the sticky bars (its scroll-margin-top), only when the page is scrolled past it. */
+function revealTop(element = root.value) {
+  if (!element) return
+  if (element.getBoundingClientRect().top < (parseFloat(getComputedStyle(element).scrollMarginTop) || 0)) {
+    element.scrollIntoView({ block: 'start', behavior: 'instant' })
+  }
+}
 function switchTab(tab: InventoryTab, focus = false) {
   if (tab === 'variants' && (!product.value || loading.value || error.value)) return
+  const leaving = activeTab.value
+  if (leaving !== tab) scrollMemory[leaving] = window.scrollY
   activeTab.value = tab
   if (tab === 'variants' && product.value && selectedId.value !== product.value.id) {
     selectedId.value = product.value.id
     void importBadges.seen(product.value.id)
   }
-  if (focus) nextTick(() => {
-    tabBar.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true })
-    tabBar.value?.scrollIntoView({ block: 'nearest' })
+  nextTick(() => {
+    if (focus) tabBar.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true })
+    const saved = leaving === tab ? undefined : scrollMemory[tab]
+    if (saved === undefined) revealTop()
+    else window.scrollTo({ top: saved, behavior: 'instant' })
   })
 }
 function onTabKey(event: KeyboardEvent) {
@@ -178,7 +212,12 @@ const detail = ref<HTMLElement>()
 const variants = computed(() => product.value?.product_props || [])
 const batch = computed(() => variants.value.find(v => v.id === variantId.value))
 const title = (item: AdminProduct) => locale.value === 'ar' && item.name_ar ? item.name_ar : item.name
-const variantTitle = (v: ProductPropBatch) => [v.color_name, v.style, v.size, v.label, v.shape, v.material, v.set_of ? '× ' + v.set_of : ''].filter(Boolean).join(' · ') || t('invVariant')
+/** A variant's parts (its colour first), or "Variant" when it has none; shown with <Joined>, searched as one string. */
+function variantParts(v: ProductPropBatch) {
+  const parts = [v.color_name, v.style, v.size, v.label, v.shape, v.material, v.set_of ? '× ' + v.set_of : ''].filter(Boolean) as string[]
+  return parts.length ? parts : [t('invVariant')]
+}
+const variantTitle = (v: ProductPropBatch) => variantParts(v).join(' · ')
 const matches = computed(() => {
   const term = query.value.trim().toLowerCase()
   const result = variants.value.filter(v => {
@@ -200,26 +239,36 @@ function choose(id: string) {
   view.value = 'variants'
   variantId.value = ''
   void importBadges.seen(id)
+  delete scrollMemory.variants // the product starts at its top
   switchTab('variants', true)
-  nextTick(() => { if (detail.value) detail.value.scrollTop = 0 })
 }
 function show(next: 'variants' | 'info') {
   view.value = next
   variantId.value = ''
 }
+/** A variant opens in place of the list, at its top; going back returns to the same spot in the list. */
+let listScroll = 0
 function inspect(id: string) {
+  listScroll = window.scrollY
   variantId.value = id
-  nextTick(() => detail.value?.querySelector<HTMLElement>('.back-variants')?.focus())
+  nextTick(() => {
+    revealTop(detail.value)
+    detail.value?.querySelector<HTMLElement>('.back-variants')?.focus({ preventScroll: true })
+  })
 }
 function returnToList() {
   const id = variantId.value
   variantId.value = ''
-  nextTick(() => detail.value?.querySelector<HTMLElement>(`[data-variant="${id}"]`)?.focus())
+  nextTick(() => {
+    window.scrollTo({ top: listScroll, behavior: 'instant' })
+    detail.value?.querySelector<HTMLElement>(`[data-variant="${id}"]`)?.focus({ preventScroll: true })
+  })
 }
 
-function changePage(next: number) {
+async function changePage(next: number) {
   page.value = total.value === null ? Math.max(0, next) : Math.max(0, Math.min(totalPages.value - 1, next))
-  void loadProducts()
+  await loadProducts()
+  revealTop() // the paging buttons are under the list: the new page starts at its first product
 }
 
 function clearFilters() {
@@ -293,178 +342,197 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="workspace">
-    <div class="inventory-tabs" ref="tabBar" role="tablist" :aria-label="t('navProductInventory')" @keydown="onTabKey">
-      <button id="products-tab" type="button" role="tab" aria-controls="products-panel"
-        :aria-selected="activeTab === 'products'" :tabindex="activeTab === 'products' ? 0 : -1" @click="switchTab('products')">
-        <Package :size="21"/>{{ t('products') }}<span v-if="total !== null" class="count">{{ formatNumber(total) }}</span>
-      </button>
-      <button id="variants-tab" type="button" role="tab" aria-controls="variants-panel"
-        :disabled="!product || loading || !!error" :aria-selected="activeTab === 'variants'" :tabindex="activeTab === 'variants' ? 0 : -1"
-        @click="switchTab('variants')">
-        <Layers :size="21"/>{{ t('variants') }}<span v-if="product" class="count">{{ formatNumber(variants.length) }}</span>
-      </button>
+  <div ref="root" class="workspace">
+    <div class="tabs-dock">
+      <div class="inventory-tabs" ref="tabBar" role="tablist" :aria-label="t('navProductInventory')" @keydown="onTabKey">
+        <button id="products-tab" type="button" role="tab" aria-controls="products-panel"
+          :aria-selected="activeTab === 'products'" :tabindex="activeTab === 'products' ? 0 : -1" @click="switchTab('products')">
+          <Package :size="18"/>{{ t('products') }}<span v-if="total !== null" class="count">{{ formatNumber(total) }}</span>
+        </button>
+        <button id="variants-tab" type="button" role="tab" aria-controls="variants-panel"
+          :disabled="!product || loading || !!error" :aria-selected="activeTab === 'variants'" :tabindex="activeTab === 'variants' ? 0 : -1"
+          @click="switchTab('variants')">
+          <Layers :size="18"/>{{ t('variants') }}<span v-if="product" class="count">{{ formatNumber(variants.length) }}</span>
+        </button>
+      </div>
     </div>
     <div id="products-panel" v-show="activeTab === 'products'" role="tabpanel" aria-labelledby="products-tab">
-    <div class="toolbar">
-      <div class="finder">
-        <Search :size="19"/>
-        <input v-model="search" :aria-label="t('searchProducts')" :placeholder="t('inventorySearch')">
-        <button v-if="search" :aria-label="t('clearFilters')" @click.prevent="search = ''"><X :size="17"/></button>
+      <div class="toolbar">
+        <div class="finder">
+          <Search :size="18"/>
+          <input v-model="search" :aria-label="t('searchProducts')" :placeholder="t('inventorySearch')">
+          <button v-if="search" :aria-label="t('clearFilters')" @click.prevent="search = ''"><X :size="17"/></button>
+        </div>
+        <select v-model="stockFilter" :aria-label="t('filterStock')">
+          <option value="">{{ t('allProducts') }}</option>
+          <option value="in_stock">{{ t('inStockOption') }}</option>
+          <option value="sold_out">{{ t('soldOutOption') }}</option>
+        </select>
+        <button class="icon" :disabled="loading || refreshing" :aria-label="t('refreshProducts')" :title="t('refreshProducts')" @click="loadProducts(true)">
+          <RefreshCw :size="18" :class="{ spin: refreshing }"/>
+        </button>
+        <div class="actions"><slot name="overview-actions"/></div>
       </div>
-      <select v-model="stockFilter" :aria-label="t('filterStock')">
-        <option value="">{{ t('allProducts') }}</option>
-        <option value="in_stock">{{ t('inStockOption') }}</option>
-        <option value="sold_out">{{ t('soldOutOption') }}</option>
-      </select>
-      <button class="icon" :disabled="loading || refreshing" :aria-label="t('refreshProducts')" :title="t('refreshProducts')" @click="loadProducts(true)">
-        <RefreshCw :size="18" :class="{ spin: refreshing }"/>
-      </button>
-      <div class="actions"><slot name="overview-actions"/></div>
-    </div>
-    <div v-if="error" class="message" role="alert">{{ error }} <button @click="loadProducts(true)">{{ t('tryAgain') }}</button></div>
-    <div v-else-if="loading" class="message" role="status"><LoaderCircle :size="24" class="spin"/>{{ t('loadingCatalog') }}</div>
-    <div v-else-if="!product" class="message">
-      <PackageOpen :size="32"/><strong>{{ t('noProducts') }}</strong>{{ t('trySearchOrFilter') }}
-      <button @click="clearFilters">{{ t('clearFilters') }}</button>
-    </div>
+      <div v-if="error" class="message" role="alert">{{ error }} <button @click="loadProducts(true)">{{ t('tryAgain') }}</button></div>
+      <div v-else-if="loading" class="message" role="status"><LoaderCircle :size="24" class="spin"/>{{ t('loadingCatalog') }}</div>
+      <div v-else-if="!product" class="message">
+        <PackageOpen :size="32"/><strong>{{ t('noProducts') }}</strong>{{ t('trySearchOrFilter') }}
+        <button @click="clearFilters">{{ t('clearFilters') }}</button>
+      </div>
 
-    <section v-else class="catalog pane" :aria-label="t('productCatalog')">
-          <div class="product-columns product-head" aria-hidden="true">
-            <span>{{ t('invProductTab') }}</span><span>{{ t('variants') }}</span>
-            <span>{{ t('invTotalUnits') }}</span><span>{{ t('inventoryValueTitle') }}</span>
-          </div>
-          <div class="scroll">
-            <button v-for="item in products" :key="item.id" class="item product-columns" :aria-current="item.id === selectedId"
-              :aria-label="t('viewProductDetails') + ' ' + item.name" @click="choose(item.id)">
-              <span class="item-name"><span class="product-thumb"><img v-if="productCover(item)" :src="api.apiUrl(productCover(item)!)" alt="" loading="lazy"><ImageIcon v-else :size="22"/></span>
+      <section v-else class="catalog pane" :aria-label="t('productCatalog')">
+        <div class="product-columns product-head" aria-hidden="true">
+          <span>{{ t('invProductTab') }}</span><span>{{ t('variants') }}</span>
+          <span>{{ t('invTotalUnits') }}</span><span>{{ t('inventoryValueTitle') }}</span>
+        </div>
+        <div class="rows">
+          <button v-for="item in products" :key="item.id" class="item product-columns" :aria-current="item.id === selectedId"
+            :aria-label="t('viewProductDetails') + ' ' + item.name" @click="choose(item.id)">
+            <span class="item-name">
+              <span class="product-thumb"><img v-if="productCover(item)" :src="api.apiUrl(productCover(item)!)" alt="" loading="lazy"><ImageIcon v-else :size="20"/></span>
               <span class="copy">
                 <strong :title="title(item)"><bdi>{{ title(item) }}</bdi></strong>
-                <small><bdi>{{ [item.brand, item.category].filter(Boolean).join(' · ') || item.sku }}</bdi></small>
-                <small v-if="item.sku" dir="ltr">{{ item.sku }}</small>
-                <small>
-                <ImportBadge :kind="importBadges.productBadge(item.id)"/>
-                </small>
-              </span></span>
-              <span class="item-count"><small>{{ t('variants') }}</small>{{ formatNumber(item.product_props?.length) }}</span>
-              <span class="balance"><b :class="{ empty: !totalUnits(item) }">{{ totalUnits(item) ? formatNumber(totalUnits(item)) + ' ' + t('units') : t('soldOut') }}</b></span>
-              <span class="item-value"><small>{{ t('inventoryValueTitle') }}</small>{{ formatInventoryValue(item) }}</span>
-              <ChevronRight class="rtl-flip" :size="20"/>
+                <span class="item-meta">
+                  <small v-if="item.brand || item.category"><Joined :parts="[item.brand, item.category]"/></small>
+                  <small v-if="item.sku" dir="ltr">{{ item.sku }}</small>
+                  <ImportBadge :kind="importBadges.productBadge(item.id)"/>
+                </span>
+              </span>
+            </span>
+            <span class="cell item-count">
+              <small>{{ t('variants') }}</small>
+              <span class="cell-value">{{ formatNumber(item.product_props?.length) }}
+                <span v-if="paletteOf(item.id).dots.length" class="palette" aria-hidden="true">
+                  <span v-for="dot in paletteOf(item.id).dots" :key="dot.hex" class="dot" :class="{ out: !dot.stocked }" :style="{ '--dot': dot.hex }"/>
+                  <em v-if="paletteOf(item.id).more">+{{ formatNumber(paletteOf(item.id).more) }}</em>
+                </span>
+              </span>
+            </span>
+            <span class="cell balance">
+              <small>{{ t('invTotalUnits') }}</small>
+              <b class="cell-value" :class="{ empty: !totalUnits(item) }">{{ totalUnits(item) ? formatNumber(totalUnits(item)) + ' ' + t('units') : t('soldOut') }}</b>
+            </span>
+            <span class="cell item-value"><small>{{ t('inventoryValueTitle') }}</small><span class="cell-value">{{ formatInventoryValue(item) }}</span></span>
+            <ChevronRight class="rtl-flip" :size="18"/>
+          </button>
+        </div>
+        <footer v-if="!loading && !error && products.length > 0" class="paging">
+          <span v-if="total !== null">
+            {{ t('showing') }} <strong>{{ rangeStart }}–{{ rangeEnd }}</strong> {{ t('of') }} <strong>{{ total }}</strong> {{ t('productsUnit') }}
+          </span>
+          <span v-else>{{ t('showing') }} <strong>{{ products.length }}</strong> {{ t('productsUnit') }}</span>
+
+          <div>
+            <button type="button" :disabled="page === 0" :aria-label="t('previousPage')" :title="t('previousPage')" @click="changePage(page - 1)">
+              <ChevronLeft :size="16" class="rtl-flip" />
+            </button>
+            <span v-if="total !== null">{{ t('page') }} {{ page + 1 }} {{ t('of') }} {{ totalPages }}</span>
+            <span v-else>{{ t('page') }} {{ page + 1 }}</span>
+            <button
+              type="button"
+              :disabled="total !== null ? page + 1 >= totalPages : !hasMore"
+              :aria-label="t('nextPage')"
+              :title="t('nextPage')"
+              @click="changePage(page + 1)"
+            >
+              <ChevronRight :size="16" class="rtl-flip" />
             </button>
           </div>
-          <footer v-if="!loading && !error && products.length > 0" class="paging">
-            <span v-if="total !== null">
-              {{ t('showing') }} <strong>{{ rangeStart }}–{{ rangeEnd }}</strong> {{ t('of') }} <strong>{{ total }}</strong> {{ t('productsUnit') }}
-            </span>
-            <span v-else>{{ t('showing') }} <strong>{{ products.length }}</strong> {{ t('productsUnit') }}</span>
-
-            <div>
-              <button type="button" :disabled="page === 0" :aria-label="t('previousPage')" :title="t('previousPage')" @click="changePage(page - 1)">
-                <ChevronLeft :size="16" class="rtl-flip" />
-              </button>
-              <span v-if="total !== null">{{ t('page') }} {{ page + 1 }} {{ t('of') }} {{ totalPages }}</span>
-              <span v-else>{{ t('page') }} {{ page + 1 }}</span>
-              <button
-                type="button"
-                :disabled="total !== null ? page + 1 >= totalPages : !hasMore"
-                :aria-label="t('nextPage')"
-                :title="t('nextPage')"
-                @click="changePage(page + 1)"
-              >
-                <ChevronRight :size="16" class="rtl-flip" />
-              </button>
-            </div>
-          </footer>
-        </section>
+        </footer>
+      </section>
     </div>
     <div id="variants-panel" v-show="activeTab === 'variants'" role="tabpanel" aria-labelledby="variants-tab">
-        <section v-if="product" ref="detail" class="record pane" :class="{ 'showing-details': view === 'info' }" tabindex="-1" :aria-label="batch ? variantTitle(batch) : title(product)">
-          <template v-if="!batch">
-            <div class="identity">
-              <div class="intro">
-                <small><bdi>{{ [product.brand, product.category].filter(Boolean).join(' · ') }}</bdi></small>
-                <h2 dir="auto">{{ title(product) }}</h2>
-                <div class="meta"><code dir="ltr">{{ product.sku || product.id.slice(0,8) }}</code>
-                  <span class="catalog-status">{{ t({ draft: 'statusDraft', in_stock: 'statusInStock', out_of_stock: 'statusOutOfStock' }[product.status] || product.status) }}</span>
-                  <span v-if="product.fn_sku" class="detail-fn-sku">{{ t('invFnSku') }} <bdi>{{ product.fn_sku }}</bdi></span>
-                </div>
+      <section v-if="product" ref="detail" class="record pane" tabindex="-1" :aria-label="batch ? variantTitle(batch) : title(product)">
+        <template v-if="!batch">
+          <div class="identity">
+            <div class="intro">
+              <small v-if="product.brand || product.category"><Joined :parts="[product.brand, product.category]"/></small>
+              <h2 dir="auto">{{ title(product) }}</h2>
+              <div class="meta"><code dir="ltr">{{ product.sku || product.id.slice(0,8) }}</code>
+                <span class="catalog-status">{{ t({ draft: 'statusDraft', in_stock: 'statusInStock', out_of_stock: 'statusOutOfStock' }[product.status] || product.status) }}</span>
+                <span v-if="product.fn_sku" class="detail-fn-sku">{{ t('invFnSku') }} <bdi>{{ product.fn_sku }}</bdi></span>
               </div>
-              <div class="actions"><slot name="product-actions" :product="product"/><slot name="row-actions" :product="product"/></div>
             </div>
-            <dl class="stats">
-              <div><dt>{{ t('invTotalUnits') }}</dt><dd>{{ formatNumber(totalUnits(product)) }}</dd></div>
-              <div><dt>{{ t('inventoryValueTitle') }}</dt><dd>{{ formatInventoryValue(product) }}</dd></div>
-              <div><dt>{{ t('avgPrice') }}</dt><dd>{{ averageBatchPrice(product) }}</dd></div>
-            </dl>
-            <div class="variant-heading">
-              <h3>{{ view === 'info' ? t('inventoryRecord') : t('productBatches') }}
-                <span v-if="view === 'variants'" class="count">{{ query || availability ? formatNumber(matches.length) + ' / ' : '' }}{{ formatNumber(variants.length) }}</span>
-              </h3>
-              <button v-if="view === 'variants'" class="info-toggle" @click="show('info')">{{ t('inventoryRecord') }}</button>
-              <button v-else class="info-toggle" @click="show('variants')">{{ t('productBatches') }}</button>
+            <div class="actions"><slot name="product-actions" :product="product"/><slot name="row-actions" :product="product"/></div>
+          </div>
+          <dl class="stats">
+            <div><dt>{{ t('invTotalUnits') }}</dt><dd>{{ formatNumber(totalUnits(product)) }}</dd></div>
+            <div><dt>{{ t('inventoryValueTitle') }}</dt><dd>{{ formatInventoryValue(product) }}</dd></div>
+            <div><dt>{{ t('avgPrice') }}</dt><dd>{{ averageBatchPrice(product) }}</dd></div>
+          </dl>
+          <div class="variant-heading">
+            <h3>{{ view === 'info' ? t('inventoryRecord') : t('productBatches') }}
+              <span v-if="view === 'variants'" class="count">{{ query || availability ? formatNumber(matches.length) + ' / ' : '' }}{{ formatNumber(variants.length) }}</span>
+            </h3>
+            <button v-if="view === 'variants'" class="info-toggle" @click="show('info')">{{ t('inventoryRecord') }}</button>
+            <button v-else class="info-toggle" @click="show('variants')">{{ t('productBatches') }}</button>
+          </div>
+        </template>
+        <template v-if="view === 'variants'">
+          <div v-show="!batch" class="comparison" :key="product.id">
+            <div v-if="variants.length" class="tools">
+              <div class="finder"><Search :size="17"/><input v-model="query" type="search" :aria-label="t('variantLookup')" :placeholder="t('variantLookup')"></div>
+              <select v-model="availability" :aria-label="t('variantStock')">
+                <option value="">{{ t('variantStock') }}</option>
+                <option value="in_stock">{{ t('inStockOption') }}</option>
+                <option value="sold_out">{{ t('soldOutOption') }}</option>
+              </select>
+              <button class="icon" :aria-pressed="ascending" :aria-label="t('fewestUnits')" :title="t('fewestUnits')" @click="ascending = !ascending"><ArrowUpNarrowWide :size="18"/></button>
             </div>
-          </template>
-          <template v-if="view === 'variants'">
-            <div v-show="!batch" class="comparison" :key="product.id">
-              <div v-if="variants.length" class="tools">
-                <div class="finder"><Search :size="17"/><input v-model="query" type="search" :aria-label="t('variantLookup')" :placeholder="t('variantLookup')"></div>
-                <select v-model="availability" :aria-label="t('variantStock')">
-                  <option value="">{{ t('variantStock') }}</option>
-                  <option value="in_stock">{{ t('inStockOption') }}</option>
-                  <option value="sold_out">{{ t('soldOutOption') }}</option>
-                </select>
-                <button class="icon" :aria-pressed="ascending" :aria-label="t('fewestUnits')" :title="t('fewestUnits')" @click="ascending = !ascending"><ArrowUpNarrowWide :size="19"/></button>
-              </div>
-              <div v-if="matches.length" class="scroll">
-                <div class="columns"><span>{{ t('invVariant') }}</span><span>{{ t('inventoryVariantPrice') }}</span><span>{{ t('invQuantity') }}</span></div>
-                <button v-for="v in matches" :key="v.id" class="variant columns" :data-variant="v.id" @click="inspect(v.id)">
-                  <span class="variant-name">
-                    <span class="swatch" :style="{ '--color': v.color_hex }">
-                      <img v-if="v.photo_url || v.photos?.length" :src="api.apiUrl(v.photo_url || v.photos![0]!.url)" loading="lazy" alt="">
-                    </span>
-                    <span class="copy">
-                      <strong><bdi>{{ variantTitle(v) }}</bdi></strong>
-                      <small><bdi>{{ v.merchant_skus?.[0]?.sku || v.fn_sku || v.sku || v.barcode }}</bdi></small>
-                      <ImportBadge :kind="importBadges.variantBadge(product.id, v.id)"/>
-                    </span>
+            <div v-if="matches.length" class="rows">
+              <div class="columns"><span>{{ t('invVariant') }}</span><span>{{ t('inventoryVariantPrice') }}</span><span>{{ t('invQuantity') }}</span></div>
+              <button v-for="v in matches" :key="v.id" class="variant columns" :data-variant="v.id" @click="inspect(v.id)">
+                <span class="variant-name">
+                  <span class="swatch" :style="{ '--color': v.color_hex }">
+                    <img v-if="v.photo_url || v.photos?.length" :src="api.apiUrl(v.photo_url || v.photos![0]!.url)" loading="lazy" alt="">
                   </span>
-                  <span>{{ formatMoney(v.price, v.currency) }}</span>
-                  <span><b :class="{ empty: !v.quantity }">{{ v.quantity ? formatNumber(v.quantity) : t('soldOut') }}</b><ChevronRight :size="16" class="rtl-flip"/></span>
-                </button>
-              </div>
-              <div v-else class="message">
-                {{ variants.length ? t('autocompleteNoMatches') : t('noProductBatches') }}
-                <button v-if="variants.length" @click="resetVariants">{{ t('clearFilters') }}</button>
-              </div>
+                  <span class="copy">
+                    <strong><Joined :parts="variantParts(v)"/></strong>
+                    <small><bdi>{{ v.merchant_skus?.[0]?.sku || v.fn_sku || v.sku || v.barcode }}</bdi></small>
+                    <ImportBadge :kind="importBadges.variantBadge(product.id, v.id)"/>
+                  </span>
+                </span>
+                <span class="variant-price">{{ formatMoney(v.price, v.currency) }}</span>
+                <span class="variant-qty"><b :class="{ empty: !v.quantity }">{{ v.quantity ? formatNumber(v.quantity) : t('soldOut') }}</b><ChevronRight :size="16" class="rtl-flip"/></span>
+              </button>
             </div>
-            <article v-if="batch" :key="batch.id" class="sheet variant-sheet" @keydown.esc="returnToList">
-              <button class="back-variants" @click="returnToList"><ArrowLeft :size="18" class="rtl-flip"/>{{ t('productBatches') }}</button>
-              <h3><bdi>{{ variantTitle(batch) }}</bdi> · {{ formatNumber(batch.quantity) }} {{ t('units') }}</h3>
-              <dl class="variant-prices">
-                <div><dt>{{ t('inventoryVariantPrice') }}</dt><dd><bdi>{{ formatMoney(batch.price, batch.currency) }}</bdi></dd></div>
-                <div><dt>{{ t('inventoryAveragePrice') }}</dt><dd><bdi>{{ batch.avg_price == null ? '—' : formatMoney(batch.avg_price, batch.currency) }}</bdi></dd></div>
-              </dl>
-              <USeparator />
-              <div class="product-batch-meta">
-                <span><bdi>{{ batch.color_name }}</bdi> · {{ batch.color_hex }}</span>
-                <span>{{ formatDate(batch.created_at) }}</span>
-              </div>
-              <!-- Optional: style and size (beside the colour) and the FN SKU. -->
-              <dl v-if="batch.shape || batch.material || batch.style || batch.size || batch.fn_sku || storeLink(batch)" class="product-batch-facts">
-                <div v-if="batch.shape"><dt>{{ t('invShape') }}</dt><dd>{{ batch.shape }}</dd></div>
-                <div v-if="batch.material"><dt>{{ t('invMaterial') }}</dt><dd>{{ batch.material }}</dd></div>
-                <div v-if="batch.style"><dt>{{ t('invStyle') }}</dt><dd><bdi>{{ batch.style }}</bdi></dd></div>
-                <div v-if="batch.size"><dt>{{ t('invSize') }}</dt><dd><bdi>{{ batch.size }}</bdi></dd></div>
-                <div v-if="batch.fn_sku"><dt>{{ t('invFnSku') }}</dt><dd><code dir="ltr">{{ batch.fn_sku }}</code></dd></div>
-                <!-- Imported with Add store: the variant's page in that store. -->
-                <div v-if="storeLink(batch)">
-                  <dt>{{ t('variantStorePage') }}</dt>
-                  <dd><a class="product-batch-link" :href="storeLink(batch)" target="_blank" rel="noopener noreferrer" :title="storeLink(batch)" @click.stop><ExternalLink :size="12" /><bdi dir="ltr">{{ storeHost(batch) }}</bdi></a></dd>
+            <div v-else class="message">
+              {{ variants.length ? t('autocompleteNoMatches') : t('noProductBatches') }}
+              <button v-if="variants.length" @click="resetVariants">{{ t('clearFilters') }}</button>
+            </div>
+          </div>
+          <article v-if="batch" :key="batch.id" class="sheet variant-sheet" @keydown.esc="returnToList">
+            <button class="back-variants" @click="returnToList"><ArrowLeft :size="18" class="rtl-flip"/>{{ t('productBatches') }}</button>
+            <h3><Joined :parts="variantParts(batch)"/> · {{ formatNumber(batch.quantity) }} {{ t('units') }}</h3>
+            <dl class="variant-prices">
+              <div><dt>{{ t('inventoryVariantPrice') }}</dt><dd><bdi>{{ formatMoney(batch.price, batch.currency) }}</bdi></dd></div>
+              <div><dt>{{ t('inventoryAveragePrice') }}</dt><dd><bdi>{{ batch.avg_price == null ? '—' : formatMoney(batch.avg_price, batch.currency) }}</bdi></dd></div>
+            </dl>
+            <!-- Each block keeps its rule; on a wide screen the blocks flow into two or three columns (top to bottom, then across). -->
+            <div class="sheet-blocks">
+              <div class="sheet-block">
+                <USeparator />
+                <div class="product-batch-meta">
+                  <span class="product-batch-colour"><span class="dot" :style="{ '--dot': batch.color_hex }"/><bdi>{{ batch.color_name }}</bdi> · <span dir="ltr">{{ batch.color_hex }}</span></span>
+                  <span>{{ formatDate(batch.created_at) }}</span>
                 </div>
-              </dl>
+                <!-- Optional: style and size (beside the colour) and the FN SKU. -->
+                <dl v-if="batch.shape || batch.material || batch.style || batch.size || batch.fn_sku || storeLink(batch)" class="product-batch-facts">
+                  <div v-if="batch.shape"><dt>{{ t('invShape') }}</dt><dd>{{ batch.shape }}</dd></div>
+                  <div v-if="batch.material"><dt>{{ t('invMaterial') }}</dt><dd>{{ batch.material }}</dd></div>
+                  <div v-if="batch.style"><dt>{{ t('invStyle') }}</dt><dd><bdi>{{ batch.style }}</bdi></dd></div>
+                  <div v-if="batch.size"><dt>{{ t('invSize') }}</dt><dd><bdi>{{ batch.size }}</bdi></dd></div>
+                  <div v-if="batch.fn_sku"><dt>{{ t('invFnSku') }}</dt><dd><code dir="ltr">{{ batch.fn_sku }}</code></dd></div>
+                  <!-- Imported with Add store: the variant's page in that store. -->
+                  <div v-if="storeLink(batch)">
+                    <dt>{{ t('variantStorePage') }}</dt>
+                    <dd><a class="product-batch-link" :href="storeLink(batch)" target="_blank" rel="noopener noreferrer" :title="storeLink(batch)" @click.stop><ExternalLink :size="12" /><bdi dir="ltr">{{ storeHost(batch) }}</bdi></a></dd>
+                  </div>
+                </dl>
+              </div>
 
               <!-- Photos and videos -->
-              <template v-if="batch.photo_url || batchPhotoItems(product, batch).length || batchVideoItems(product, batch).length">
+              <div class="sheet-block" v-if="batch.photo_url || batchPhotoItems(product, batch).length || batchVideoItems(product, batch).length">
                 <USeparator />
                 <div class="product-batch-media">
                   <MediaAlbum
@@ -484,9 +552,9 @@ onBeforeUnmount(() => {
                     :label="`${product.name} · ${batch.color_name} · ${t('invVideos')}`" :size="96"
                   />
                 </div>
-              </template>
+              </div>
               <!-- AI photos and videos -->
-              <template v-if="aiPhotoItems(product, batch).length || aiVideoItems(product, batch).length">
+              <div class="sheet-block" v-if="aiPhotoItems(product, batch).length || aiVideoItems(product, batch).length">
                 <USeparator />
                 <div class="product-batch-ai">
                   <span class="detail-block-title"><Sparkles :size="14" />{{ t('variantAiMedia') }}</span>
@@ -495,9 +563,9 @@ onBeforeUnmount(() => {
                     <MediaAlbum v-if="aiVideoItems(product, batch).length" kind="video" :items="aiVideoItems(product, batch)" :label="`${batch.color_name} · ${t('generatedVideos')}`" :size="80" />
                   </div>
                 </div>
-              </template>
+              </div>
 
-              <template v-if="batch.merchant_skus?.length">
+              <div class="sheet-block" v-if="batch.merchant_skus?.length">
                 <USeparator />
                 <ul class="product-batch-skus" :aria-label="t('invMerchantSkus')">
                   <li v-for="entry in batch.merchant_skus" :key="entry.id || entry.sku">
@@ -506,10 +574,10 @@ onBeforeUnmount(() => {
                     <bdi>{{ entry.merchant_name || entry.merchant_id }}</bdi>
                   </li>
                 </ul>
-              </template>
+              </div>
 
               <!-- Every variant has its own CODE-128 barcode, created with the variant (the image is drawn on first request). -->
-              <template v-if="batch.barcode && batch.barcode_image">
+              <div class="sheet-block" v-if="batch.barcode && batch.barcode_image">
                 <USeparator />
                 <div class="product-batch-barcode">
                   <span class="product-batch-barcode-art">
@@ -523,264 +591,294 @@ onBeforeUnmount(() => {
                     </a>
                   </span>
                 </div>
-              </template>
+              </div>
 
-              <template v-if="batch.description_ar || batch.description_en">
+              <div class="sheet-block" v-if="batch.description_ar || batch.description_en">
                 <USeparator />
                 <div class="product-batch-descriptions">
                   <p v-if="batch.description_ar" class="product-batch-description" lang="ar" dir="rtl">{{ batch.description_ar }}</p>
                   <p v-if="batch.description_en" class="product-batch-description" lang="en" dir="ltr">{{ batch.description_en }}</p>
                 </div>
-              </template>
-
-              <USeparator />
-              <div class="product-batch-total">
-                <span>{{ t('inventoryValueTitle') }}</span>
-                <strong>{{ formatBatchTotal(batch) }}</strong>
               </div>
 
-              <USeparator />
-              <div class="product-batch-merchants">
-                <span v-for="allocation in batch.merchant_stocks || []" :key="allocation.merchant_id">
-                  <bdi>{{ allocation.merchant_name || allocation.merchant_id }}</bdi>: {{ formatNumber(allocation.quantity) }}
-                </span>
-                <span v-if="(batch.unassigned_quantity ?? 0) > 0">
-                  {{ t('unassignedQuantity') }}: {{ formatNumber(batch.unassigned_quantity) }}
-                </span>
-                <span v-if="!batch.merchant_stocks?.length && !(batch.unassigned_quantity ?? batch.quantity)">
-                  {{ t('noMerchantStock') }}
-                </span>
+              <div class="sheet-block">
+                <USeparator />
+                <div class="product-batch-total">
+                  <span>{{ t('inventoryValueTitle') }}</span>
+                  <strong>{{ formatBatchTotal(batch) }}</strong>
+                </div>
               </div>
-            </article>
+
+              <div class="sheet-block">
+                <USeparator />
+                <div class="product-batch-merchants">
+                  <span v-for="allocation in batch.merchant_stocks || []" :key="allocation.merchant_id">
+                    <bdi>{{ allocation.merchant_name || allocation.merchant_id }}</bdi>: {{ formatNumber(allocation.quantity) }}
+                  </span>
+                  <span v-if="(batch.unassigned_quantity ?? 0) > 0">
+                    {{ t('unassignedQuantity') }}: {{ formatNumber(batch.unassigned_quantity) }}
+                  </span>
+                  <span v-if="!batch.merchant_stocks?.length && !(batch.unassigned_quantity ?? batch.quantity)">
+                    {{ t('noMerchantStock') }}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </article>
+        </template>
+        <section v-else class="sheet product-details">
+          <USeparator />
+          <template v-if="product.name_ar && product.name_ar !== product.name">
+            <h3 class="alternate-title" dir="auto">{{ locale === 'ar' ? product.name : product.name_ar }}</h3>
+            <USeparator />
           </template>
-          <section v-else class="sheet product-details">
-            <USeparator />
-            <p class="extra-average">{{ t('avgPrice') }} · {{ averageBatchPrice(product) }}</p>
-            <template v-if="product.name_ar && product.name_ar !== product.name">
-              <h3 class="alternate-title" dir="auto">{{ locale === 'ar' ? product.name : product.name_ar }}</h3>
-              <USeparator />
-            </template>
-            <dl class="facts">
-              <div v-if="product.manufacturer_name"><dt>{{ t('invManufacturer') }}</dt><dd>{{ product.manufacturer_name }}</dd></div>
-              <div v-if="product.subcategory_name"><dt>{{ t('invSubcategory') }}</dt><dd>{{ product.subcategory_name }}</dd></div>
-              <template v-for="field in measurements" :key="field">
-                <div v-if="product[field]">
-                  <dt>{{ t(field.startsWith('product') ? 'dimProduct' : 'dimPackaging') }} · {{ t('dim_' + field.split('_')[1]) }}</dt>
-                  <dd><bdi>{{ product[field] }} {{ product[unitKey(field)] }}</bdi></dd>
-                </div>
-              </template>
-              <div v-if="product.units_per_carton"><dt>{{ t('dimCarton') }}</dt><dd>{{ product.units_per_carton }}</dd></div>
-              <div v-if="product.packaging_type"><dt>{{ t('dimType') }}</dt><dd>{{ t('dim_' + product.packaging_type) }}</dd></div>
-              <div v-if="product.fragile != null"><dt>{{ t('dimFragile') }}</dt><dd>{{ t(product.fragile ? 'dimYes' : 'dimNo') }}</dd></div>
-              <div v-if="product.finish_type"><dt>{{ t('invFinish') }}</dt><dd>{{ product.finish_type }}</dd></div>
-              <div v-if="product.country_of_origin"><dt>{{ t('invOrigin') }}</dt><dd>{{ origin(product.country_of_origin) }}</dd></div>
-              <div><dt>{{ t('photos') }}</dt><dd>{{ photoCount(product) }}</dd></div>
-            </dl>
-            <USeparator />
-            <h3>{{ t('productDescription') }}</h3>
-            <template v-if="product.description_ar || product.description_en">
-              <section v-if="product.description_ar" class="bilingual-description bilingual-description-ar" lang="ar" dir="rtl">
-                <strong>الوصف بالعربية</strong>
-                <p>{{ product.description_ar }}</p>
-              </section>
-              <USeparator v-if="product.description_ar && product.description_en" />
-              <section v-if="product.description_en" class="bilingual-description bilingual-description-en" lang="en" dir="ltr">
-                <strong>English description</strong>
-                <p>{{ product.description_en }}</p>
-              </section>
-            </template>
-            <p v-else dir="auto">{{ t('noDescription') }}</p>
-            <USeparator />
-            <section class="barcode-section">
-              <div class="detail-block-title"><Barcode :size="15" />{{ t('barcode') }}</div>
-              <div v-if="product.barcode" class="barcode-card">
-                <div class="barcode-art"><img :src="api.barcodePreviewUrl(product.id)" :alt="`Barcode ${product.barcode}`"></div>
-                <div class="barcode-copy">
-                  <strong>{{ product.barcode }}</strong>
-                  <small>{{ product.barcode_format || 'Barcode' }}</small>
-                </div>
-                <a :href="api.barcodeDownloadUrl(product.id)" :download="`barcode-${product.barcode}.svg`">
-                  <Download :size="14" />{{ t('downloadBarcode') }}
-                </a>
+          <dl class="facts">
+            <div v-if="product.manufacturer_name"><dt>{{ t('invManufacturer') }}</dt><dd>{{ product.manufacturer_name }}</dd></div>
+            <div v-if="product.subcategory_name"><dt>{{ t('invSubcategory') }}</dt><dd>{{ product.subcategory_name }}</dd></div>
+            <template v-for="field in measurements" :key="field">
+              <div v-if="product[field]">
+                <dt>{{ t(field.startsWith('product') ? 'dimProduct' : 'dimPackaging') }} · {{ t('dim_' + field.split('_')[1]) }}</dt>
+                <dd><bdi>{{ product[field] }} {{ product[unitKey(field)] }}</bdi></dd>
               </div>
-              <div v-else class="no-media">{{ t('barcodeMissing') }}</div>
+            </template>
+            <div v-if="product.units_per_carton"><dt>{{ t('dimCarton') }}</dt><dd>{{ product.units_per_carton }}</dd></div>
+            <div v-if="product.packaging_type"><dt>{{ t('dimType') }}</dt><dd>{{ t('dim_' + product.packaging_type) }}</dd></div>
+            <div v-if="product.fragile != null"><dt>{{ t('dimFragile') }}</dt><dd>{{ t(product.fragile ? 'dimYes' : 'dimNo') }}</dd></div>
+            <div v-if="product.finish_type"><dt>{{ t('invFinish') }}</dt><dd>{{ product.finish_type }}</dd></div>
+            <div v-if="product.country_of_origin"><dt>{{ t('invOrigin') }}</dt><dd>{{ origin(product.country_of_origin) }}</dd></div>
+            <div><dt>{{ t('photos') }}</dt><dd>{{ photoCount(product) }}</dd></div>
+          </dl>
+          <USeparator />
+          <h3>{{ t('productDescription') }}</h3>
+          <template v-if="product.description_ar || product.description_en">
+            <section v-if="product.description_ar" class="bilingual-description bilingual-description-ar" lang="ar" dir="rtl">
+              <strong>الوصف بالعربية</strong>
+              <p>{{ product.description_ar }}</p>
             </section>
+            <USeparator v-if="product.description_ar && product.description_en" />
+            <section v-if="product.description_en" class="bilingual-description bilingual-description-en" lang="en" dir="ltr">
+              <strong>English description</strong>
+              <p>{{ product.description_en }}</p>
+            </section>
+          </template>
+          <p v-else dir="auto">{{ t('noDescription') }}</p>
+          <USeparator />
+          <section class="barcode-section">
+            <div class="detail-block-title"><Barcode :size="15" />{{ t('barcode') }}</div>
+            <div v-if="product.barcode" class="barcode-card">
+              <div class="barcode-art"><img :src="api.barcodePreviewUrl(product.id)" :alt="`Barcode ${product.barcode}`"></div>
+              <div class="barcode-copy">
+                <strong>{{ product.barcode }}</strong>
+                <small>{{ product.barcode_format || 'Barcode' }}</small>
+              </div>
+              <a :href="api.barcodeDownloadUrl(product.id)" :download="`barcode-${product.barcode}.svg`">
+                <Download :size="14" />{{ t('downloadBarcode') }}
+              </a>
+            </div>
+            <div v-else class="no-media">{{ t('barcodeMissing') }}</div>
           </section>
         </section>
+      </section>
     </div>
   </div>
 </template>
 
 <style scoped>
+/* Product inventory. The page itself scrolls (no panes with scrollbars of their own); the tabs stay under the top bar on
+   screens tall enough to spare the room. Spacing follows one 4/8 scale; numbers are tabular and end-aligned. */
 .workspace {
-  container: workspace / inline-size;
-  color:var(--text);
-  font-size:15px;
-  line-height:1.5;
-  font-variant-numeric:tabular-nums;
-  --rule:1px solid var(--line);
+  container: workspace / inline-size; display: flow-root; color: var(--text); font-size: 15px; line-height: 1.5; font-variant-numeric: tabular-nums;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px;
+  --pad: clamp(16px, 1.5vw, 24px); --control: 44px; --field-radius: 11px; --rule: 1px solid var(--line);
+  /* Sticky bars sit under AdminShell's top bar (it publishes its height), and under the tabs when they stick (66px). */
+  --sticky-top: var(--admin-topbar-h, 72px); --dock-h: 66px; --dock-stuck: 0px;
+  scroll-margin-top: calc(var(--sticky-top) + var(--space-2));
 }
-button{appearance:none;background:transparent;border:0;color:inherit;padding:0;font:inherit}
-.workspace :is(button,select){cursor:pointer;font-family:inherit}
-.workspace button:disabled{opacity:.4;cursor:default}
-.workspace :is(button,select):focus-visible,.finder:focus-within{outline:2px solid var(--accent);outline-offset:-2px}
-.toolbar,.tools,.actions,.finder,.icon,.balance,.meta,.paging,.paging>div,.variant-name,.back-variants {
-  display:flex;align-items:center;gap:10px;
+button { appearance: none; background: transparent; border: 0; color: inherit; padding: 0; font: inherit; }
+.workspace :is(button, select) { cursor: pointer; font-family: inherit; }
+.workspace button:disabled { opacity: .4; cursor: default; }
+/* Rows are full-width buttons in a clipped pane: their focus ring is drawn inside them. */
+html[data-theme] .workspace .item:focus-visible, html[data-theme] .workspace .variant:focus-visible { outline-offset: -3px !important; }
+h2, h3 { margin: 0; font-size: 17px; font-weight: 750; line-height: 1.35; }
+small, dt { color: var(--muted); font-size: 13px; font-weight: 500; }
+dt { font-weight: 600; }
+dd { margin: 2px 0 0; font-weight: 700; overflow-wrap: anywhere; }
+
+/* Tabs: a segmented control in a dock that sticks under the top bar ---------------------------------------------- */
+.tabs-dock { margin: calc(-1 * var(--space-2)) 0 var(--space-2); padding-block: var(--space-2); background: var(--bg); }
+@media (min-width: 681px) and (min-height: 700px) {
+  .tabs-dock { position: sticky; top: var(--sticky-top); z-index: 6; }
+  .workspace { --dock-stuck: var(--dock-h); }
 }
-.toolbar{margin-bottom:20px;flex-wrap:wrap}
-.finder,select,.icon,.paging button{
-  background:var(--panel);border:var(--rule);border-radius:11px;min-height:46px;padding:0 14px;color:var(--text);font-size:14px;
+.inventory-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1); padding: var(--space-1); border: var(--rule); border-radius: var(--radius-md, 14px); background: var(--panel-2); }
+.inventory-tabs button { display: flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 40px; border: 1px solid transparent; border-radius: var(--radius-sm, 10px); color: var(--muted); font-size: 15px; font-weight: 700; }
+.inventory-tabs button:enabled:hover { background: var(--panel); color: var(--text); }
+.inventory-tabs button[aria-selected=true] { background: var(--panel); color: var(--accent-text); border-color: var(--accent-border); box-shadow: inset 0 -2px var(--accent), var(--shadow-sm); }
+.inventory-tabs [aria-selected=true] .count { background: var(--accent); color: var(--accent-contrast); }
+.count { min-width: 24px; padding: 1px var(--space-2); border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 13px; font-weight: 750; text-align: center; }
+
+/* Toolbars and fields -------------------------------------------------------------------------------------------- */
+.toolbar, .tools, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.toolbar { margin-bottom: var(--space-4); }
+.toolbar .actions { margin-inline-start: auto; }
+.finder { display: flex; flex: 1 1 280px; align-items: center; gap: var(--space-2); min-width: 0; max-width: 640px; padding: 0 var(--space-2) 0 var(--space-3); color: var(--muted); }
+.finder, .workspace select, .icon { min-height: var(--control); border: 1px solid var(--line-strong); border-radius: var(--field-radius); background: var(--input-bg); font-size: 14px; }
+.workspace select { padding: 0 var(--space-3); color: var(--text); }
+.finder:focus-within { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
+/* The input is only the finder's text: the theme's input box and focus ring belong to the finder around it. */
+html[data-theme] .finder input { width: 100%; min-width: 0; padding: 0; border: 0 !important; border-radius: 0; outline: none !important; background: transparent !important; box-shadow: none !important; color: var(--text) !important; font: inherit; }
+.finder svg { flex: none; }
+.finder button { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: var(--radius-xs, 8px); color: var(--muted); }
+.finder button:hover { background: var(--panel-2); color: var(--text); }
+.icon { display: grid; place-items: center; flex: none; width: var(--control); background: var(--panel); color: var(--muted); }
+.icon:enabled:hover, .icon[aria-pressed=true] { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
+.message { display: grid; place-items: center; align-content: center; gap: var(--space-3); padding: var(--space-6) var(--space-4); color: var(--muted); text-align: center; }
+.toolbar ~ .message { min-height: 220px; border: 1px dashed var(--line-strong); border-radius: var(--radius-lg, 18px); background: var(--panel); }
+.message button { min-height: 40px; padding: 0 var(--space-3); color: var(--accent-text); font-weight: 700; }
+.spin { animation: spin 1s infinite linear; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Products: a ledger whose numbers line up at the end of their columns ------------------------------------------- */
+.pane { display: flex; flex-direction: column; width: 100%; min-width: 0; border: var(--rule); border-radius: var(--radius-lg, 18px); background: var(--panel); box-shadow: var(--shadow-sm); overflow: clip; }
+.catalog { container: catalog / inline-size; }
+.product-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(136px, 15%) minmax(120px, 13%) minmax(150px, 17%) 18px; align-items: center; column-gap: var(--space-5); width: 100%; padding: var(--space-3) var(--pad); border-inline-start: 3px solid transparent; text-align: start; }
+.product-head { padding-block: var(--space-2); border-bottom: var(--rule); background: var(--panel-2); color: var(--muted); font-size: 13px; font-weight: 700; }
+.product-head span:nth-child(n+3) { text-align: end; }
+.item { min-height: 72px; font-weight: 650; overflow-wrap: anywhere; }
+.item + .item, .variant + .variant { border-top: var(--rule); }
+.item:hover, .variant:hover { background: var(--panel-2); }
+.item[aria-current=true] { background: var(--accent-soft); border-inline-start-color: var(--accent); }
+.item > svg { justify-self: end; color: var(--muted); }
+.item:hover > svg, .item[aria-current=true] > svg, .variant:hover svg { color: var(--accent-text); }
+.item-name, .variant-name { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.product-thumb, .swatch { position: relative; flex: none; display: grid; place-items: center; width: 48px; height: 48px; border: var(--rule); border-radius: 12px; background: var(--panel-2); color: var(--muted); }
+.product-thumb img, .swatch img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.copy { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.copy strong { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 15px; font-weight: 650; line-height: 1.4; }
+.item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); }
+.cell { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.cell > small { display: none; }
+.balance, .item-value { justify-content: flex-end; text-align: end; }
+.cell-value { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-weight: 700; }
+/* The product's colours: one dot each, hollow when that colour is sold out. */
+.palette { display: inline-flex; align-items: center; gap: 3px; }
+.dot { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--dot); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 22%, transparent); }
+.dot.out { background: transparent; box-shadow: inset 0 0 0 2px var(--dot), 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent); }
+.palette em { margin-inline-start: 2px; color: var(--muted); font-size: 12px; font-style: normal; font-weight: 650; }
+.balance b, .variant b { color: var(--success); font-weight: 750; white-space: nowrap; }
+.balance b::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.workspace b.empty { color: var(--danger); }
+.paging { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--pad); border-top: var(--rule); color: var(--muted); font-size: 13px; }
+.paging > div { display: flex; align-items: center; gap: var(--space-2); }
+.paging button { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--line-strong); border-radius: var(--field-radius); background: var(--panel); }
+.paging button:enabled:hover { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
+/* Narrow: each product is a card, its three figures labelled under its name. */
+@container catalog (max-width: 760px) {
+  .product-head { display: none; }
+  .item { grid-template-columns: auto auto minmax(0, 1fr) 18px; grid-template-areas: "name name name go" "count units value value"; gap: var(--space-3) var(--space-4); }
+  .item-name { grid-area: name; }
+  .item > svg { grid-area: go; }
+  .item-count { grid-area: count; }
+  .balance { grid-area: units; }
+  .item-value { grid-area: value; }
+  .cell { display: grid; align-content: start; justify-content: start; justify-items: start; gap: 2px; text-align: start; }
+  .item-value { justify-content: end; justify-items: end; text-align: end; }
+  .cell > small { display: block; font-size: 12px; }
+  .palette { gap: 2px; }
+  .palette .dot { width: 10px; height: 10px; }
 }
-.finder{flex:1;min-width:0;color:var(--muted)}
-.finder input{color:var(--text);background:transparent!important;min-width:0;width:100%;border:0!important;outline:none!important;box-shadow:none!important;padding:0;font:inherit}
-.finder svg,.actions,.variant svg{flex:none}
-.finder input::placeholder{color:var(--muted)}
-.icon,.paging button{justify-content:center;width:46px;padding:0}
-.toolbar .actions{margin-inline-start:8px}
-.icon:hover,.icon[aria-pressed=true],.paging button:enabled:hover{color:var(--accent-text);background:var(--accent-soft)}
-/* Each tab owns the full content width and keeps its scroll position while hidden. */
-.inventory-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:6px;border:var(--rule);border-radius:17px;background:var(--panel-2);margin-bottom:22px}
-.inventory-tabs button{display:flex;align-items:center;justify-content:center;gap:12px;min-height:62px;border:1px solid transparent;border-radius:12px;font-size:18px;font-weight:750;color:var(--muted)}
-.inventory-tabs button:enabled:hover{background:var(--panel)}
-.inventory-tabs button[aria-selected=true]{background:var(--panel);color:var(--accent-text);border-color:var(--accent-border);box-shadow:inset 0 -3px var(--accent),var(--shadow-sm)}
-.inventory-tabs [aria-selected=true] .count{background:var(--accent);color:var(--accent-contrast)}
-.catalog .scroll{max-height:max(72dvh,calc(100dvh - 245px));flex:auto}
-.product-columns{display:grid;grid-template-columns:minmax(0,1fr) 12% 17% 21% 22px;align-items:center;gap:14px;width:100%;text-align:start;padding:19px 24px;border-inline-start:4px solid transparent}
-.product-head{background:var(--panel-2);font-weight:700;color:var(--muted);font-size:14px;border-bottom:var(--rule)}
-.item{border-bottom:var(--rule);font-weight:650;overflow-wrap:anywhere}
-.item-name{display:flex;gap:18px;align-items:center;min-width:0}
-.item-count small,.item-value small{display:none}
-.item .copy small{font-weight:500}
-.item>svg{color:var(--accent-text)}
-.variant-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:18px var(--pad) 0;flex-wrap:wrap}
-.variant-heading h3{display:flex;align-items:center;gap:10px}
-.info-toggle{font-weight:700;color:var(--accent-text);min-height:40px;background:var(--accent-soft);border-radius:10px;padding:8px 15px}
-@container catalog (max-width:760px){
-  .product-head{display:none}
-  .item{grid-template-columns:auto 1fr 22px;gap:12px 20px;padding:18px}
-  .item-name{grid-column:1/3;gap:12px}
-  .item>svg{grid-area:1/3}
-  .item-count small,.item-value small{display:inline;margin-inline-end:8px}
-  .item-value{grid-column:1/-1}
+@container catalog (max-width: 410px) {
+  .paging > div span { display: none; }
 }
-@container workspace (max-width:520px){
-  .inventory-tabs{padding:4px;gap:4px}
-  .inventory-tabs button{font-size:15px;gap:6px;min-height:54px}
-  .inventory-tabs svg{display:none}
-  .inventory-tabs .count{padding:2px 6px}
+
+/* Variants tab ---------------------------------------------------------------------------------------------------- */
+.record { container: record / inline-size; outline: 0; scroll-margin-top: calc(var(--sticky-top) + var(--dock-stuck) + var(--space-2)); }
+.identity { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); padding: var(--pad) var(--pad) var(--space-4); overflow-wrap: anywhere; }
+.intro { display: grid; gap: var(--space-1); min-width: 0; }
+.intro h2 { font-size: 19px; font-weight: 700; }
+.identity .actions { flex: none; flex-wrap: nowrap; }
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); color: var(--muted); font-size: 13px; }
+.meta > span { padding-inline-start: var(--space-3); border-inline-start: var(--rule); }
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 var(--pad); border: var(--rule); border-radius: var(--radius-md, 14px); background: var(--panel-2); }
+.stats > div { min-width: 0; padding: var(--space-3) var(--space-4); }
+.stats > div + div { border-inline-start: var(--rule); }
+.stats dd { font-size: clamp(17px, 2.2cqi, 21px); font-weight: 750; line-height: 1.3; }
+.variant-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-5) var(--pad) var(--space-3); }
+.variant-heading h3 { display: flex; align-items: center; gap: var(--space-2); }
+.info-toggle { min-height: 40px; padding: 0 var(--space-4); border: 1px solid transparent; border-radius: var(--field-radius); background: var(--accent-soft); color: var(--accent-text); font-weight: 700; }
+.info-toggle:hover { border-color: var(--accent-border); }
+.tools { padding: 0 var(--pad) var(--space-3); }
+.tools .finder { flex: 1 1 260px; max-width: 560px; }
+.tools .finder, .tools select, .tools .icon { min-height: 40px; }
+.tools .icon { width: 40px; }
+.columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(104px, 16%) minmax(120px, 15%); align-items: center; column-gap: var(--space-4); padding: var(--space-2) var(--pad); text-align: start; }
+div.columns { border-block: var(--rule); background: var(--panel-2); color: var(--muted); font-size: 13px; font-weight: 700; }
+.columns > span:not(:first-child) { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); text-align: end; }
+.variant { width: 100%; padding-block: var(--space-3); font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
+.variant svg { flex: none; color: var(--muted); }
+.variant b { padding: 3px 10px; border-radius: 999px; background: color-mix(in srgb, currentColor 12%, transparent); }
+.swatch { width: 44px; height: 44px; border-radius: 10px; }
+.swatch::after { content: ""; position: absolute; bottom: -3px; inset-inline-end: -4px; width: 18px; height: 18px; border: 2px solid var(--panel); border-radius: 50%; background: var(--color); box-shadow: 0 0 0 1px var(--line); }
+.swatch:empty { background: var(--color); }
+.swatch:empty::after { display: none; }
+
+/* A variant, and the product's details ---------------------------------------------------------------------------- */
+.sheet { padding: var(--space-2) var(--pad) var(--pad); overflow-wrap: anywhere; }
+.sheet > * + * { margin-top: var(--space-4); }
+.sheet p { line-height: 1.7; white-space: pre-line; max-width: 75ch; }
+.variant-sheet { padding-top: 0; }
+.back-variants { position: sticky; top: calc(var(--sticky-top) + var(--dock-stuck)); z-index: 4; display: flex; align-items: center; gap: var(--space-2); width: calc(100% + 2 * var(--pad)); min-height: 52px; margin-inline: calc(-1 * var(--pad)); padding-inline: var(--pad); border-bottom: var(--rule); background: var(--panel); color: var(--accent-text); font-weight: 700; }
+.variant-sheet h3 { font-size: 18px; font-weight: 700; line-height: 1.4; }
+.variant-prices { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-6); }
+.variant-prices dd { font-size: 17px; }
+/* The blocks flow into up to three columns (top to bottom, then across); each keeps its rule and stays whole. */
+.sheet-blocks { columns: 3 300px; column-gap: var(--space-6); margin-bottom: calc(-1 * var(--space-4)); }
+.sheet-block { break-inside: avoid; padding-bottom: var(--space-4); }
+.sheet-block > * + * { margin-top: var(--space-4); }
+.product-batch-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-4); color: var(--muted); font-size: 13px; }
+.product-batch-colour { display: inline-flex; align-items: center; gap: var(--space-2); }
+.product-batch-colour .dot { width: 14px; height: 14px; }
+.facts, .product-batch-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--space-3) var(--space-4); }
+.product-batch-media, .product-batch-barcode, .barcode-card, .product-batch-merchants, .product-batch-total, .product-batch-skus { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.product-batch-skus, .product-batch-merchants, .product-batch-total { padding: var(--space-3) var(--space-4); border-radius: var(--radius-md, 14px); background: var(--panel-2); }
+.product-batch-total { justify-content: space-between; }
+.product-batch-skus li, .detail-block-title, .sheet a { display: inline-flex; align-items: center; gap: var(--space-2); font-weight: 700; }
+.sheet a { min-height: 40px; color: var(--accent-text); }
+.sheet a:hover { text-decoration: underline; }
+.product-batch-ai, .product-batch-descriptions, .bilingual-description { display: grid; gap: var(--space-3); }
+.product-batch-photo { height: 120px; border-radius: 12px; }
+.product-batch-barcode-copy, .barcode-copy { display: grid; gap: 2px; }
+/* A fixed height (the width follows the code's length): the block keeps its size while the image loads. */
+.product-batch-barcode img, .barcode-art img { width: auto; max-width: 100%; height: 100px; padding: 6px; border-radius: var(--radius-xs, 8px); background: #fff; object-fit: contain; }
+.variant-download { font-size: 14px; }
+.alternate-title { font-size: 16px; font-weight: 600; line-height: 1.45; }
+.no-media { color: var(--muted); }
+
+@container workspace (max-width: 740px) {
+  .toolbar .finder { flex-basis: 100%; max-width: none; }
+  .toolbar select { flex: 1; min-width: 0; }
 }
-.pane{background:var(--panel);border:var(--rule);border-radius:18px;display:flex;flex-direction:column;width:100%;min-width:0;overflow:hidden;box-shadow:var(--shadow-sm)}
-.catalog{container:catalog / inline-size}
-.back-variants,.message button,.sheet a{color:var(--accent-text)}
-h2,h3{font-size:18px;font-weight:800;margin:0;line-height:1.35}
-.count{background:var(--accent-soft);color:var(--accent-text);padding:3px 10px;border-radius:9px;font-size:14px;font-weight:750}
-.scroll,.sheet{overflow:auto;min-height:0;flex:1;scrollbar-width:thin}
-.item:hover,.variant:hover{background:var(--panel-2)}
-.item[aria-current=true]{background:var(--accent-soft);border-inline-start-color:var(--accent)}
-.product-thumb,.swatch{position:relative;flex:none;display:grid;place-items:center;width:60px;height:60px;background:var(--panel-2);border:var(--rule);border-radius:13px;color:var(--muted)}
-.product-thumb img,.swatch img{width:100%;height:100%;min-height:0;object-fit:cover;border-radius:inherit}
-.copy{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
-.copy strong{font-weight:750;font-size:16px;line-height:1.42;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-small,.balance,.paging,.meta,dt,.product-batch-meta{color:var(--muted);font-size:13.5px}
-.balance,.meta,.paging{flex-wrap:wrap}
-.balance{gap:6px 13px;margin-top:3px}
-.balance b,.variant b{color:var(--success);font-weight:800}
-.balance b:before{content:"";display:inline-block;background:currentColor;border-radius:50%;width:7px;height:7px;margin-inline-end:6px}
-.workspace b.empty{color:var(--danger)}
-.paging{padding:12px 16px;border-top:var(--rule);justify-content:space-between}
-.paging button{min-height:36px;width:36px;display:grid;place-items:center}
-@container catalog (max-width:410px){
-  .paging>div span{display:none}
-  .item{padding:16px 13px;gap:12px}
-  .product-thumb{width:49px;height:49px}
+@container workspace (max-width: 520px) {
+  .toolbar .actions { width: 100%; }
+  .toolbar .actions :deep(button) { flex: 1; padding-inline: var(--space-2); font-size: 13px; }
 }
-.record{height:max(680px,calc(100dvh - 315px));container:record / inline-size;--pad:clamp(18px,2vw,32px);outline:0;overflow-y:auto}
-.identity{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:var(--pad);overflow-wrap:anywhere}
-.intro{min-width:0}
-.item-name .copy strong{font-size:15px;font-weight:550}
-.intro h2,.alternate-title{font-size:17px;font-weight:550;line-height:1.45}
-.intro h2{margin:5px 0 10px;max-height:4.1em;overflow:auto}
-.intro small{font-size:14px;font-weight:700;color:var(--accent-text)}
-.catalog-status{border-inline-start:var(--rule);padding-inline-start:12px}
-.stats{display:grid;grid-template-columns:auto 1fr 1fr;gap:16px;margin:0 var(--pad);background:var(--panel-2);border:var(--rule);border-radius:14px;padding:16px 20px}
-.stats div+div{border-inline-start:var(--rule);padding-inline-start:16px}
-dt{font-weight:600}
-dd{margin:4px 0 0;font-weight:750;overflow-wrap:anywhere}
-.stats dd{font-size:clamp(16px,3cqw,21px)}
-.comparison{display:flex;flex-direction:column;min-height:215px;flex:1}
-.tools{padding:17px var(--pad);flex-wrap:wrap}
-.tools :is(.icon,select,.finder){min-height:42px}
-.tools .icon{width:42px}
-.columns{display:grid;grid-template-columns:minmax(0,1fr) 24% 20%;gap:12px;align-items:center;padding:10px var(--pad);text-align:start;font-size:13px;font-weight:700}
-div.columns{background:var(--panel-2);position:sticky;top:0;z-index:1;color:var(--muted)}
-.columns>span:not(:first-child){display:flex;align-items:center;justify-content:flex-end;text-align:end;gap:8px}
-.variant{width:100%;padding-block:17px;border-bottom:var(--rule);font-size:15px;font-weight:650;overflow-wrap:anywhere}
-.variant-name{min-width:0;gap:13px}
-.variant strong{display:block;font-size:15px}
-.variant b{padding:4px 11px;background:color-mix(in srgb,currentColor 10%, transparent);border-radius:9px}
-.swatch{width:44px;height:44px;border-radius:10px}
-.swatch:after{content:"";position:absolute;bottom:-3px;inset-inline-end:-4px;background:var(--color);border:2px solid var(--panel);border-radius:100%;width:18px;height:18px;box-shadow:0 0 0 1px var(--line)}
-.swatch:empty{background:var(--color)}
-.swatch:empty:after{display:none}
-.sheet{padding:var(--pad);min-height:250px;overflow-wrap:anywhere}
-.record .variant-sheet{flex:1 1 0;width:100%;min-height:0;box-sizing:border-box;padding-top:0}
-.variant-sheet .back-variants{position:sticky;top:0;z-index:2;display:flex;width:100%;min-height:56px;background:var(--panel);border-bottom:var(--rule)}
-.variant-prices{display:flex;flex-wrap:wrap;gap:14px 40px}
-.variant-prices dt,.product-batch-barcode-copy small{color:var(--muted);font-size:14px}
-.variant-prices dd{margin:4px 0 0;font-weight:600;font-variant-numeric:tabular-nums}
-.variant-sheet .variant-download{width:fit-content;color:var(--accent);font-size:14px;min-height:42px}
-.variant-download:hover{text-decoration:underline}
-.record.showing-details{height:auto;overflow:visible}
-.showing-details .product-details{flex:none;min-height:0;overflow:visible;padding-top:16px}
-.product-details .bilingual-description p{margin-top:10px}
-.product-details .barcode-card{margin-top:10px}
-.sheet :deep([data-slot="border"]){border-color:var(--line)}
-.variant-sheet h3{font-size:17px;font-weight:600;line-height:1.45}
-.sheet>*+*{margin-top:18px}
-.sheet p{line-height:1.75;white-space:pre-line}
-.sheet a,.detail-block-title,.product-batch-skus li,.back,.back-variants{display:inline-flex;align-items:center;gap:8px;font-weight:700;min-height:36px}
-.facts,.product-batch-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:16px}
-.product-batch-media,.product-batch-barcode,.barcode-card,.product-batch-merchants,.product-batch-meta,.product-batch-total,.product-batch-skus{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-.product-batch-skus,.product-batch-merchants,.product-batch-total{background:var(--panel-2);padding:15px;border-radius:12px}
-.product-batch-barcode-copy,.barcode-copy{display:grid}
-.product-batch-barcode img,.barcode-art img{width:190px;background:white;padding:6px;border-radius:7px}
-.product-batch-photo{height:125px;border-radius:12px}
-.message{display:grid;place-items:center;align-content:center;gap:14px;padding:35px 18px;text-align:center}
-.spin{animation:spin 1s infinite linear}
-@keyframes spin{to{transform:rotate(360deg)}}
-.extra-average{display:none}
-@container workspace (max-width:740px){
-  .toolbar .finder{flex-basis:100%}
-  .toolbar .actions{margin-inline-start:auto;flex-wrap:wrap}
-  .toolbar select{flex:1}
-}
-@container workspace (max-width:520px){
-  .toolbar .actions{width:100%}
-  .toolbar .actions :deep(button){flex:1;padding:0 5px;font-size:13px}
-}
-@container record (max-width:550px){
-  .identity{flex-direction:column;gap:12px;padding:15px}
-  .intro h2,.alternate-title{font-size:16px}
-  .intro h2{margin:3px 0 5px}
-  .stats{padding:12px;gap:10px;margin:0 14px;grid-template-columns:auto 1fr}
-  .stats div+div{padding-inline-start:10px}
-  .stats div:last-child{display:none}
-  .extra-average{display:block}
-  .tools,.columns{padding-inline:14px}
-  .tools{padding-block:12px;gap:8px}
-  .tools .finder{flex-basis:100%}
-  .tools select{flex:1;min-width:0}
-  .columns{grid-template-columns:1fr auto;gap:6px}
-  div.columns{display:none}
-  .variant-name{grid-column:1;grid-row:1/3}
-  .variant>span:nth-child(2){font-size:13px}
-  .variant>span:not(:first-child){max-width:33cqw}
-  .record .comparison{min-height:330px}
-  .sheet{min-height:300px}
-}
-@media (max-height:820px){
-  .identity{padding-block:16px}
-  .stats{padding-block:10px}
-  .tools{padding-block:12px}
+@container record (max-width: 550px) {
+  .identity { flex-direction: column; gap: var(--space-3); }
+  .intro h2 { font-size: 17px; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stats > div { padding: var(--space-2) var(--space-3); }
+  .stats > div:nth-child(3) { grid-column: 1 / -1; border-inline-start: 0; border-top: var(--rule); }
+  .stats dd { font-size: 17px; }
+  .variant-heading { padding-top: var(--space-4); }
+  .tools .finder { flex-basis: 100%; max-width: none; }
+  .tools select { flex: 1; min-width: 0; }
+  div.columns { display: none; }
+  .rows { border-top: var(--rule); }
+  .variant.columns { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name price" "name qty"; gap: var(--space-1) var(--space-3); }
+  .variant-name { grid-area: name; }
+  .variant-price { grid-area: price; font-size: 14px; }
+  .variant-qty { grid-area: qty; }
+  .variant > span:not(:first-child) { max-width: 42cqi; }
+  .swatch { width: 40px; height: 40px; }
 }
 </style>

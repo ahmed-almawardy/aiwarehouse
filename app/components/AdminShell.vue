@@ -111,10 +111,20 @@ watch(navEntries, (entries) => {
   }
 }, { immediate: true })
 
+/* The top bar sticks to the top of the page (on phones it wraps onto two rows): its height is published as
+   --admin-topbar-h, so a page's own sticky bars can sit right under it. */
+const topbar = ref<HTMLElement | null>(null)
+const topbarHeight = ref(0)
+let topbarObserver: ResizeObserver | undefined
+
 onMounted(async () => {
   phoneQuery = window.matchMedia(PHONE)
   onPhoneChange()
   phoneQuery.addEventListener('change', onPhoneChange)
+  if (topbar.value && typeof ResizeObserver !== 'undefined') {
+    topbarObserver = new ResizeObserver(() => { topbarHeight.value = topbar.value?.offsetHeight ?? 0 })
+    topbarObserver.observe(topbar.value)
+  }
   try {
     await currentUser.load({ force: true })
     if (!canOpenPage(props.active, user.value?.role)) {
@@ -134,6 +144,7 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => {
   phoneQuery?.removeEventListener('change', onPhoneChange)
+  topbarObserver?.disconnect()
   notificationApi.stop()
   glideFrom.value = activeLinkTop() // the next page's menu glides from here
 })
@@ -261,7 +272,7 @@ async function signOut() {
 </script>
 
 <template>
-  <div class="admin-shell" :class="{ 'nav-collapsed': collapsed, 'mobile-open': phoneMenuOpen }">
+  <div class="admin-shell" :class="{ 'nav-collapsed': collapsed, 'mobile-open': phoneMenuOpen }" :style="topbarHeight ? { '--admin-topbar-h': topbarHeight + 'px' } : undefined">
     <aside ref="sidebar" class="admin-sidebar">
       <NuxtLink :to="homePath" class="admin-brand" aria-label="AI Warehouse home">
         <span class="admin-brand-mark"><Sparkles :size="20" /></span>
@@ -316,7 +327,7 @@ async function signOut() {
     </aside>
 
     <section class="admin-main">
-      <header class="admin-topbar">
+      <header ref="topbar" class="admin-topbar">
         <div class="admin-breadcrumb"><span>AI Warehouse</span><span class="breadcrumb-sep">/</span><strong>{{ t('administration') }}</strong></div>
         <div v-if="user" class="admin-topbar-actions">
           <NuxtLink v-if="canOpenAssistant" :to="ASSISTANT_PATH" class="admin-assistant-button" :title="t('openAssistant')" :aria-label="t('openAssistant')">
