@@ -267,9 +267,9 @@ html[data-theme] :is(.so-primary, .so-withdraw, .add-product-button, .product-ed
    The prefers-reduced-motion rule in section 7 (and the plugin) switch all of it off. */
 .motion-cursor {
   /* Pointer coordinates use the same viewport origin in both reading directions. */
-  position: fixed; inset: 0 auto auto 0; z-index: 10001; width: 40px; height: 40px;
+  position: fixed; inset: 0 auto auto 0; z-index: 10001; width: 100px; height: 100px;
   pointer-events: none; user-select: none; translate: -50% -50%;
-  background: radial-gradient(circle, transparent 3%, color-mix(in srgb, var(--accent) 16%, transparent) 21%, transparent 70%);
+  background: radial-gradient(circle, transparent 3%, color-mix(in srgb, var(--accent) 5%, transparent) 21%, transparent 70%);
   transition: transform 65ms ease-out;
 }
 @media print, (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (forced-colors: active) {
