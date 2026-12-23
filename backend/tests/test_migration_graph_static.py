@@ -41,7 +41,7 @@ def test_migration_chain_has_one_head():
             parents.update(parent)
         elif parent:
             parents.add(parent)
-    assert revisions - parents == {"20261225_0034"}, "Unexpected migration head(s)"
+    assert revisions - parents == {"20261226_0035"}, "Unexpected migration head(s)"
 
 
 def test_legacy_revision_anchor_is_the_parent_of_the_current_baseline():
@@ -73,3 +73,11 @@ def test_description_migration_splits_the_old_text_and_rebuilds_the_audit_trigge
     assert upgrade.count('op.add_column(table, sa.Column("description_ar"') == 1 and "_split(row.description)" in upgrade
     assert upgrade.index("_rebuild_trigger(bind, OLD_TEST, NEW_TEST)") < upgrade.index('op.drop_column(table, "description")')
     assert "_rebuild_trigger(bind, NEW_TEST, OLD_TEST)" in revision.split("\ndef downgrade()", 1)[1]
+
+
+def test_bullets_migration_keeps_old_products_and_records_edits_in_the_audit():
+    revision = (MIGRATIONS / "20261226_0035_product_bullets.py").read_text(encoding="utf-8")
+    upgrade, downgrade = revision.split("def upgrade()", 1)[1].split("def downgrade()", 1)
+    assert "nullable=False, server_default=sa.text(\"'[]'\")" in upgrade  # products from before have none
+    assert "_audit(DESCRIPTION, WITH_BULLETS)" in upgrade
+    assert downgrade.index("_audit(WITH_BULLETS, DESCRIPTION)") < downgrade.index("op.drop_column")

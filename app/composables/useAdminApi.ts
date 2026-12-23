@@ -176,6 +176,9 @@ export interface ProductDetailsPayload extends Dimensions {
   subcategory_id: string | null
   finish_type: string | null
   country_of_origin: string | null
+  /** The numbered list under each description, in order (empty: none). */
+  bullets_ar: string[]
+  bullets_en: string[]
 }
 
 export interface DetailOption { id: string; name: string; category?: string }

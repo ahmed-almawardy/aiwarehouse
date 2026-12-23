@@ -70,10 +70,12 @@ const relationLabel = computed(() => (props.relation || props.product.relation |
         <section v-if="product.description_ar" lang="ar" dir="rtl">
           <strong>الوصف بالعربية</strong>
           <p>{{ product.description_ar }}</p>
+          <ol v-if="product.bullets_ar?.length"><li v-for="(bullet, index) in product.bullets_ar" :key="index">{{ bullet }}</li></ol>
         </section>
         <section v-if="product.description_en" lang="en" dir="ltr">
           <strong>English description</strong>
           <p>{{ product.description_en }}</p>
+          <ol v-if="product.bullets_en?.length"><li v-for="(bullet, index) in product.bullets_en" :key="index">{{ bullet }}</li></ol>
         </section>
       </div>
       <div v-if="product.product_props?.length" class="product-prop-list">
@@ -102,5 +104,5 @@ const relationLabel = computed(() => (props.relation || props.product.relation |
 
 <style scoped>
 .product-prop-list{display:grid;gap:6px;margin:8px 0;padding:9px;border:1px solid var(--border-subtle,var(--line));border-radius:10px;background:var(--surface-muted,var(--panel));color:var(--text-primary,var(--text))}.product-prop-heading{font-size:13px;color:var(--text-secondary,var(--muted))}.product-prop-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:13px;color:var(--text-secondary,var(--muted))}.product-prop-color{width:12px;height:12px;border:1px solid rgba(0,0,0,.18);border-radius:50%;flex:none}.product-prop-name{flex:1;min-width:55px}.product-prop-row strong{color:var(--text-primary,var(--text))}
-.product-description-bilingual{display:grid;gap:8px;margin:9px 0;color:var(--text);font-size:16px;font-weight:700;letter-spacing:0;line-height:1.8}.product-description-bilingual section{padding:9px 10px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}.product-description-bilingual section[lang="en"]{background:var(--panel)}.product-description-bilingual strong{display:block;color:var(--text);font-size:13px;margin-bottom:4px}.product-description-bilingual p{margin:0;white-space:pre-wrap}
+.product-description-bilingual{display:grid;gap:8px;margin:9px 0;color:var(--text);font-size:16px;font-weight:700;letter-spacing:0;line-height:1.8}.product-description-bilingual section{padding:9px 10px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}.product-description-bilingual section[lang="en"]{background:var(--panel)}.product-description-bilingual strong{display:block;color:var(--text);font-size:13px;margin-bottom:4px}.product-description-bilingual p{margin:0;white-space:pre-wrap}.product-description-bilingual ol{margin:4px 0 0;padding-inline-start:1.6em;list-style:decimal}
 </style>

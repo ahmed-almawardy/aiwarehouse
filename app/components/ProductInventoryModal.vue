@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * Add Inventory modal: a "Product" tab (English and Arabic titles, optional brand, Arabic and English descriptions,
- * photo) and one tab per variant (merchant SKUs, price, quantity, colour with its Arabic name, Arabic and English
+ * Add Inventory modal: a "Product" tab (English and Arabic titles, optional brand, Arabic and English descriptions, each
+ * with its bullets) and one tab per variant (merchant SKUs, price, quantity, colour with its Arabic name, Arabic and English
  * descriptions, photo). Brand and the separate Product Details group are optional. A product description is copied, as it is typed, to the
  * variants that still have the product's text in that language; a variant's own edits stay on the variant.
  *
@@ -25,6 +25,7 @@ import { Image as ImageIcon,
 import { ar, en } from '@nuxt/ui/locale'
 import EntityAutocomplete from './common/EntityAutocomplete.vue'
 import CountryOfOrigin from './CountryOfOrigin.vue'
+import DescriptionBullets from './DescriptionBullets.vue'
 import { useProductDetails } from '~/composables/useProductDetails'
 import ProductLookup from './ProductLookup.vue'
 import ProductDimensions from './ProductDimensions.vue'
@@ -43,10 +44,11 @@ import { CURRENCY, MAX_VARIANTS, OTHER_CATEGORY, PRODUCT_STATUSES, optionalText,
 import { variantLabel } from '~/utils/variantLabel'
 
 const STATUS_LABELS: Record<ProductStatus, string> = { draft: 'statusDraft', in_stock: 'statusInStock', out_of_stock: 'statusOutOfStock' }
-/** The Arabic and English descriptions of the product and of each variant (Arabic typed right to left). */
+/** The Arabic and English descriptions of the product and of each variant (Arabic typed right to left); `bullets` is the
+ *  list under the product's. */
 const DESCRIPTION_FIELDS = [
-  { key: 'descriptionAr', label: 'invDescriptionAr', dir: 'rtl', lang: 'ar' },
-  { key: 'descriptionEn', label: 'invDescriptionEn', dir: 'ltr', lang: 'en' },
+  { key: 'descriptionAr', bullets: 'bulletsAr', label: 'invDescriptionAr', dir: 'rtl', lang: 'ar' },
+  { key: 'descriptionEn', bullets: 'bulletsEn', label: 'invDescriptionEn', dir: 'ltr', lang: 'en' },
 ] as const
 
 const props = defineProps<{ product?: AdminProduct | null }>()
@@ -522,17 +524,20 @@ onBeforeUnmount(() => {
             id="inv-product-descriptions" class="inv-wide" :title="`${t('invDescriptions')} *`" :summary="productDescriptionsSummary"
             :invalid="anyError('product', ['descriptionAr', 'descriptionEn'])" :open="foldOpen('product:descriptions')" @update:open="setFold('product:descriptions', $event)"
           >
-              <!-- Arabic and English side by side in one row (they stack on a phone). -->
+              <!-- Arabic and English side by side in one row, each with its bullets under it (they stack on a phone). -->
               <div class="inv-pair">
-                <label v-for="field in DESCRIPTION_FIELDS" :key="field.key" :class="['inv-field', { invalid: fieldError('product', field.key) }]">
-                  <span>{{ t(field.label) }} *</span>
-                  <textarea
-                    :value="store.draft.product[field.key]" rows="4" maxlength="10000" :dir="field.dir" :lang="field.lang"
-                    :aria-invalid="!!fieldError('product', field.key)"
-                    @input="store.setDescription(field.key, ($event.target as HTMLTextAreaElement).value)"
-                  />
-                  <small v-if="fieldError('product', field.key)" class="inv-error">{{ fieldError('product', field.key) }}</small>
-                </label>
+                <div v-for="field in DESCRIPTION_FIELDS" :key="field.key" class="inv-described">
+                  <label :class="['inv-field', { invalid: fieldError('product', field.key) }]">
+                    <span>{{ t(field.label) }} *</span>
+                    <textarea
+                      :value="store.draft.product[field.key]" rows="4" maxlength="10000" :dir="field.dir" :lang="field.lang"
+                      :aria-invalid="!!fieldError('product', field.key)"
+                      @input="store.setDescription(field.key, ($event.target as HTMLTextAreaElement).value)"
+                    />
+                    <small v-if="fieldError('product', field.key)" class="inv-error">{{ fieldError('product', field.key) }}</small>
+                  </label>
+                  <DescriptionBullets :bullets="store.draft.product[field.bullets]" :lang="field.lang" :dir="field.dir" :of="t(field.label)" />
+                </div>
               </div>
           </FoldSection>
           <!-- No photos or videos of the product's own: its photo is the first photo of its first variant. -->
@@ -773,6 +778,7 @@ onBeforeUnmount(() => {
 .inv-tab.active, .inv-chip.active { box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 28%, transparent); }
 .inv-tab.invalid, .inv-chip.invalid { box-shadow: 0 3px 10px color-mix(in srgb, var(--danger) 18%, transparent); }
 .inv-tab { padding-inline: 13px; white-space: nowrap; overflow: hidden; }
+.inv-tab svg { flex: none; }
 .inv-tab:hover:not(:disabled), .inv-chip:hover { border-color: var(--accent-border); color: var(--text); }
 .inv-tab.active, .inv-chip.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
 .inv-tab.invalid, .inv-chip.invalid { border-color: var(--danger); background: var(--danger-soft); }
@@ -799,6 +805,7 @@ onBeforeUnmount(() => {
 .inv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 /* The Arabic and English descriptions (product and variant) share one row, two equal columns. */
 .inv-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.inv-described { display: grid; gap: 10px; min-width: 0; }
 /* Folded groups (FoldSection): the colour (wider) with the optional style and size beside it; price, quantity, set of. */
 /* Colour and style, then size and label (two by two). */
 .inv-look { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
@@ -908,6 +915,8 @@ onBeforeUnmount(() => {
 .inv-duplicate span { flex: 1 1 220px; }
 .inv-duplicate button { height: 32px; padding-inline: 12px; border: 1px solid var(--warning); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font: inherit; font-weight: 750; cursor: pointer; }
 
+/* Narrow columns: Product and Add variant take two places each, so their words and icons fit. */
+@media (max-width: 900px) { .inv-tabs .inv-tab { grid-column: span 2; } }
 @media (max-width: 600px) {
   .inv-backdrop { padding: 0; align-items: end; }
   .inv-modal { max-height: 100dvh; border-radius: var(--radius-xl) var(--radius-xl) 0 0; }

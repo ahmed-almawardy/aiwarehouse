@@ -31,6 +31,9 @@ export interface CatalogProduct {
   name?: string
   description_ar?: string | null
   description_en?: string | null
+  /** The numbered list under each description. */
+  bullets_ar?: string[]
+  bullets_en?: string[]
   price?: number | string
   currency?: string
   quantity?: number

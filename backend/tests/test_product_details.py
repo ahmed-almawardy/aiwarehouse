@@ -109,3 +109,33 @@ async def test_dimensions_variant_attributes_and_units(world):
     assert updated["shape"] is None and updated["material"] == "Paper"
     cleared = (await client.patch(url, json=dict.fromkeys(fields))).json()["product"]
     assert all(cleared[key] is None for key in fields)
+
+
+@needs_db
+async def test_bullets_under_each_description(world):
+    """Two ordered lists on the product: tidied, optional, and each language is edited on its own."""
+    client = world.client
+    arabic = ["زجاج  مقاوم للحرارة ", "غطا محكم"]
+    created = await _post(world, _payload(_variant(world.noon.id, "BUL-1"), bullets_ar=arabic, bullets_en=["Heat\nresistant glass", "  ", "Tight lid", "Tight lid"]))
+    assert created.status_code == 201, created.text
+    product = created.json()["product"]
+    assert product["bullets_ar"] == ["زجاج مقاوم للحرارة", "غطا محكم"]
+    assert product["bullets_en"] == ["Heat resistant glass", "Tight lid", "Tight lid"]  # in order, blank ones dropped, repeats kept
+    assert "bullets_en" not in product["product_props"][0]  # the product's only
+    url = f"{BASE}/{product['id']}"
+
+    edited = (await client.patch(url, json={"bullets_en": ["Tight lid", "One litre"]})).json()["product"]
+    assert edited["bullets_en"] == ["Tight lid", "One litre"] and edited["bullets_ar"] == product["bullets_ar"]
+    untouched = (await client.patch(url, json={"finish_type": "Clear"})).json()["product"]
+    assert untouched["bullets_en"] == edited["bullets_en"]
+    longest = ["x" * 1000] * 200
+    assert (await client.patch(url, json={"bullets_ar": longest})).json()["product"]["bullets_ar"] == longest
+    for invalid in ({"bullets_ar": ["x" * 1001]}, {"bullets_ar": ["x"] * 201}, {"bullets_ar": "x"}, {"bullets_ar": [1]}, {"bullets_en": [None]}):
+        assert (await client.patch(url, json=invalid)).status_code == 422, invalid
+    cleared = (await client.patch(url, json={"bullets_ar": [], "bullets_en": None})).json()["product"]
+    assert cleared["bullets_ar"] == cleared["bullets_en"] == []
+
+    plain = (await _post(world, _payload(_variant(world.noon.id, "BUL-2"), name="No bullets"))).json()["product"]
+    assert plain["bullets_ar"] == plain["bullets_en"] == []
+    legacy = await client.post(BASE, json={"name": "JSON create", "price": "5", "quantity": 0, "color_name": "Red", "color_hex": "#FF0000", "bullets_en": ["One"]})
+    assert legacy.status_code == 201 and legacy.json()["product"]["bullets_en"] == ["One"], legacy.text

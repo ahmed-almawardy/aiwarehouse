@@ -5,6 +5,7 @@
  */
 import type { AdminMedia, AdminProduct, ProductDetailsPayload, InventoryProductPayload, InventoryVariantPayload, ProductPropBatch } from '../composables/useAdminApi'
 
+import { readBullets, writeBullets } from './bullets'
 import { dimensionErrors, dimensionKeys, readDimensions, writeDimensions } from './dimensions'
 
 export const MAX_VARIANTS = 50
@@ -68,6 +69,7 @@ export type ProductStatus = typeof PRODUCT_STATUSES[number]
 export function productDetails(product?: AdminProduct | null) {
   return {
     ...readDimensions(product),
+    bulletsAr: readBullets(product?.bullets_ar), bulletsEn: readBullets(product?.bullets_en),
     manufacturerId: product?.manufacturer_id ?? null, subcategoryId: product?.subcategory_id ?? null,
     finishType: product?.finish_type ?? '', countryOfOrigin: product?.country_of_origin ?? null,
   }
@@ -76,6 +78,7 @@ export function productDetails(product?: AdminProduct | null) {
 export function detailsPayload(product: ProductFields): ProductDetailsPayload {
   return {
     ...writeDimensions(product),
+    bullets_ar: writeBullets(product.bulletsAr), bullets_en: writeBullets(product.bulletsEn),
     manufacturer_id: product.manufacturerId || null, subcategory_id: product.subcategoryId || null,
     finish_type: optionalText(product.finishType) || null, country_of_origin: product.countryOfOrigin || null,
   }
@@ -338,7 +341,10 @@ const cloneMedia = (owner: MediaOwner): MediaOwner => ({
 export function cloneDraft(draft: Draft): Draft {
   return {
     ...draft,
-    product: { ...draft.product, ...cloneMedia(draft.product) },
+    product: {
+      ...draft.product, ...cloneMedia(draft.product),
+      bulletsAr: draft.product.bulletsAr.map(bullet => ({ ...bullet })), bulletsEn: draft.product.bulletsEn.map(bullet => ({ ...bullet })),
+    },
     variants: draft.variants.map(v => ({
       ...v, ...cloneMedia(v), original: v.original && { ...v.original }, skus: v.skus.map(row => ({ ...row })), pending: v.pending && { ...v.pending },
     })),

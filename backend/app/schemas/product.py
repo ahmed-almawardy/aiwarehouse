@@ -40,6 +40,7 @@ COUNTRY_CODES = frozenset((
 MEASUREMENTS = ('product_length', 'product_width', 'product_height', 'product_weight', 'packaging_length', 'packaging_width', 'packaging_height', 'packaging_weight')
 Measurement = Annotated[Decimal, Field(gt=0, max_digits=18, decimal_places=6, allow_inf_nan=False)]
 UnitName = Annotated[str, Field(min_length=1, max_length=40)]
+Bullets = Annotated[list[Annotated[str, Field(max_length=1000)]], Field(max_length=200)]
 
 
 class ProductDetails(BaseModel):
@@ -79,6 +80,15 @@ class ProductDetails(BaseModel):
             if (getattr(self, field) is None) != (getattr(self, field + "_unit") is None):
                 raise ValueError(f"Provide both {field} and its unit.")
         return self
+
+    # The numbered list under each description (the Arabic and the English one), in order; null clears it.
+    bullets_ar: Bullets | None = None
+    bullets_en: Bullets | None = None
+
+    @field_validator("bullets_ar", "bullets_en")
+    @classmethod
+    def clean_bullets(cls, value: list[str] | None) -> list[str]:
+        return [text for bullet in value or [] if (text := " ".join(bullet.split()))]
 
     manufacturer_id: UUID | None = None
     subcategory_id: UUID | None = None

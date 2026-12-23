@@ -629,11 +629,13 @@ onBeforeUnmount(() => {
             <section v-if="product.description_ar" class="bilingual-description bilingual-description-ar" lang="ar" dir="rtl">
               <strong>الوصف بالعربية</strong>
               <p>{{ product.description_ar }}</p>
+              <ol v-if="product.bullets_ar?.length"><li v-for="(bullet, index) in product.bullets_ar" :key="index">{{ bullet }}</li></ol>
             </section>
             <USeparator v-if="product.description_ar && product.description_en" />
             <section v-if="product.description_en" class="bilingual-description bilingual-description-en" lang="en" dir="ltr">
               <strong>English description</strong>
               <p>{{ product.description_en }}</p>
+              <ol v-if="product.bullets_en?.length"><li v-for="(bullet, index) in product.bullets_en" :key="index">{{ bullet }}</li></ol>
             </section>
           </template>
           <p v-else dir="auto">{{ t('noDescription') }}</p>
@@ -818,6 +820,9 @@ div.columns { border-block: var(--rule); background: var(--panel-2); color: var(
 .sheet a { min-height: 40px; color: var(--accent-text); }
 .sheet a:hover { text-decoration: underline; }
 .product-batch-ai, .product-batch-descriptions, .bilingual-description { display: grid; gap: var(--space-3); }
+.bilingual-description p { margin: 0; }
+.bilingual-description ol { display: grid; gap: var(--space-1); max-width: 75ch; margin: 0; padding-inline-start: 1.6em; line-height: 1.7; list-style: decimal; }
+.bilingual-description li::marker { color: var(--accent-text); font-weight: 700; }
 .product-batch-photo { height: 120px; border-radius: 12px; }
 .product-batch-barcode-copy, .barcode-copy { display: grid; gap: 2px; }
 /* A fixed height (the width follows the code's length): the block keeps its size while the image loads. */

@@ -233,6 +233,9 @@ class Product(Base):
     brand: Mapped[str | None] = mapped_column(String(160), nullable=True, index=True)
     description_ar: Mapped[str | None] = mapped_column(Text, nullable=True)
     description_en: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The numbered list under each description: its bullets, in order.
+    bullets_ar: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'"))
+    bullets_en: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'"))
     # Set by hand in Edit product: draft | in_stock | out_of_stock (PRODUCT_STATUSES). New products start
     # as in_stock / out_of_stock from their quantity (initial_product_status).
     status: Mapped[str] = mapped_column(String(30), default="draft", index=True)

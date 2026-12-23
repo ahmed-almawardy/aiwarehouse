@@ -9,6 +9,8 @@ the category. Each category includes General. Nothing is assigned automatically.
 - `finish_type` accepts up to 160 characters. `country_of_origin` stores an ISO 3166-1 alpha-2 code.
   The picker includes 249 countries and territories. It searches Arabic and English names and codes and uses bundled SVG flags.
 - Clearing a field on edit sends null. An omitted field on PATCH stays unchanged except that changing category clears any previous subcategory.
+- `bullets_ar` and `bullets_en` are the numbered lists under the Arabic and English descriptions: ordered lists of texts, empty when there are
+  none (up to 200 each, 1,000 characters a bullet). Sending one replaces that list and leaves the other alone. `GET` returns them with the product.
 - The lookup lists are returned by `GET /api/v1/products/categories`. Admins and developers can reuse or create an option through
   `POST /api/v1/products/detail-options` with `kind`, `name` and, for a subcategory, `category`.
 
@@ -27,6 +29,8 @@ Restart the backend and frontend. The Compose startup command handles the Alembi
 Revision `20261223_0032` keeps existing products and adds the lookup tables, fields and audit changes.
 Downgrading to `20261222_0031` deletes the four new columns and lookup tables.
 Revision `20261225_0034` adds the table of typed purchase prices (Accounting). Downgrading it deletes those prices only.
+Revision `20261226_0035` adds the description bullets to products (none on the products you have) and records their edits in the
+product history. Downgrading it deletes the bullets only.
 
 ## Verification
 

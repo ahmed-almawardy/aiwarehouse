@@ -137,13 +137,48 @@ const optionalDetails = draftLogic.initialDraft({
   subcategory_id: 'desk-id', subcategory_name: 'Desks', finish_type: '  Satin  ', country_of_origin: 'EG',
 })
 assert.deepEqual(draftLogic.detailsPayload(optionalDetails.product), {
-  manufacturer_id: 'maker-id', subcategory_id: 'desk-id', finish_type: 'Satin', country_of_origin: 'EG',
+  manufacturer_id: 'maker-id', subcategory_id: 'desk-id', finish_type: 'Satin', country_of_origin: 'EG', bullets_ar: [], bullets_en: [],
 })
 assert.deepEqual(draftLogic.detailsPayload(draftLogic.productDetails()), {
-  manufacturer_id: null, subcategory_id: null, finish_type: null, country_of_origin: null,
+  manufacturer_id: null, subcategory_id: null, finish_type: null, country_of_origin: null, bullets_ar: [], bullets_en: [],
 })
 assert.equal(draftLogic.categoryOf({ category: '  Home   kitchen ' }), 'Home kitchen')
 assert.equal(draftLogic.initialDraft({ id: 'p', name: 'Old', brand: null, images: [], videos: [], product_props: [], status: 'in_stock' }).product.category, 'Other')
+// Bullets under the product's descriptions: typed in an input, read-only in their place after ✓, each language on its own.
+{
+  const { addBullet, cancelBullet, confirmBullet, removeBullet, readBullets, writeBullets, MAX_BULLETS } = await import('../app/utils/bullets.ts')
+  const texts = list => list.map(bullet => bullet.typing === null ? bullet.text : `[${bullet.typing}]`)
+  const draft = draftLogic.initialDraft({ id: 'p', name: 'Box', product_props: [], status: 'in_stock', bullets_ar: ['أول', 'تاني'] })
+  const { bulletsAr, bulletsEn } = draft.product
+  assert.deepEqual([texts(bulletsAr), texts(bulletsEn)], [['أول', 'تاني'], []], 'a saved product opens with its bullets')
+  addBullet(bulletsEn)
+  assert.equal(confirmBullet(bulletsEn[0]), false, '✓ with nothing typed does nothing')
+  bulletsEn[0].typing = '  Tight   lid\n'
+  assert.deepEqual(writeBullets(bulletsEn), ['Tight lid'], 'Save before ✓ keeps what was typed')
+  addBullet(bulletsEn)
+  assert.deepEqual(texts(bulletsEn), ['Tight lid', '[]'], '"Add a bullet" confirms the open one first')
+  addBullet(bulletsEn)
+  assert.deepEqual(texts(bulletsEn), ['Tight lid', '[]'], 'and never leaves two empty inputs')
+  assert.deepEqual(writeBullets(bulletsEn), ['Tight lid'], 'an empty input is not saved')
+  bulletsEn[0].typing = 'Changed'
+  cancelBullet(bulletsEn, bulletsEn[0])
+  cancelBullet(bulletsEn, bulletsEn[1])
+  assert.deepEqual(texts(bulletsEn), ['Tight lid'], 'Cancel brings the bullet back as it was; a new one goes away')
+  bulletsAr[0].typing = 'الأول'
+  assert.equal(confirmBullet(bulletsAr[0]), true)
+  addBullet(bulletsAr)
+  assert.equal(new Set(bulletsAr.map(bullet => bullet.key)).size, 3)
+  const job = draftLogic.cloneDraft(draft)
+  removeBullet(bulletsAr, bulletsAr[1])
+  bulletsAr[0].typing = 'later'
+  assert.deepEqual([texts(bulletsAr), texts(job.product.bulletsAr)], [['[later]', '[]'], ['الأول', 'تاني', '[]']], 'a save job keeps its own copy')
+  assert.deepEqual(draftLogic.createPayload(job).bullets_ar, ['الأول', 'تاني'], 'an edited bullet keeps its place')
+  const full = readBullets(Array.from({ length: MAX_BULLETS }, () => 'x'))
+  addBullet(full)
+  assert.equal(full.length, MAX_BULLETS)
+}
+assert.match(draftStore, /product: \{ \.\.\.productDetails\(product\.value\), \.\.\.saved\.product \}/, 'a draft saved before bullets existed keeps the product\'s own')
+assert.match(inventoryModal, /<\/label>\s*<DescriptionBullets :bullets="store\.draft\.product\[field\.bullets\]" :lang="field\.lang"/, 'each description of the product is followed by its bullets')
 const dimensionLogic = await import('../app/utils/dimensions.ts')
 for (const field of dimensionLogic.measurements) {
   const unit = field + '_unit'
@@ -172,7 +207,7 @@ assert.equal(draftLogic.skuProblem(fresh, { sku: ' s26-blk ', merchantText: 'Noo
 assert.equal(draftLogic.skuProblem(fresh, { sku: 'NEW-1', merchantText: 'No', merchantId: null }, false), 'invMerchantRequired')
 assert.equal(draftLogic.skuProblem(fresh, { sku: 'NEW  1', merchantText: 'Noon', merchantId: 'm1' }, true), '')
 assert.deepEqual(draftLogic.createPayload({ ...fresh, product: { ...fresh.product, name: ' Galaxy ', nameAr: ' جالاكسي ', brand: ' ', category: ' Phones ', descriptionAr: 'موبايل', descriptionEn: 'Phone' } }), {
-  manufacturer_id: null, subcategory_id: null, finish_type: null, country_of_origin: null,
+  manufacturer_id: null, subcategory_id: null, finish_type: null, country_of_origin: null, bullets_ar: [], bullets_en: [],
   name: 'Galaxy', name_ar: 'جالاكسي', brand: null, category: 'Phones', fn_sku: null, description_ar: 'موبايل', description_en: 'Phone',
   variants: [{ price: '1499.50', quantity: 3, color_name: 'أسود', color_hex: '#000000', currency: 'EGP', description_ar: '١٢٨ جيجا', description_en: '128 GB', merchant_skus: [{ merchant_id: 'm1', sku: 'S26-BLK' }], set_of: null, shape: null, material: null, style: null, size: null, label: null, fn_sku: null, photo_count: 0 }],
   photo_count: 0,

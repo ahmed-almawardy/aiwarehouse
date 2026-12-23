@@ -179,6 +179,8 @@ def serialize_product(product: Product, confidence: float | None = None) -> dict
         "fn_sku": product.fn_sku,
         "description_ar": product.description_ar,
         "description_en": product.description_en,
+        "bullets_ar": product.bullets_ar or [],
+        "bullets_en": product.bullets_en or [],
         # Summaries of the newest variant (kept for older clients and the chat assistant).
         "price": latest["price"] if latest else "0.00",
         "currency": latest["currency"] if latest else settings.product_currency.upper(),

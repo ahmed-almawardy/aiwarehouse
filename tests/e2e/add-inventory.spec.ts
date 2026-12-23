@@ -513,6 +513,144 @@ test('the field groups fold; a variant asks for an FN SKU only when one of its m
   await dialog.getByRole('button', { name: 'Click again to discard' }).click()
 })
 
+test('each description of the product has its own bullets: ✓ keeps one in its place, the pen opens it again', async ({ page }) => {
+  test.setTimeout(60_000) // an add, a refresh and an edit, each saved
+  const name = `E2E Bullets ${stamp}`
+  await signIn(page, ADMIN)
+  await page.goto('/admin/productInventory')
+  await page.getByRole('button', { name: 'Add product' }).click()
+  const dialog = page.getByRole('dialog')
+  await fillProduct(page, name)
+  const list = (language: string) => dialog.getByRole('list', { name: `Bullets: Description (${language})` })
+  const add = (language: string) => dialog.getByRole('button', { name: `Add a bullet: Description (${language})` })
+  const input = (number: number, language: string) => dialog.getByRole('textbox', { name: `Bullet ${number}: Description (${language})` })
+  const ok = dialog.getByRole('button', { name: 'Save bullet' })
+  await expect(dialog.getByRole('list', { name: /^Bullets/ })).toHaveCount(0) // optional: just the two small buttons
+
+  // The button opens a rounded input; ✓ waits for a text, then the bullet is read-only in its place in the <ol>.
+  await add('English').click()
+  await expect(input(1, 'English')).toBeFocused()
+  await expect(ok).toBeDisabled()
+  await input(1, 'English').fill('Heat resistant glass that goes from the freezer to the oven, and is easy to clean')
+  await ok.click()
+  await expect(dialog.locator('ol[lang="en"][dir="ltr"] > li')).toHaveText(['Heat resistant glass that goes from the freezer to the oven, and is easy to clean'])
+  await expect(list('English').getByRole('textbox')).toHaveCount(0)
+  await expect(add('English')).toBeFocused() // ready for the next one
+  // Enter is ✓ too, and "Add a bullet" confirms the one still open.
+  await add('English').press('Enter')
+  await input(2, 'English').fill('Tight lid')
+  await input(2, 'English').press('Enter')
+  await add('English').click()
+  await input(3, 'English').fill('  One   litre ')
+  await add('English').click()
+  await expect(list('English').getByRole('listitem').locator('.text')).toHaveText([/^Heat/, 'Tight lid', 'One litre'])
+  // Escape leaves the empty input, not the window.
+  await input(4, 'English').press('Escape')
+  await expect(list('English').getByRole('listitem')).toHaveCount(3)
+  await expect(dialog).toBeVisible()
+  // Two short bullets share a row; a long one has the whole row.
+  const rows = () => list('English').getByRole('listitem').evaluateAll(items => items.map(item => Math.round(item.getBoundingClientRect().top)))
+  const [long, second, third] = await rows()
+  expect(second).toBeGreaterThan(long!)
+  expect(third).toBe(second)
+
+  // The Arabic bullets are under the Arabic description, the English ones under the English description.
+  await add('Arabic').click()
+  await input(1, 'Arabic').fill('غطا محكم')
+  await ok.click()
+  await expect(dialog.locator('ol[lang="ar"][dir="rtl"] > li')).toHaveText(['غطا محكم'])
+  for (const language of ['Arabic', 'English']) {
+    const [description, bullets] = await Promise.all([dialog.getByLabel(`Description (${language}) *`).boundingBox(), list(language).boundingBox()])
+    expect(bullets!.y).toBeGreaterThan(description!.y + description!.height)
+    expect([bullets!.x, bullets!.width]).toEqual([description!.x, description!.width])
+  }
+
+  // The pen opens the same bullet in its place: Escape gives the old text back, ✓ takes the new one.
+  await dialog.getByRole('button', { name: 'Edit bullet 2' }).click()
+  await expect(input(2, 'English')).toHaveValue('Tight lid')
+  await input(2, 'English').fill('Nothing')
+  await input(2, 'English').press('Escape')
+  await dialog.getByRole('button', { name: 'Edit bullet 2' }).click()
+  await input(2, 'English').fill('Tight lid with four locks')
+  await ok.click()
+  await expect(list('English').getByRole('listitem').locator('.text')).toHaveText([/^Heat/, 'Tight lid with four locks', 'One litre'])
+
+  // A refresh loses nothing, not even a bullet still being typed; saving keeps it too.
+  await add('Arabic').click()
+  await input(2, 'Arabic').fill('لتر واحد')
+  await page.waitForTimeout(700)
+  await page.reload()
+  await expect(input(2, 'Arabic')).toHaveValue('لتر واحد')
+  await expect(list('English').getByRole('listitem')).toHaveCount(3)
+  await dialog.getByRole('button', { name: 'Add variant' }).click()
+  await fillVariant(page, { skus: [[`BUL-${stamp}`, 'Jumia']], price: '90', quantity: '2', color: '#FFFFFF', arabic: 'أبيض', description: 'Clear', photo: photo('glass.png') })
+  await expect(dialog.getByRole('button', { name: /^Add a bullet/ })).toHaveCount(0) // the product's descriptions only
+  const response = page.waitForResponse(r => r.url().endsWith('/products/inventory') && r.request().method() === 'POST')
+  await dialog.getByRole('button', { name: 'Add product' }).click()
+  const saved = (await (await response).json()).product
+  expect(saved.bullets_ar).toEqual(['غطا محكم', 'لتر واحد'])
+  expect(saved.bullets_en).toEqual(['Heat resistant glass that goes from the freezer to the oven, and is easy to clean', 'Tight lid with four locks', 'One litre'])
+
+  // The product's details show each list after its description.
+  await expect(page.locator('#variants-panel h2')).toHaveText(name)
+  await page.getByRole('button', { name: 'Product details' }).click()
+  const details = page.locator('.product-details')
+  await expect(details.locator('[lang="ar"] p + ol > li')).toHaveText(['غطا محكم', 'لتر واحد'])
+  await expect(details.locator('[lang="en"] p + ol > li')).toHaveText([/^Heat/, 'Tight lid with four locks', 'One litre'])
+
+  // Edit product: they are there, one is removed, and only that changes.
+  await page.getByRole('button', { name: 'Edit product' }).click()
+  await expect(list('Arabic').getByRole('listitem').locator('.text')).toHaveText(['غطا محكم', 'لتر واحد'])
+  await list('English').getByRole('button', { name: 'Remove bullet 1' }).click()
+  await dialog.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByRole('status').filter({ hasText: `${name} was updated.` })).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: 'Product details' }).click() // a save goes back to the variants
+  await expect(details.locator('[lang="en"] li')).toHaveText(['Tight lid with four locks', 'One litre'])
+  await expect(details.locator('[lang="ar"] li')).toHaveText(['غطا محكم', 'لتر واحد'])
+})
+
+for (const locale of ['ar', 'en'] as const) {
+  test(`the window and the bullets fit every screen (${locale})`, async ({ page }) => {
+    test.setTimeout(60_000)
+    const words = locale === 'ar'
+      ? { product: 'ضيف منتج', add: 'اضف نقطة', type: 'اكتب النقطة', ok: 'احفظ النقطة', discard: ['امسح المسودة', 'دوس تاني عشان تمسح'] }
+      : { product: 'Add product', add: 'Add a bullet', type: 'Write the bullet', ok: 'Save bullet', discard: ['Discard draft', 'Click again to discard'] }
+    await signIn(page, ADMIN, locale)
+    await page.goto('/admin/productInventory')
+    await page.getByRole('button', { name: words.product, exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    const texts = [
+      ['غطا محكم', 'سعة لتر', 'مناسبة للميكروويف والفريزر وغسالة الأطباق وبتتكوم فوق بعضها عشان توفر مكان في الدولاب'],
+      ['Tight lid', 'One litre', `Safe in the microwave and the freezer ${'x'.repeat(90)}`],
+    ]
+    for (const [index, bullets] of texts.entries()) {
+      const box = dialog.locator('.bullets').nth(index)
+      for (const bullet of bullets) {
+        await box.getByText(words.add, { exact: true }).click()
+        await box.getByPlaceholder(words.type).fill(bullet)
+        await box.getByRole('button', { name: words.ok }).click()
+      }
+    }
+    await dialog.locator('.bullets').last().locator('.edit').last().click() // a long text in its input
+    for (const width of [1908, 1200, 820, 601, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 })
+      const problems = await dialog.evaluate(element => {
+        const box = (item: Element) => item.getBoundingClientRect()
+        const cut = [...element.querySelectorAll('.inv-tab, .inv-body, .bullets, .bullets li, .bullets .text')]
+          .filter(item => item.scrollWidth > item.clientWidth + 1).map(item => item.className)
+        const input = element.querySelector('.bullets textarea')!
+        const outside = [...element.querySelectorAll('.bullets li')].filter(item => [...item.children].some(child =>
+          box(child).left < box(item).left || box(child).right > box(item).right || box(child).bottom > box(item).bottom)).length
+        const [arabic, english] = [...element.querySelectorAll('.bullets')].map(box)
+        return { cut, hiddenText: input.scrollHeight > input.clientHeight + 1, outside, stacked: english!.top >= arabic!.bottom }
+      })
+      expect(problems, `at ${width}px`).toEqual({ cut: [], hiddenText: false, outside: 0, stacked: width <= 600 })
+    }
+    for (const name of words.discard) await dialog.getByRole('button', { name }).click()
+    await expect(dialog.locator('.bullets li')).toHaveCount(0)
+  })
+}
+
 test('stock out withdraws from a stock row; a row withdrawn to 0 leaves Stock Out and Stock In', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.goto('/admin/stock-out')

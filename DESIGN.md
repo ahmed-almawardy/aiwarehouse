@@ -175,7 +175,8 @@ Page-specific styles go in the component's `<style scoped>`.
 - **Negative numbers**: only a Stock In's unit price may be negative (a credit from the merchant); every other price and
   every quantity stays 0 or more. A credit lowers the variant's stock value and average price like any stock row.
 - **Add product tabs** (`ProductInventoryModal.vue`): **Product**, one tab per variant (its photo or colour and its number) and **Add
-  variant** sit in rows of up to 7 (4 on a phone); more go to a new row below, and past three rows the strip scrolls. Each tab has a
+  variant** sit in rows of up to 7 (4 on a phone); more go to a new row below, and past three rows the strip scrolls. Below 900px
+  Product and Add variant take two places each, so their words and icons fit. Each tab has a
   soft shadow (stronger and tinted when active or missing something) and room around it, so its whole border shows; a variant with
   something missing gets a small warning badge on its corner. A variant not saved yet has a small round delete icon (×) on its
   top-left corner in both languages (the warning badge moves to the top-right) ("Remove variant 3" / "امسح النوع 3"): it asks first ("Remove variant 3": everything typed in it will be lost),
@@ -388,6 +389,17 @@ Page-specific styles go in the component's `<style scoped>`.
   a variant edited on its own keeps its text, and variant edits never go back to the product.
   The dialog is wide (up to 1200px; full width on a phone): the two titles share one row and the Arabic and English
   descriptions (product and variant) share one row, `.inv-pair`; below 600px they stack.
+- **Description bullets** (Add/Edit product, the product's two descriptions only; `DescriptionBullets.vue`, rules in
+  `utils/bullets.ts`): under each description, its own optional `<ol>` and a small **Add a bullet** / **اضف نقطة** button.
+  - The button opens a rounded input at the end of the list. **✓** (or Enter) makes the bullet read-only in its place, like a merchant
+    SKU: its number, its text, then a pen, its ✓ and ✕. The **pen** opens the same bullet again in its place. ✕ (or Escape) leaves an input as it
+    was; on a read-only bullet ✕ removes it (the second click of a double click never removes a second one).
+  - Any number of them (the API stops at 200 per language, 1,000 characters each). "Add a bullet" confirms the input still open, and so
+    does saving: what was typed is never lost, not even by a refresh.
+  - The Arabic list reads right to left and the English one left to right in both interfaces, so each sits under its description. Two
+    short bullets share a row, a long one takes the whole row, and an input grows with its text; the window keeps the open one whole
+    in view with the button under it. Targets are 28px, 36px on touch screens.
+  - A product's details (Product inventory) and the assistant's product card show each list, numbered, after its description.
 - **One product per name + brand:** a product can't be added twice (case, spacing and Arabic letter forms ignored).
   The English title is the name; no brand matches products without one.
   The form warns early and offers the existing product; the API enforces it (409 `duplicate_product`).
@@ -403,7 +415,8 @@ Page-specific styles go in the component's `<style scoped>`.
   A variant's photos and all videos are `product_media` rows; a product's photos stay in `product_images`.
 - **Descriptions:** a product and each variant have two stored fields, `description_ar` and `description_en` (database columns, API
   fields and form inputs alike); there is no single `description`. Lists show the one in the interface language (the other when it is
-  empty), details show both (`utils/descriptions.ts`). Editing one language leaves the other alone. Only the AI pipeline and the
+  empty), details show both (`utils/descriptions.ts`). Editing one language leaves the other alone. The product's bullets are two ordered
+  lists of texts, `bullets_ar` and `bullets_en` (migration `20261226_0035`). Only the AI pipeline and the
   moderator approval requests still carry a combined "Arabic section, English section" text; it is split into the two fields when a
   product is created from it.
 - **Albums (Product inventory list):** one photo is a plain image; two or more are grouped in a small album (`MediaAlbum.vue`) that
