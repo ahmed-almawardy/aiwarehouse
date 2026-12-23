@@ -232,7 +232,7 @@ normal way.
      - the quantity, and the selling price (per unit) or sales (line total);
      - **Fees and credits**: any number of columns, either **with their sign in the file** (−29.64 is taken, 6.67 is given back, as in Amazon's report) or **always deducted**;
      - where the purchase price comes from: **us** or a column in the file;
-     - **Commission %** of the net sales, and **Tax %** of the net sales less the purchase (0 when there is none; on a loss the tax is negative, as the formula in a sheet gives);
+     - **Commission %** of the net sales, and **Tax %** of the sales less the purchase, before the fees (0 when there is none; on a loss the tax is negative, as the formula in a sheet gives);
      - the transaction date (needed for months), the transaction type and the **total in the file**.
    - **Save template** checks every field first, then asks for the **merchant** the template belongs to. A merchant is required.
 2. **Sheet**: the template's rows in a spreadsheet grid, 100 rows per page.

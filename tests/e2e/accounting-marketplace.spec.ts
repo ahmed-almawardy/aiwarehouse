@@ -155,11 +155,11 @@ test('its SKUs are linked once, prices are typed in the result, month by month',
   await page.keyboard.press('Enter')
   await expect(panel.locator('.pp-tag').filter({ hasText: 'Typed' })).toHaveCount(2)
   await expect(sum(panel, 'cost')).toHaveText('EGP 170.00')
-  // Commission: 44.34 + 5.16; tax: 14% of (443.37 - 150) and of (51.59 - 20).
+  // Commission: 10% of the net sales, 44.34 + 5.16; tax: 14% of the sales less the purchase, (600 - 150) and (88 - 20).
   await expect(sum(panel, 'commission')).toHaveText('EGP 49.50')
-  await expect(sum(panel, 'tax')).toHaveText('EGP 45.49')
-  await expect(sum(panel, 'profit')).toHaveText('EGP 229.97')
-  await expect(panel.locator('.cr-after')).toContainText('EGP 209.97') // less the advertising
+  await expect(sum(panel, 'tax')).toHaveText('EGP 72.52')
+  await expect(sum(panel, 'profit')).toHaveText('EGP 202.94')
+  await expect(panel.locator('.cr-after')).toContainText('EGP 182.94') // less the advertising
 
   // November alone; a price typed there leaves October as it was.
   await panel.getByRole('button', { name: 'Nov 2026' }).click()

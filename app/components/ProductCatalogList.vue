@@ -4,9 +4,9 @@ import { computed, h, onBeforeUnmount, onMounted, nextTick, ref, watch, type Fun
 import { measurements, unitKey } from '~/utils/dimensions'
 import ImportBadge from './ImportBadge.vue'
 import { useImportBadges } from '~/composables/useImportBadges'
-import { Layers, Sparkles,
+import { Sparkles,
   Barcode, ArrowLeft, ArrowUpNarrowWide, ChevronLeft, ChevronRight,
-  Download, ExternalLink,  Image as ImageIcon, LoaderCircle, Package, PackageOpen,  RefreshCw,
+  Download, ExternalLink,  Image as ImageIcon, LoaderCircle, PackageOpen,  RefreshCw,
   Search, Tag, X
 } from '@lucide/vue'
 import {
@@ -141,7 +141,7 @@ async function loadProducts(isRefresh = false): Promise<void> {
     }
     if (selectedId.value && !result.items.some(item => item.id === selectedId.value)) {
       selectedId.value = null
-      activeTab.value = 'products'
+      opened.value = false
     }
     products.value = result.items
     void importBadges.load(result.items.map(item => item.id))
@@ -150,7 +150,7 @@ async function loadProducts(isRefresh = false): Promise<void> {
 
   } catch (cause) {
     if (ticket !== requestId) return
-    activeTab.value = 'products'
+    opened.value = false
     error.value = cause instanceof Error ? cause.message : t('productsLoadFailed')
   } finally {
     if (ticket === requestId) {
@@ -163,44 +163,26 @@ async function loadProducts(isRefresh = false): Promise<void> {
 /** New / Updated badges (a store import saved the product), until this person opens it. */
 const importBadges = useImportBadges()
 const origin = (code: string) => /^[a-z]{2}$/i.test(code) ? new Intl.DisplayNames(locale.value, { type: 'region' }).of(code) : code
-const product = computed(() => products.value.find(p => p.id === selectedId.value) ?? products.value[0])
-type InventoryTab = 'products' | 'variants'
-const activeTab = ref<InventoryTab>('products')
-const tabBar = ref<HTMLElement>()
+const product = computed(() => products.value.find(p => p.id === selectedId.value))
+/** One view at a time: the list of products or, in its place, the product opened from it. */
+const opened = ref(false)
 const root = ref<HTMLElement>()
-/* The page itself scrolls (no panes with scrollbars of their own): each tab comes back where it was left, while a
-   product opened from the list, or the tab that is already open, starts at the top of the tabs. Instant, not the
-   page's smooth scrolling: the content has already changed under it. */
-const scrollMemory: Partial<Record<InventoryTab, number>> = {}
-/** Bring the element's top just under the sticky bars (its scroll-margin-top), only when the page is scrolled past it. */
+/** Bring the element's top just under the top bar (its scroll-margin-top), only when the page is scrolled past it.
+ *  Instant, not the page's smooth scrolling: the content has already changed under it. */
 function revealTop(element = root.value) {
   if (!element) return
   if (element.getBoundingClientRect().top < (parseFloat(getComputedStyle(element).scrollMarginTop) || 0)) {
     element.scrollIntoView({ block: 'start', behavior: 'instant' })
   }
 }
-function switchTab(tab: InventoryTab, focus = false) {
-  if (tab === 'variants' && (!product.value || loading.value || error.value)) return
-  const leaving = activeTab.value
-  if (leaving !== tab) scrollMemory[leaving] = window.scrollY
-  activeTab.value = tab
-  if (tab === 'variants' && product.value && selectedId.value !== product.value.id) {
-    selectedId.value = product.value.id
-    void importBadges.seen(product.value.id)
-  }
-  nextTick(() => {
-    if (focus) tabBar.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true })
-    const saved = leaving === tab ? undefined : scrollMemory[tab]
-    if (saved === undefined) revealTop()
-    else window.scrollTo({ top: saved, behavior: 'instant' })
-  })
-}
-function onTabKey(event: KeyboardEvent) {
-  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-  event.preventDefault()
-  const target = event.key === 'Home' ? 'products' : event.key === 'End' ? 'variants'
-    : activeTab.value === 'products' ? 'variants' : 'products'
-  switchTab(target, true)
+/** The other view has faded out and this one is in: a product starts at its top; the list comes back where it was left,
+ *  on the product that was open. The keyboard follows when it was in the view that left. */
+let listScroll = 0
+function onViewEnter() {
+  if (opened.value) revealTop()
+  else window.scrollTo({ top: listScroll, behavior: 'instant' })
+  if (document.activeElement !== document.body) return
+  root.value?.querySelector<HTMLElement>(opened.value ? '.back' : '.item[aria-current="true"]')?.focus({ preventScroll: true })
 }
 const view = ref<'variants' | 'info'>('variants')
 const variantId = ref('')
@@ -232,35 +214,34 @@ function resetVariants() {
   ascending.value = false
   view.value = 'variants'
 }
-watch(() => product.value?.id, resetVariants, { flush: 'sync' })
 function choose(id: string) {
-  if (id !== product.value?.id) resetVariants()
+  if (id !== selectedId.value) resetVariants()
+  show('variants')
+  if (opened.value) nextTick(() => revealTop()) // saved while it was open: it starts at its top again
+  else listScroll = window.scrollY
   selectedId.value = id
-  view.value = 'variants'
-  variantId.value = ''
+  opened.value = true
   void importBadges.seen(id)
-  delete scrollMemory.variants // the product starts at its top
-  switchTab('variants', true)
 }
 function show(next: 'variants' | 'info') {
   view.value = next
   variantId.value = ''
 }
-/** A variant opens in place of the list, at its top; going back returns to the same spot in the list. */
-let listScroll = 0
+/** A variant opens in place of the product's variants, at its top; going back returns to the same spot among them. */
+let variantsScroll = 0
 function inspect(id: string) {
-  listScroll = window.scrollY
+  variantsScroll = window.scrollY
   variantId.value = id
   nextTick(() => {
     revealTop(detail.value)
     detail.value?.querySelector<HTMLElement>('.back-variants')?.focus({ preventScroll: true })
   })
 }
-function returnToList() {
+function returnToVariants() {
   const id = variantId.value
   variantId.value = ''
   nextTick(() => {
-    window.scrollTo({ top: listScroll, behavior: 'instant' })
+    window.scrollTo({ top: variantsScroll, behavior: 'instant' })
     detail.value?.querySelector<HTMLElement>(`[data-variant="${id}"]`)?.focus({ preventScroll: true })
   })
 }
@@ -343,20 +324,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="root" class="workspace">
-    <div class="tabs-dock">
-      <div class="inventory-tabs" ref="tabBar" role="tablist" :aria-label="t('navProductInventory')" @keydown="onTabKey">
-        <button id="products-tab" type="button" role="tab" aria-controls="products-panel"
-          :aria-selected="activeTab === 'products'" :tabindex="activeTab === 'products' ? 0 : -1" @click="switchTab('products')">
-          <Package :size="18"/>{{ t('products') }}<span v-if="total !== null" class="count">{{ formatNumber(total) }}</span>
-        </button>
-        <button id="variants-tab" type="button" role="tab" aria-controls="variants-panel"
-          :disabled="!product || loading || !!error" :aria-selected="activeTab === 'variants'" :tabindex="activeTab === 'variants' ? 0 : -1"
-          @click="switchTab('variants')">
-          <Layers :size="18"/>{{ t('variants') }}<span v-if="product" class="count">{{ formatNumber(variants.length) }}</span>
-        </button>
-      </div>
-    </div>
-    <div id="products-panel" v-show="activeTab === 'products'" role="tabpanel" aria-labelledby="products-tab">
+    <Transition name="view-fade" mode="out-in" @enter="onViewEnter">
+    <div v-if="!opened || !product" id="products-panel">
       <div class="toolbar">
         <div class="finder">
           <Search :size="18"/>
@@ -375,14 +344,14 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="error" class="message" role="alert">{{ error }} <button @click="loadProducts(true)">{{ t('tryAgain') }}</button></div>
       <div v-else-if="loading" class="message" role="status"><LoaderCircle :size="24" class="spin"/>{{ t('loadingCatalog') }}</div>
-      <div v-else-if="!product" class="message">
+      <div v-else-if="!products.length" class="message">
         <PackageOpen :size="32"/><strong>{{ t('noProducts') }}</strong>{{ t('trySearchOrFilter') }}
         <button @click="clearFilters">{{ t('clearFilters') }}</button>
       </div>
 
       <section v-else class="catalog pane" :aria-label="t('productCatalog')">
         <div class="product-columns product-head" aria-hidden="true">
-          <span>{{ t('invProductTab') }}</span><span>{{ t('variants') }}</span>
+          <span>{{ t('invProductTab') }} <span v-if="total !== null" class="count">{{ formatNumber(total) }}</span></span><span>{{ t('variants') }}</span>
           <span>{{ t('invTotalUnits') }}</span><span>{{ t('inventoryValueTitle') }}</span>
         </div>
         <div class="rows">
@@ -416,7 +385,7 @@ onBeforeUnmount(() => {
             <ChevronRight class="rtl-flip" :size="18"/>
           </button>
         </div>
-        <footer v-if="!loading && !error && products.length > 0" class="paging">
+        <footer class="paging">
           <span v-if="total !== null">
             {{ t('showing') }} <strong>{{ rangeStart }}–{{ rangeEnd }}</strong> {{ t('of') }} <strong>{{ total }}</strong> {{ t('productsUnit') }}
           </span>
@@ -441,19 +410,26 @@ onBeforeUnmount(() => {
         </footer>
       </section>
     </div>
-    <div id="variants-panel" v-show="activeTab === 'variants'" role="tabpanel" aria-labelledby="variants-tab">
-      <section v-if="product" ref="detail" class="record pane" tabindex="-1" :aria-label="batch ? variantTitle(batch) : title(product)">
+    <div v-else id="variants-panel" :key="product.id">
+      <section ref="detail" class="record pane" :aria-label="batch ? variantTitle(batch) : title(product)" @keydown.esc="batch && returnToVariants()">
+        <!-- The way back stays under the top bar: to the products and, from an opened variant, to the product's variants. -->
+        <div class="record-bar">
+          <button type="button" class="back" @click="opened = false"><ArrowLeft :size="16" class="rtl-flip"/>{{ t('products') }}</button>
+          <template v-if="batch">
+            <button type="button" class="back back-variants" @click="returnToVariants"><ArrowLeft :size="16" class="rtl-flip"/>{{ t('productBatches') }}</button>
+            <span class="record-name"><bdi>{{ title(product) }}</bdi></span>
+          </template>
+          <div v-else class="actions"><slot name="product-actions" :product="product"/><slot name="row-actions" :product="product"/></div>
+        </div>
         <template v-if="!batch">
           <div class="identity">
-            <div class="intro">
-              <small v-if="product.brand || product.category"><Joined :parts="[product.brand, product.category]"/></small>
-              <h2 dir="auto">{{ title(product) }}</h2>
-              <div class="meta"><code dir="ltr">{{ product.sku || product.id.slice(0,8) }}</code>
-                <span class="catalog-status">{{ t({ draft: 'statusDraft', in_stock: 'statusInStock', out_of_stock: 'statusOutOfStock' }[product.status] || product.status) }}</span>
-                <span v-if="product.fn_sku" class="detail-fn-sku">{{ t('invFnSku') }} <bdi>{{ product.fn_sku }}</bdi></span>
-              </div>
+            <h2 dir="auto">{{ title(product) }}</h2>
+            <div class="meta">
+              <span v-if="product.brand || product.category"><Joined :parts="[product.brand, product.category]"/></span>
+              <span><code dir="ltr">{{ product.sku || product.id.slice(0,8) }}</code></span>
+              <span class="catalog-status">{{ t({ draft: 'statusDraft', in_stock: 'statusInStock', out_of_stock: 'statusOutOfStock' }[product.status] || product.status) }}</span>
+              <span v-if="product.fn_sku" class="detail-fn-sku">{{ t('invFnSku') }} <bdi>{{ product.fn_sku }}</bdi></span>
             </div>
-            <div class="actions"><slot name="product-actions" :product="product"/><slot name="row-actions" :product="product"/></div>
           </div>
           <dl class="stats">
             <div><dt>{{ t('invTotalUnits') }}</dt><dd>{{ formatNumber(totalUnits(product)) }}</dd></div>
@@ -501,8 +477,7 @@ onBeforeUnmount(() => {
               <button v-if="variants.length" @click="resetVariants">{{ t('clearFilters') }}</button>
             </div>
           </div>
-          <article v-if="batch" :key="batch.id" class="sheet variant-sheet" @keydown.esc="returnToList">
-            <button class="back-variants" @click="returnToList"><ArrowLeft :size="18" class="rtl-flip"/>{{ t('productBatches') }}</button>
+          <article v-if="batch" :key="batch.id" class="sheet variant-sheet">
             <h3><Joined :parts="variantParts(batch)"/> · {{ formatNumber(batch.quantity) }} {{ t('units') }}</h3>
             <dl class="variant-prices">
               <div><dt>{{ t('inventoryVariantPrice') }}</dt><dd><bdi>{{ formatMoney(batch.price, batch.currency) }}</bdi></dd></div>
@@ -680,18 +655,18 @@ onBeforeUnmount(() => {
         </section>
       </section>
     </div>
+    </Transition>
   </div>
 </template>
 
 <style scoped>
-/* Product inventory. The page itself scrolls (no panes with scrollbars of their own); the tabs stay under the top bar on
-   screens tall enough to spare the room. Spacing follows one 4/8 scale; numbers are tabular and end-aligned. */
+/* Product inventory: the products, or the one opened from them. The page itself scrolls (no panes with scrollbars of their
+   own). Spacing follows one 4/8 scale; numbers are tabular and end-aligned. */
 .workspace {
   container: workspace / inline-size; display: flow-root; color: var(--text); font-size: 15px; line-height: 1.5; font-variant-numeric: tabular-nums;
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px;
   --pad: clamp(16px, 1.5vw, 24px); --control: 44px; --field-radius: 11px; --rule: 1px solid var(--line);
-  /* Sticky bars sit under AdminShell's top bar (it publishes its height), and under the tabs when they stick (66px). */
-  --sticky-top: var(--admin-topbar-h, 72px); --dock-h: 66px; --dock-stuck: 0px;
+  --sticky-top: var(--admin-topbar-h, 72px); /* AdminShell publishes its top bar's height: sticky bars sit under it */
   scroll-margin-top: calc(var(--sticky-top) + var(--space-2));
 }
 button { appearance: none; background: transparent; border: 0; color: inherit; padding: 0; font: inherit; }
@@ -704,22 +679,16 @@ small, dt { color: var(--muted); font-size: 13px; font-weight: 500; }
 dt { font-weight: 600; }
 dd { margin: 2px 0 0; font-weight: 700; overflow-wrap: anywhere; }
 
-/* Tabs: a segmented control in a dock that sticks under the top bar ---------------------------------------------- */
-.tabs-dock { margin: calc(-1 * var(--space-2)) 0 var(--space-2); padding-block: var(--space-2); background: var(--bg); }
-@media (min-width: 681px) and (min-height: 700px) {
-  .tabs-dock { position: sticky; top: var(--sticky-top); z-index: 6; }
-  .workspace { --dock-stuck: var(--dock-h); }
-}
-.inventory-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1); padding: var(--space-1); border: var(--rule); border-radius: var(--radius-md, 14px); background: var(--panel-2); }
-.inventory-tabs button { display: flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 40px; border: 1px solid transparent; border-radius: var(--radius-sm, 10px); color: var(--muted); font-size: 15px; font-weight: 700; }
-.inventory-tabs button:enabled:hover { background: var(--panel); color: var(--text); }
-.inventory-tabs button[aria-selected=true] { background: var(--panel); color: var(--accent-text); border-color: var(--accent-border); box-shadow: inset 0 -2px var(--accent), var(--shadow-sm); }
-.inventory-tabs [aria-selected=true] .count { background: var(--accent); color: var(--accent-contrast); }
+/* One view fades out, then the other fades in; a double click on a product does not reach what comes in under it. */
+.view-fade-leave-active, .view-fade-enter-active { pointer-events: none; }
+.view-fade-leave-active { transition: opacity var(--dur-fast) var(--ease-out); }
+.view-fade-enter-active { transition: opacity var(--dur-base) var(--ease-out); }
+.view-fade-enter-from, .view-fade-leave-to { opacity: 0; }
 .count { min-width: 24px; padding: 1px var(--space-2); border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 13px; font-weight: 750; text-align: center; }
 
 /* Toolbars and fields -------------------------------------------------------------------------------------------- */
 .toolbar, .tools, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.toolbar { margin-bottom: var(--space-4); }
+.toolbar { margin-bottom: var(--space-3); }
 .toolbar .actions { margin-inline-start: auto; }
 .finder { display: flex; flex: 1 1 280px; align-items: center; gap: var(--space-2); min-width: 0; max-width: 640px; padding: 0 var(--space-2) 0 var(--space-3); color: var(--muted); }
 .finder, .workspace select, .icon { min-height: var(--control); border: 1px solid var(--line-strong); border-radius: var(--field-radius); background: var(--input-bg); font-size: 14px; }
@@ -791,14 +760,19 @@ html[data-theme] .finder input { width: 100%; min-width: 0; padding: 0; border: 
   .paging > div span { display: none; }
 }
 
-/* Variants tab ---------------------------------------------------------------------------------------------------- */
-.record { container: record / inline-size; outline: 0; scroll-margin-top: calc(var(--sticky-top) + var(--dock-stuck) + var(--space-2)); }
-.identity { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); padding: var(--pad) var(--pad) var(--space-4); overflow-wrap: anywhere; }
-.intro { display: grid; gap: var(--space-1); min-width: 0; }
-.intro h2 { font-size: 19px; font-weight: 700; }
-.identity .actions { flex: none; flex-wrap: nowrap; }
+/* An opened product ------------------------------------------------------------------------------------------------ */
+.record { container: record / inline-size; scroll-margin-top: calc(var(--sticky-top) + var(--space-2)); }
+.record-bar { position: sticky; top: var(--sticky-top); z-index: 4; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--pad); border-bottom: var(--rule); background: var(--panel); }
+.record-bar .actions { flex-wrap: nowrap; margin-inline-start: auto; }
+.back { flex: none; display: inline-flex; align-items: center; gap: var(--space-2); min-height: 40px; padding-inline: var(--space-3) var(--space-4); border: 1px solid var(--line-strong); border-radius: var(--field-radius); background: var(--panel); font-size: 14px; font-weight: 700; }
+.back:hover { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
+.back svg { flex: none; }
+.back-variants { border-color: transparent; color: var(--accent-text); }
+.record-name { min-width: 0; margin-inline-start: auto; overflow: hidden; color: var(--muted); font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.identity { display: grid; gap: var(--space-1); padding: var(--space-4) var(--pad); overflow-wrap: anywhere; }
+.identity h2 { font-size: 19px; font-weight: 700; }
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); color: var(--muted); font-size: 13px; }
-.meta > span { padding-inline-start: var(--space-3); border-inline-start: var(--rule); }
+.meta > span + span { padding-inline-start: var(--space-3); border-inline-start: var(--rule); }
 .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 var(--pad); border: var(--rule); border-radius: var(--radius-md, 14px); background: var(--panel-2); }
 .stats > div { min-width: 0; padding: var(--space-3) var(--space-4); }
 .stats > div + div { border-inline-start: var(--rule); }
@@ -823,11 +797,9 @@ div.columns { border-block: var(--rule); background: var(--panel-2); color: var(
 .swatch:empty::after { display: none; }
 
 /* A variant, and the product's details ---------------------------------------------------------------------------- */
-.sheet { padding: var(--space-2) var(--pad) var(--pad); overflow-wrap: anywhere; }
+.sheet { padding: var(--space-4) var(--pad) var(--pad); overflow-wrap: anywhere; }
 .sheet > * + * { margin-top: var(--space-4); }
 .sheet p { line-height: 1.7; white-space: pre-line; max-width: 75ch; }
-.variant-sheet { padding-top: 0; }
-.back-variants { position: sticky; top: calc(var(--sticky-top) + var(--dock-stuck)); z-index: 4; display: flex; align-items: center; gap: var(--space-2); width: calc(100% + 2 * var(--pad)); min-height: 52px; margin-inline: calc(-1 * var(--pad)); padding-inline: var(--pad); border-bottom: var(--rule); background: var(--panel); color: var(--accent-text); font-weight: 700; }
 .variant-sheet h3 { font-size: 18px; font-weight: 700; line-height: 1.4; }
 .variant-prices { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-6); }
 .variant-prices dd { font-size: 17px; }
@@ -863,8 +835,8 @@ div.columns { border-block: var(--rule); background: var(--panel-2); color: var(
   .toolbar .actions :deep(button) { flex: 1; padding-inline: var(--space-2); font-size: 13px; }
 }
 @container record (max-width: 550px) {
-  .identity { flex-direction: column; gap: var(--space-3); }
-  .intro h2 { font-size: 17px; }
+  .record-name { display: none; }
+  .identity h2 { font-size: 17px; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stats > div { padding: var(--space-2) var(--space-3); }
   .stats > div:nth-child(3) { grid-column: 1 / -1; border-inline-start: 0; border-top: var(--rule); }

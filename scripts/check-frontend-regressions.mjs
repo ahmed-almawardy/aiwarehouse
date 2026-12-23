@@ -327,8 +327,8 @@ for (const file of ['app/pages/assistant.vue', 'app/pages/admin/dashboard.vue', 
   for (const input of inputs) assert.match(input, /lang="en-US"/, `${file}: a date/number input must use English digits: ${input.slice(0, 60)}`)
 }
 assert.match(read('app/pages/assistant.vue'), /latinDigits\(message\.content\)/, 'assistant text is shown with English digits')
-// Top bar: one row at every width.
-assert.match(read('app/components/AdminShell.vue'), /\.admin-topbar-actions \.app-preferences-control\{flex-wrap:nowrap\}/)
+// Top bar: one row at every width, and its buttons never shrink under the account.
+assert.match(read('app/components/AdminShell.vue'), /\.admin-topbar-actions\{flex:none\}\.admin-topbar-actions \.app-preferences-control\{flex-wrap:nowrap\}/)
 // Product and variant photos open in the lightbox (one viewer in app.vue, v-lightbox on each photo).
 assert.match(read('app/app.vue'), /<ImageLightbox \/>/)
 for (const file of ['app/components/ProductCatalogList.vue', 'app/components/MediaPicker.vue', 'app/pages/admin/products.vue', 'app/pages/admin/stock-in.vue',
@@ -882,3 +882,24 @@ console.log('Store import preview and Send to website checks passed.')
   assert.match(read('app/components/StoreImportEditor.vue'), /:path="`variants\.\$\{variant\.key\}\.label`"/)
 }
 console.log('Variant label checks passed.')
+
+{
+  // One logo: the icon files hold the same shape, are linked, and reach the server image.
+  const mark = read('app/components/BrandMark.vue').match(/ d="([^"]+)"/)[1]
+  assert.ok(read('public/favicon.svg').includes(` d="${mark}"`), 'the favicon is the logo')
+  for (const file of ['favicon.ico', 'favicon.svg', 'apple-touch-icon.png']) {
+    assert.ok(fs.existsSync(path.join(projectRoot, 'public', file)), `public/${file}`)
+    assert.ok(read('nuxt.config.ts').includes(`href: '/${file}'`), `${file} is linked`)
+  }
+  assert.match(read('Dockerfile.frontend'), /^COPY public \.\/public$/m)
+  assert.match(read('.dockerignore'), /^!public\/$/m)
+  for (const file of ['app/components/AdminShell.vue', 'app/pages/assistant.vue', 'app/pages/login.vue', 'app/pages/register.vue']) {
+    assert.match(read(file), /<BrandMark( large)? \/>/, `${file} shows the logo`)
+  }
+  // Product inventory: one view at a time, no tabs, and only an opened product counts as selected.
+  const list = read('app/components/ProductCatalogList.vue')
+  assert.doesNotMatch(list, /role="tab/)
+  assert.match(list, /<Transition name="view-fade" mode="out-in" @enter="onViewEnter">\s*<div v-if="!opened \|\| !product" id="products-panel">/)
+  assert.doesNotMatch(list, /\?\? products\.value\[0\]/)
+}
+console.log('Logo, icons and one-view inventory checks passed.')

@@ -10,7 +10,7 @@
    sales are taken in date order from the variant's stock rows, oldest first. Units beyond the stock we recorded are
    costed at the last known price (or the variant price) and counted as estimated. Or it comes from the file. A returned
    unit goes back at the typed price, or at the product's average cost so far. Nothing is written: Calc never changes stock.
-5. Commission = % of the net sales; tax = % of (net sales - purchase). Profit = net sales - commission - tax - purchase.
+5. Commission = % of the net sales; tax = % of (sales - purchase), before the fees. Profit = net sales - commission - tax - purchase.
    Each product's amounts are rounded to piasters once (halves up); its variants, the products and the totals add up
    to the same numbers.
 
@@ -173,7 +173,7 @@ def _amounts(revenue: Decimal, fees: Decimal, cost: Decimal, rates) -> dict:
     revenue, fees, cost = cents(revenue), cents(fees), cents(cost)
     net = revenue - fees
     return {"revenue": revenue, "fees": fees, "cost": cost,
-            "commission": cents(net * rates.commission / 100), "tax": cents((net - cost) * rates.tax / 100)}
+            "commission": cents(net * rates.commission / 100), "tax": cents((revenue - cost) * rates.tax / 100)}
 
 
 def _settle(total: dict, parts: list[dict]) -> None:

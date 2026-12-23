@@ -64,6 +64,12 @@ export default defineNuxtConfig({
       meta: [
         { name: 'description', content: 'Search your product catalog using photos and barcodes.' },
         { name: 'theme-color', content: '#0b0d12' }
+      ],
+      // public/: the logo (components/BrandMark.vue) in the default theme's gold.
+      link: [
+        { rel: 'icon', href: '/favicon.ico', sizes: '32x32' },
+        { rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' },
+        { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' }
       ]
     }
   },

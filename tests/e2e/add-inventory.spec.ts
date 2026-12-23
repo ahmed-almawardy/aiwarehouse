@@ -658,6 +658,7 @@ test('the product status is chosen in Edit product', async ({ page }) => {
   // Arabic labels
   await page.context().addCookies([{ name: 'aiwarehouse_locale', value: 'ar', url: page.url() }])
   await page.reload()
+  await page.getByRole('button', { name: `اعرض تفاصيل المنتج ${productName}`, exact: true }).click()
   await expect(page.locator('.catalog-status').first()).toHaveText('خلصان')
 })
 
@@ -688,7 +689,7 @@ test('two different products can be added one after the other', async ({ page })
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(page.getByRole('status').filter({ hasText: `${productName} ${suffix} was added.` })).toBeVisible()
     await expect(page.locator('#variants-panel h2')).toHaveText(`${productName} ${suffix}`)
-    await page.locator('#products-tab').click()
+    await page.locator('#variants-panel').getByRole('button', { name: 'Products', exact: true }).click()
   }
 })
 

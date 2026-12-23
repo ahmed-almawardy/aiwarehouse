@@ -6,6 +6,7 @@ WORKDIR /app
 COPY package.json bun.lock ./
 COPY nuxt.config.ts tsconfig.json ./
 COPY app ./app
+COPY public ./public
 COPY server ./server
 COPY scripts/check-frontend-imports.mjs ./scripts/check-frontend-imports.mjs
 RUN bun install --frozen-lockfile

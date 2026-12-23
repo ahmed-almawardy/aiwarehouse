@@ -69,13 +69,14 @@ test('the product photo is its first variant\'s first photo; all variants are vi
   await page.getByLabel('Search by name, brand, product code, barcode or number').fill(name)
   const row = page.locator('.product-thumb img').first()
   await expect(row).toHaveAttribute('src', new RegExp(`${firstPhoto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`))
-  const productsTab = page.locator('#products-tab')
-  const variantsTab = page.locator('#variants-tab')
-  await expect(productsTab).toHaveAttribute('aria-selected', 'true')
-  await expect(page.locator('.record')).toBeHidden()
+  // One view at a time and no tabs: the products, then the one opened from them.
+  const panel = page.locator('#variants-panel')
+  const products = panel.getByRole('button', { name: 'Products', exact: true })
+  await expect(panel).toHaveCount(0)
+  await expect(page.getByRole('tab')).toHaveCount(0)
   await page.locator('.item').first().click()
-  await expect(variantsTab).toHaveAttribute('aria-selected', 'true')
-  await expect(page.locator('.catalog')).toBeHidden()
+  await expect(page.locator('#products-panel')).toHaveCount(0)
+  await expect(products).toBeFocused()
   const cards = page.locator('.variant.columns')
   await expect(cards).toHaveCount(3)
   await expect(cards.first()).toContainText('Red')
@@ -87,8 +88,8 @@ test('the product photo is its first variant\'s first photo; all variants are vi
   await expect(cards).toHaveCount(1)
   await cards.first().click()
   await expect(page.locator('#variants-panel .identity, #variants-panel .stats, #variants-panel .variant-heading')).toHaveCount(0)
-  expect(await page.locator('.variant-sheet').evaluate(el =>
-    el.offsetWidth === el.parentElement!.clientWidth && el.offsetHeight === el.parentElement!.clientHeight
+  expect(await page.locator('.variant-sheet').evaluate(el => // it fills the pane under the bar with the way back
+    el.offsetWidth === el.parentElement!.clientWidth && el.offsetHeight + el.parentElement!.querySelector<HTMLElement>('.record-bar')!.offsetHeight === el.parentElement!.clientHeight
   )).toBe(true)
   await expect(page.locator('.product-batch-skus')).toContainText('Amazon Egypt')
   await expect(page.locator('.variant-prices')).toContainText('Average stock price')
@@ -105,10 +106,12 @@ test('the product photo is its first variant\'s first photo; all variants are vi
   await checkPhotos(page)
   await page.locator('.back-variants').click()
   await expect(filter).toHaveValue(`VR-G-${stamp}`)
-  await productsTab.click()
+  await products.click()
+  await expect(panel).toHaveCount(0)
   await expect(page.locator('.toolbar input')).toHaveValue(name)
-  await productsTab.press('ArrowRight')
-  await expect(filter).toHaveValue(`VR-G-${stamp}`)
+  await expect(page.locator('.item').first()).toBeFocused() // back on the product that was open
+  await page.keyboard.press('Enter')
+  await expect(filter).toHaveValue(`VR-G-${stamp}`) // the same product: its variants are filtered as they were
   await filter.clear()
   await page.locator('.tools select').selectOption('sold_out')
   await expect(cards).toHaveCount(1)
@@ -145,8 +148,46 @@ test('in Arabic the variant workspace fits a phone', async ({ page }) => {
   await checkPhotos(page, true)
   await page.keyboard.press('Escape')
   await expect(page.locator('.identity')).toBeVisible()
-  await page.locator('#products-tab').click()
+  await page.getByRole('button', { name: 'المنتجات', exact: true }).click()
   await expect(page.locator('.item').first()).toBeVisible()
+})
+
+test('the products fade out before the opened one fades in, and come back where they were left', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 330 }) // low enough to scroll past the page heading
+  await signIn(page, LIVE.admin)
+  await page.goto('/admin/productInventory')
+  await page.getByLabel('Search by name, brand, product code, barcode or number').fill(name)
+  const rows = page.locator('.item')
+  await expect(rows).toHaveCount(1)
+  await page.evaluate(() => {
+    const seen: string[] = []
+    const note = () => {
+      const now = [...document.querySelectorAll('#products-panel, #variants-panel')]
+        .map(view => view.id + (view.className.includes('leave') ? ' out' : view.className.includes('enter') ? ' in' : '')).join(' + ')
+      if (now !== seen.at(-1)) seen.push(now)
+    }
+    note()
+    new MutationObserver(note).observe(document.querySelector('.workspace')!, { childList: true, subtree: true, attributeFilter: ['class'] })
+    Object.assign(window, { viewsSeen: seen })
+  })
+  await page.mouse.wheel(0, 90)
+  await rows.first().hover()
+  const left = await page.evaluate(() => scrollY)
+  expect(left).toBeGreaterThan(40)
+  await rows.first().click()
+  const bar = page.locator('.record-bar')
+  await expect(bar).toBeVisible()
+  const under = async () => (await bar.boundingBox())!.y - (await page.locator('.admin-topbar').boundingBox())!.height
+  await expect.poll(under).toBeLessThanOrEqual(10) // it starts at its top…
+  await page.mouse.wheel(0, 200)
+  await expect.poll(under).toBe(0) // …and the way back stays under the top bar
+  await page.locator('.variant.columns').first().click()
+  await bar.getByRole('button', { name: 'Products', exact: true }).click() // from a variant too
+  await expect(rows.first()).toBeFocused()
+  expect(await page.evaluate(() => scrollY)).toBe(left)
+  await expect.poll(() => page.evaluate(() => (window as unknown as { viewsSeen: string[] }).viewsSeen)).toEqual([
+    'products-panel', 'products-panel out', 'variants-panel in', 'variants-panel', 'variants-panel out', 'products-panel in', 'products-panel',
+  ])
 })
 
 test('a stock-in may have a negative unit price (a credit)', async ({ page }) => {

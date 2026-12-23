@@ -136,6 +136,7 @@ def test_rounded_amounts_always_add_up():
             assert value["net_after"] == value["net_sales"] - value["commission"] - value["tax"]
             assert value["profit"] == value["net_after"] - value["cost"]
         assert abs(whole["commission"] - (whole["revenue"] - whole["fees"]) * rates.commission / 100) <= Decimal("0.005")
+        assert abs(whole["tax"] - (whole["revenue"] - whole["cost"]) * rates.tax / 100) <= Decimal("0.005")
 
 
 # ---------------------------------------------------------------- helpers
@@ -271,7 +272,7 @@ async def test_a_report_adds_up_to_what_amazon_pays(world):
 @needs_db
 async def test_the_row_of_the_monthly_sheet(world):
     """20 cables of one product under four SKUs, 4,000 in all, bought at 53: commission 10% of the net sales, tax 14% of
-    what is left after the purchase; the sheet says 400, 412, 3,188 and a profit of 2,128 (200.8% of the purchase)."""
+    the sales less the purchase; the sheet says 400, 412, 3,188 and a profit of 2,128 (200.8% of the purchase)."""
     colors = ("Black", "White", "Red", "Blue")
     response = await _post(world, _payload(*(_variant(world.amazon.id, f"CABLE-{color}", color_name=color, quantity=0) for color in colors),
                                            name="Silicone cable", category="Mobile accessories"))
@@ -287,6 +288,22 @@ async def test_the_row_of_the_monthly_sheet(world):
     assert (item["profit"], item["profit_rate"]) == ("2128.40", "200.79")
     assert [(line["cost"], line["commission"], line["tax"], line["profit"]) for line in item["lines"]] == [("265.00", "100.00", "102.90", "532.10")] * 4
     assert all(result["totals"][key] == item[key] for key in ("units", "revenue", "cost", "net_sales", "commission", "tax", "net_after", "profit", "profit_rate"))
+
+
+@needs_db
+async def test_the_fees_lower_the_commission_not_the_tax(world):
+    """The sheet's formulas with fees in them: commission = net sales x 10%, tax = (sales - purchase) x 14%."""
+    response = await _post(world, _payload(_variant(world.amazon.id, "CABLE-T", color_name="Black", quantity=0),
+                                           _variant(world.amazon.id, "CABLE-K", color_name="White", quantity=0), name="Silicone cable", category="Mobile accessories"))
+    template = await _amazon_template(world, commission=10, tax=14)
+    await _upload(world, template["id"], _report([
+        _line("31 Oct 2026 10:28:33 PM UTC", "Order", "CABLE-T", "Silicone cable", "1", ["180", "4", "-4", "-30.78", "-26.34", "0", "2.4", "125.28"], order="1"),
+        _line("31 Oct 2026 11:34:45 PM UTC", "Order", "CABLE-K", "Silicone cable", "1", ["200", "6.67", "-6.67", "-34.2", "-27.94", "0", "4", "141.86"], order="2")]))
+    await _price(world, _props(response.json()["product"]), "53")
+    [item] = (await _calc(world, template, month="2026-11"))["products"]
+    assert (item["units"], item["revenue"], item["cost"], item["fees"], item["net_sales"]) == (2, "380.00", "106.00", "112.86", "267.14")
+    assert (item["commission"], item["tax"], item["net_after"]) == ("26.71", "38.36", "202.07")  # 14% of 380 - 106
+    assert (item["profit"], item["profit_rate"]) == ("96.07", "90.63")
 
 
 @needs_db

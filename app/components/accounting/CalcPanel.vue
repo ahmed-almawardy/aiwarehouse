@@ -226,7 +226,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <section v-if="result.charges.length" class="cr-charges">
           <h3>{{ t('acChargesTitle') }}</h3>
           <ul>
-            <li v-for="item in result.charges" :key="item.label"><bdi>{{ item.label || t('acNoDescription') }}</bdi><small>× {{ number(item.rows) }}</small><b>{{ amount(item.amount) }}</b></li>
+            <li v-for="item in result.charges" :key="item.label"><bdi>{{ item.label || t('acNoDescription') }}</bdi><small>× {{ number(item.rows) }}</small><b dir="ltr">{{ Number(item.amount) < 0 ? '+' : '−' }}{{ amount(Math.abs(Number(item.amount))) }}</b></li>
             <li class="total" :class="{ loss: Number(result.profit_after_charges) < 0 }"><span>{{ t('acProfitAfterCharges') }}</span><b>{{ money(result.profit_after_charges) }}</b></li>
           </ul>
         </section>

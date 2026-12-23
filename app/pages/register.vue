@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Languages, LockKeyhole, Mail, Phone, ShieldCheck, Sparkles } from '@lucide/vue'
+import { Languages, LockKeyhole, Mail, Phone, ShieldCheck } from '@lucide/vue'
 import { useAppPreferences } from '../composables/useAppPreferences'
 import { friendlyError } from '../utils/friendlyError'
 
@@ -45,10 +45,9 @@ async function submit() {
   <main class="register-page">
     <section class="register-panel">
       <div class="auth-top">
-        <div class="brand-mark"><Sparkles :size="24" /></div>
+        <span class="auth-brand"><BrandMark large /><strong><span>AI</span> Warehouse</strong></span>
         <button type="button" class="language-switch" :lang="locale === 'ar' ? 'en' : 'ar'" @click="setLocale(locale === 'ar' ? 'en' : 'ar')"><Languages :size="16" />{{ locale === 'ar' ? 'English' : 'العربية' }}</button>
       </div>
-      <p class="eyebrow">{{ t('authEyebrow') }}</p>
       <h1>{{ t('registerTitle') }}</h1>
       <p class="intro">{{ t('registerIntro') }}</p>
       <section v-if="submitted" class="pending-approval" role="status">
@@ -81,9 +80,8 @@ async function submit() {
 .auth-top{display:flex;align-items:center;justify-content:space-between;gap:12px}.language-switch{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 12px;border:1px solid var(--line);border-radius:99px;background:var(--panel-2);color:var(--text);font:inherit;font-size:14px;font-weight:700;cursor:pointer}.language-switch:hover{border-color:var(--accent)}
 .register-page{min-height:100vh;display:grid;place-items:center;padding:32px;background:radial-gradient(ellipse at 18% 8%,color-mix(in srgb,var(--accent) 9%,transparent),transparent 42%),var(--bg);color:var(--text)}
 .register-panel{width:min(100%,480px);padding:42px;border:1px solid var(--line);border-radius:20px;background:var(--panel);box-shadow:var(--shadow)}
-.brand-mark{width:48px;height:48px;display:grid;place-items:center;border-radius:14px;background:var(--accent-soft);color:var(--accent)}
-.eyebrow{margin:22px 0 8px;font-size:14px;letter-spacing:.18em;font-weight:800;color:var(--muted)}
-h1{margin:0;font-size:35px;letter-spacing:-.04em}.intro{margin:10px 0 24px;color:var(--muted);line-height:1.6}
+.auth-brand{display:flex;align-items:center;gap:12px;min-width:0}.auth-brand strong{font-size:20px;letter-spacing:-.03em;white-space:nowrap}.auth-brand strong span{color:var(--accent-text)}
+h1{margin:28px 0 0;font-size:35px;letter-spacing:-.04em}.intro{margin:10px 0 24px;color:var(--muted);line-height:1.6}
 .register-form{display:grid;gap:9px}.register-form label{font-size:15.5px;font-weight:700;margin-top:5px}.field{display:flex;align-items:center;gap:11px;padding:0 14px;border:1px solid var(--line-strong);border-radius:12px;color:var(--muted);background:var(--input-bg)}.field input{width:100%;height:46px;border:0;outline:0;background:transparent;color:var(--text);font:inherit}.register-form button{height:50px;margin-top:12px;border:0;border-radius:11px;background:var(--accent);color:var(--accent-contrast);font-weight:800;cursor:pointer}.register-form button:disabled{opacity:.55;cursor:not-allowed}.error{color:var(--danger);font-size:15.5px;line-height:1.5}.login-prompt{margin:18px 0 0;text-align:center;color:var(--muted);font-size:15.5px}.login-prompt a{color:var(--accent);font-weight:750;text-decoration:none}.login-prompt a:hover{text-decoration:underline}.pending-approval{display:grid;justify-items:center;gap:12px;padding:24px 18px;border:1px solid var(--line);border-radius:14px;background:var(--input-bg);text-align:center;color:var(--muted)}.pending-approval svg{color:var(--accent)}.pending-approval h2{margin:0;color:var(--text);font-size:21px}.pending-approval p{margin:0;line-height:1.65;font-size:15.5px}.pending-approval a{color:var(--accent);font-weight:750;text-decoration:none}.security-note{display:flex;gap:9px;align-items:center;margin-top:24px;padding-top:17px;border-top:1px solid var(--line);color:var(--muted);font-size:15px;line-height:1.55}.security-note svg{flex:none;color:var(--accent)}
 @media(max-width:520px){.register-page{padding:18px}.register-panel{padding:30px 22px}}
 </style>

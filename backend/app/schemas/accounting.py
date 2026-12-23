@@ -50,7 +50,7 @@ class CalcSettings(BaseModel):
     """Which columns hold what, for Calc. Revenue and cost are a price per unit or a line total; the fees can be several
     columns, each always deducted ("deduct") or counted with its sign in the file ("signed": -29.64 taken, 6.67 given
     back). type: the column that says what a row is (order, refund, transfer …); total: what the file says reached the
-    account, checked against the result. commission: % of the net sales; tax: % of the net sales less the purchase."""
+    account, checked against the result. commission: % of the net sales; tax: % of the sales less the purchase."""
     cost_source: Literal["stock_in", "file"] = "stock_in"
     quantity: str | None = None
     revenue: str | None = None

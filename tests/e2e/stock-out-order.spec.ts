@@ -76,7 +76,7 @@ test('variants of two products make one order: oldest stock first, files without
   await expect(page.getByText('Stock-out order product')).toBeHidden()
   await page.locator('.info-toggle').click()
   await expect(page.getByText('Stock-out order product')).toBeVisible()
-  await page.locator('#products-tab').click()
+  await page.locator('#variants-panel').getByRole('button', { name: 'Products', exact: true }).click()
   await details(page, 'en', second)
   await expect(page.locator('.detail-fn-sku')).toContainText(`X00P${stamp}`)
   await page.locator('.variant.columns').first().click()

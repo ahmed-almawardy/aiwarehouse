@@ -259,8 +259,8 @@ onBeforeUnmount(() => window.removeEventListener('message', onStoreMessage))
 
 .product-delete-icon {
   flex: none;
-  height: 44px;
-  width: 44px;
+  height: 40px;
+  width: 40px;
   display: grid;
   place-items: center;
   padding: 0;
@@ -282,4 +282,5 @@ onBeforeUnmount(() => window.removeEventListener('message', onStoreMessage))
 
 
 .add-product-button:last-child { background: var(--accent); color: var(--accent-contrast); }
+.product-edit-button { height: 40px; }
 </style>

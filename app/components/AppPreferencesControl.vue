@@ -70,7 +70,7 @@ function closeThemePicker(event: KeyboardEvent) {
 <template>
   <div class="app-preferences-control" :aria-label="t('theme') + ' / ' + t('language')">
     <div class="theme-picker" @keydown="closeThemePicker">
-      <button ref="themePickerTrigger" type="button" class="theme-picker-trigger" :aria-label="t('theme')" :aria-expanded="themePickerOpen" aria-controls="theme-picker-menu" @click="toggleThemePicker">
+      <button ref="themePickerTrigger" type="button" class="theme-picker-trigger" :aria-label="t('theme')" :title="t('theme')" :aria-expanded="themePickerOpen" aria-controls="theme-picker-menu" @click="toggleThemePicker">
         <span class="theme-trigger-icon"><Palette :size="15" aria-hidden="true" /></span>
         <span class="theme-trigger-copy"><small>{{ t('theme') }}</small><strong>{{ selectedThemeLabel() }}</strong></span>
         <ChevronDown :size="13" aria-hidden="true" />

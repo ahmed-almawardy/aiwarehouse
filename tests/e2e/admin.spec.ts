@@ -54,16 +54,65 @@ test('admin dashboard presents its metrics', async ({ page }) => {
   await expect(page.locator('.analytics-kpi-received strong')).toHaveText('0')
 })
 
-test('the top bar stays on one row at every desktop width', async ({ page }) => {
+test('the site has its logo and its icons', async ({ page }) => {
+  await page.goto('/login')
+  await expect(page.locator('.brand-mark svg')).toBeVisible()
+  const icons = await page.locator('link[rel="icon"], link[rel="apple-touch-icon"]').evaluateAll(links => links.map(link => link.getAttribute('href')!))
+  expect(icons).toEqual(['/favicon.ico', '/favicon.svg', '/apple-touch-icon.png'])
+  for (const icon of icons) {
+    const file = await page.request.get(icon)
+    expect(file.status(), icon).toBe(200)
+    expect(file.headers()['content-type'], icon).toMatch(/^image\//)
+  }
+})
+
+test('the page heading folds into the top bar, and stays folded on every page', async ({ page }) => {
   await signIn(page, LIVE.admin)
-  for (const width of [1440, 1280, 1180, 1024]) {
+  await page.goto('/admin/products')
+  const bar = page.locator('.admin-topbar')
+  const heading = page.locator('.admin-page-heading')
+  const title = page.getByRole('heading', { level: 1 }) // always one, in the page or in the top bar
+  const list = page.locator('.wd-card')
+  await expect(title).toHaveText('Products')
+  await expect(list).toBeVisible()
+  expect((await heading.boundingBox())!.height).toBeLessThanOrEqual(32)
+  const top = (await list.boundingBox())!.y
+  await page.getByRole('button', { name: 'Hide the page heading' }).press('Enter')
+  await expect(heading).toBeHidden()
+  const show = bar.getByRole('button', { name: 'Products', exact: true })
+  await expect(show).toBeFocused() // the keyboard goes on from the button that opens it again
+  await expect(show).toHaveAttribute('aria-expanded', 'false')
+  await expect(title).toHaveCount(1)
+  await expect.poll(async () => (await list.boundingBox())!.y).toBeLessThanOrEqual(top - 38) // the page moved up
+  // Kept in a cookie: the server already sends the next page folded, and opening a menu group keeps it so.
+  expect(await (await page.request.get('/admin/stock-in')).text()).toMatch(/id="admin-page-heading"[^>]*style="display:\s?none/)
+  await page.goto('/admin/stock-in')
+  await page.locator('.admin-sidebar').getByRole('button', { name: 'Stock out' }).click()
+  await expect(heading).toBeHidden()
+  await expect(title).toHaveText('Stock In')
+  await bar.getByRole('button', { name: 'Stock In', exact: true }).click()
+  await expect(heading).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Hide the page heading' })).toBeFocused()
+  await expect(title).toHaveCount(1)
+})
+
+test('the top bar stays on one row at every desktop width, with nothing over anything', async ({ page }) => {
+  await signIn(page, LIVE.admin)
+  await page.goto('/admin/products')
+  const bar = page.locator('.admin-topbar')
+  await expect(bar.locator('.admin-account')).toBeVisible()
+  for (const width of [1440, 1366, 1280, 1180, 1024]) {
     await page.setViewportSize({ width, height: 800 })
-    await page.goto('/admin/dashboard')
-    const bar = page.locator('.admin-topbar')
-    await expect(bar).toBeVisible()
     expect((await bar.boundingBox())!.height, `top bar at ${width}px`).toBeLessThanOrEqual(73)
     const heights = await bar.locator('.admin-topbar-actions > *').evaluateAll(items => items.map(item => item.getBoundingClientRect().height))
     expect(Math.max(...heights), `controls at ${width}px`).toBeLessThanOrEqual(48)
+    const overlaps = await bar.evaluate(element => {
+      const items = [...element.querySelectorAll<HTMLElement>('.admin-breadcrumb > *, .admin-topbar-actions > *, .admin-account > *')]
+        .filter(item => item.offsetParent).map(item => ({ name: item.className || item.tagName, box: item.getBoundingClientRect() }))
+      return items.flatMap((a, index) => items.slice(index + 1)
+        .filter(b => Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left) > 1).map(b => `${a.name} / ${b.name}`))
+    })
+    expect(overlaps, `overlaps at ${width}px`).toEqual([])
   }
 })
 

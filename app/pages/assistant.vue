@@ -19,7 +19,6 @@ import {
   Check,
   Search,
   ShieldCheck,
-  Sparkles,
   LayoutDashboard,
   PackageSearch,
   ChartColumn,
@@ -986,7 +985,7 @@ onMounted(async () => {
 <!--<main  class="app-shell">-->
   <aside :class="['sidebar', { 'sidebar-open': mobileSidebarOpen }]">
       <div class="brand-lockup">
-        <div class="brand-mark"><Sparkles :size="20" /></div>
+        <BrandMark />
         <div>
           <strong><span>AI</span> Warehouse</strong>
           <small>{{ t('productAssistantUpper') }}</small>

@@ -8,6 +8,7 @@
 !nuxt.config.ts
 !tsconfig.json
 !app/
+!public/
 !server/
 !scripts/check-frontend-imports.mjs
 

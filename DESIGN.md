@@ -8,8 +8,8 @@ same change rather than working around it.
 
 | | |
 |---|---|
-| Product name | **AI Warehouse** (written `<span>AI</span> Warehouse`, the "AI" in the accent colour). Never "AI Warehouse" or "WarehouseAI". |
-| Brand mark | `Sparkles` icon on an accent tile (assistant sidebar, admin sidebar, login). |
+| Product name | **AI Warehouse** (written `<span>AI</span> Warehouse`, the "AI" in the accent colour). Never "AIWarehouse" or "WarehouseAI" on screen. |
+| Logo | `BrandMark.vue`: a warehouse drawn as a barcode (five bars under a gable roof; the middle one reads "i") on an accent tile, so it follows the theme. 40px in the two sidebars, 48px beside the name on Sign in and Create account. `public/` holds the same shape in the default theme's gold: `favicon.svg`, `favicon.ico` (16, 32 and 48px) and `apple-touch-icon.png`; change them together. `Sparkles` stands for AI features only. |
 | Name | **AI Warehouse**, tagline "Powered by AI" / "مدعوم بالذكاء الاصطناعي" (a warehouse powered by AI, not a catalog). In code: `aiwarehouse` / `AIWarehouse` / `AIWAREHOUSE_`. |
 | Areas | **Dashboard** (landing page; one filter on top drives every number, default: previous month → today) · **Products** and **Product inventory** are two plain menu items (not grouped) · menu groups: **Add stock** (Stock in, Received from merchants) · **Stock out** (Stock out, Withdrawals); the menu folds to an icon strip · **Products** (one row per variant: photo, name, price, quantity, date added, who added it; Admin/Dev can tick rows, Select all and Delete) · **Product inventory** (`/admin/productInventory`, Admin/Dev; a missing merchant can be created from a variant SKU row; **Import from link** fills Add product from an Amazon, Noon or Jumia page) · **Stock in** (Admin/Dev: add stock to a variant) · **Stock out** · **Received from merchants** (stock-in ledger) · **Withdrawals** (stock-out ledger) · **Merchants** · **Users** · **Internal chat** · **Product assistant** (`/assistant`). |
 | Page titles | `<Page> — AI Warehouse` (for example `Dashboard — AI Warehouse`). |
@@ -38,7 +38,7 @@ Page-specific styles go in the component's `<style scoped>`.
 
 ## 3. Typography & spacing
 
-- Page title (provided by `AdminShell`): 32px / 750. Section heading: 16–17px / 800. Card title: 14px / 700.
+- Page title (provided by `AdminShell`): 20px / 750. Section heading: 16–17px / 800. Card title: 14px / 700.
   Body: 14.5px. Meta and hints: 12–12.5px in `--muted`.
 - Arabic text uses letter-spacing 0 and line-height 1.8. Both are already global, so don't override them.
 - Numbers in KPIs and tables use `font-variant-numeric: tabular-nums`.
@@ -47,6 +47,12 @@ Page-specific styles go in the component's `<style scoped>`.
 ## 4. Components & patterns
 
 - **Admin pages** always render inside `AdminShell` with `title` and `subtitle` props. Don't build another shell.
+- **Page heading:** one compact row (the title and the status pills), 12px above the page. The chevron beside the title folds it
+  away on every page and is remembered with the menu (`aiwarehouse_nav` cookie, so the server renders it folded). The title then
+  sits in the top bar, inside the button that opens it again; where there is no room only its chevron shows. A page always has
+  exactly one `<h1>`.
+- **Top bar:** one row above 680px, and nothing over anything: the breadcrumb takes the room that is left and hides when it does
+  not fit; the theme's name and "Sound on" become icons at 1440px and below.
 - **Buttons:**
   - Primary: accent fill, 36–40px tall, `--radius-sm`.
   - Secondary: `--panel` background with a `--line` border.
@@ -143,14 +149,15 @@ Page-specific styles go in the component's `<style scoped>`.
 - **AI-generated photos and videos** belong to variants (`product_media.is_generated`; `generated_photos` /
   `generated_videos` of each variant), shown under "Made by AI" in the variant's card, never as its cover or the product's
   photo. The AI images that older products had are on their first variant (revision 20261215_0026).
-- **Product inventory** has two full-width tabs, Products and Variants. Choosing a row opens that product's variants.
-  Both tabs retain filters when switching views. Selecting a different product resets the variant filters.
+- **Product inventory** shows one view at a time, without tabs: the products, or the one opened from them. Choosing a row fades
+  the list out, then the product in. **← Products**, first in the bar at the top of the product, goes back to the same spot in
+  the list, on the product that was open. The list keeps its search and filter; a product opened again keeps its variant
+  filters, and a different one starts without any.
   Search variants by colour, size, merchant, SKU or barcode, filter by stock, or sort by quantity. Open a variant
   for allocations, media and barcodes. The separate Products page still handles bulk actions.
-  - **One scroll:** the page scrolls, never a pane inside it. The tabs dock sticks under the top bar on screens at least
-    681px wide and 700px tall, and a variant's back bar sticks under it (under the top bar on phones). `AdminShell` publishes
-    its top bar's height as `--admin-topbar-h` for such bars. Each tab comes back where it was left; a product opened from
-    the list, a new page of products and a click on the open tab start at the top of the tabs.
+  - **One scroll:** the page scrolls, never a pane inside it. The product's bar (← Products, Edit and Delete; from an opened
+    variant ← Products, ← Product variants and the product's name) sticks under the top bar, whose height `AdminShell`
+    publishes as `--admin-topbar-h`. A product and a new page of products start at their top.
   - **Spacing:** 4 · 8 · 12 · 16 · 24 · 32px (`--space-1…6`), panes padded 16–24px (`--pad`). Toolbar fields and buttons are
     44px tall (40px inside a pane) with an 11px radius. Product rows: 48px photo, the name on two lines at most, brand ·
     category and SKU on one line; the figures end-aligned in their columns. Below 760px each product is a card with its

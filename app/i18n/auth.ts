@@ -1,7 +1,6 @@
 /** Sign in and create account (merged into messages.ts). */
 export const authMessages: Record<'ar' | 'en', Record<string, string>> = {
   ar: {
-    authEyebrow: 'مساحة عمل AI Warehouse',
     loginTitle: 'أهلاً بيك تاني', loginIntro: 'سجّل دخولك عشان تكمّل شغلك على المنتجات والمخزون.',
     emailLabel: 'الإيميل', passwordLabel: 'كلمة السر', passwordPlaceholder: 'اكتب كلمة السر',
     signIn: 'تسجيل الدخول', signingIn: 'بنسجّل دخولك…', signingOut: 'بنكمّل تسجيل الخروج…',
@@ -23,7 +22,6 @@ export const authMessages: Record<'ar' | 'en', Record<string, string>> = {
     srv_registrationClosed: 'التسجيل مقفول دلوقتي. كلّم المسؤول عن التطبيق.',
   },
   en: {
-    authEyebrow: 'AI Warehouse workspace',
     loginTitle: 'Welcome back', loginIntro: 'Sign in to keep working on your products and stock.',
     emailLabel: 'Email', passwordLabel: 'Password', passwordPlaceholder: 'Enter your password',
     signIn: 'Sign in', signingIn: 'Signing you in…', signingOut: 'Finishing signing out…',

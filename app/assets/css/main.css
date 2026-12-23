@@ -33,7 +33,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
 .app-shell { min-height: 100vh; display: flex; background: radial-gradient(ellipse at 68% -20%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 45%), var(--bg); }
 .sidebar { width: 258px; flex: 0 0 258px; min-height: 100vh; display: flex; flex-direction: column; padding: 25px 17px 18px; background: rgba(14,17,24,.94); border-inline-end: 1px solid var(--line); position: relative; z-index: 5; }
 .brand-lockup { display: flex; align-items: center; gap: 11px; padding: 2px 7px 28px; }
-.brand-mark { display: grid; place-items: center; width: 39px; height: 39px; border-radius: 13px; color: var(--text); background: var(--accent); box-shadow: 0 5px 24px color-mix(in srgb, var(--warning) 14%, transparent); }
 .brand-lockup strong { display: block; font: 800 19px 'Manrope', sans-serif; letter-spacing: -.8px; }
 .brand-lockup strong span { color: var(--accent); }
 .brand-lockup small { display: block; margin-top: 1px; color: var(--muted-2); font-size: 11px; font-weight: 700; letter-spacing: 1.8px; }
@@ -53,7 +52,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
 .sidebar-tip p { max-width: 165px; margin: 0; color: var(--muted-2); font-size: 11.5px; line-height: 1.55; }
 .sidebar-footer { display: flex; align-items: center; gap: 8px; margin-top: auto; padding: 14px 7px 2px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11.5px; }
 .sidebar-footer svg { color: var(--accent); }
-.close-sidebar, .mobile-menu, .mobile-backdrop { display: none; }
+.icon-button.close-sidebar, .icon-button.mobile-menu, .mobile-backdrop { display: none; }
 
 .main-panel { display: flex; flex-direction: column; width: calc(100% - 258px); min-height: 100vh; min-width: 0; }
 .topbar { min-height: 75px; display: flex; align-items: center; justify-content: space-between; padding: 0 36px; border-bottom: 1px solid var(--line); background: rgba(11,13,18,.64); backdrop-filter: blur(16px); }
@@ -168,7 +167,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
   /* Arabic: the menu lives on the right, so it slides in from the right edge. */
   html[dir="rtl"] .sidebar { transform: translateX(102%); box-shadow: -20px 0 50px rgba(0,0,0,.3); }
   .sidebar.sidebar-open, html[dir="rtl"] .sidebar.sidebar-open { transform: translateX(0); }
-  .close-sidebar, .mobile-menu { display: grid; }
+  .icon-button.close-sidebar, .icon-button.mobile-menu { display: grid; }
   .close-sidebar { margin-inline-start: auto; }
   .mobile-backdrop { position: fixed; inset: 0; z-index: 4; display: block; border: 0; background: rgba(0,0,0,.58); }
   .main-panel { width: 100%; }
@@ -372,7 +371,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
 body { background:var(--panel-2); color:var(--text); }
 .app-shell { background:linear-gradient(135deg,var(--panel) 0%,var(--panel-2) 58%,var(--panel-2) 100%); color:var(--text); }
 .sidebar { background:var(--ink); border-inline-end:1px solid var(--muted-2); box-shadow:5px 0 24px rgba(19,35,60,.05); }
-.brand-mark { color:var(--accent-contrast); background:linear-gradient(145deg,color-mix(in srgb, var(--accent) 40%, var(--panel)),color-mix(in srgb, var(--accent) 55%, var(--panel))); box-shadow:0 7px 22px color-mix(in srgb, var(--accent) 25%, transparent); }
 .brand-lockup strong span { color:var(--accent-text); }
 .brand-lockup small,.sidebar-label,.recent-group-label { color:var(--muted); }
 .new-chat-button,.new-chat-compact { color:var(--accent-contrast); background:color-mix(in srgb, var(--accent) 55%, var(--panel)); border-color:var(--accent); box-shadow:0 6px 16px color-mix(in srgb, var(--accent) 18%, transparent); }
@@ -610,10 +608,6 @@ html[data-theme] .brand-lockup strong span { color:var(--accent) !important; }
 html[data-theme] .brand-lockup small, html[data-theme] .sidebar-label,
 html[data-theme] .recent-group-label, html[data-theme] .sidebar-tip p,
 html[data-theme] .sidebar-footer, html[data-theme] .admin-nav-label { color:var(--sidebar-muted) !important; }
-html[data-theme] .brand-mark, html[data-theme] .admin-brand-mark {
-  color:var(--accent-contrast) !important; background:linear-gradient(145deg,var(--accent),var(--accent-dark)) !important;
-  box-shadow:0 9px 26px color-mix(in srgb,var(--accent) 25%,transparent) !important;
-}
 html[data-theme] .new-chat-button, html[data-theme] .new-chat-compact,
 html[data-theme] .send-button, html[data-theme] .report-date-submit,
 html[data-theme] .modal-done-button, html[data-theme] .merchant-primary-button {
@@ -648,7 +642,7 @@ html[data-theme] .chat-inner :is(h1,h2,h3), html[data-theme] .product-title-row 
 html[data-theme] .product-name-button, html[data-theme] .detail-heading h3,
 html[data-theme] .metric-value, html[data-theme] .metric-label { color:var(--text) !important; }
 html[data-theme] .page-subtitle, html[data-theme] .conversation-heading p,
-html[data-theme] .secure-label, html[data-theme] .admin-page-heading p,
+html[data-theme] .secure-label,
 html[data-theme] .admin-breadcrumb, html[data-theme] .admin-account-details small,
 html[data-theme] .admin-content :is(p,small,label,td), html[data-theme] .product-description,
 html[data-theme] .product-title-copy small, html[data-theme] .detail-meta-grid span,
@@ -665,7 +659,6 @@ html[data-theme] .admin-shell {
 }
 html[data-theme] .admin-sidebar { position:sticky; top:0; height:100vh; min-height:100vh; padding:28px 18px 22px; }
 html[data-theme] .admin-brand { padding:2px 8px 34px; gap:12px; }
-html[data-theme] .admin-brand-mark { width:42px; height:42px; border-radius:14px; }
 html[data-theme] .admin-brand-copy strong { font-size:20px; letter-spacing:-.7px; }
 html[data-theme] .admin-brand-copy small { color:var(--sidebar-muted) !important; letter-spacing:1.7px; }
 html[data-theme] .admin-nav { gap:7px; }
@@ -674,12 +667,7 @@ html[data-theme] .admin-nav-link.active { box-shadow:inset 3px 0 var(--accent) !
 html[dir="rtl"][data-theme] .admin-nav-link.active { box-shadow:inset -3px 0 var(--accent) !important; }
 html[data-theme] .admin-main { min-width:0; }
 html[data-theme] .admin-topbar { position:sticky; top:0; z-index:30; min-height:72px; height:auto; padding:0 clamp(18px,3vw,42px); }
-html[data-theme] .admin-content { width:100%; max-width:1640px; margin:0 auto; padding:38px clamp(18px,3vw,46px) 58px; }
-html[data-theme] .admin-page-heading { margin-bottom:30px; }
-html[data-theme] .admin-eyebrow { color:var(--accent) !important; letter-spacing:1.9px; font-size:11px; }
-html[data-theme] .admin-page-heading h1 { font-size:clamp(25px,2vw,34px); line-height:1.12; letter-spacing:-.9px; }
-html[data-theme] .admin-page-heading p:not(.admin-eyebrow) { font-size:13px; line-height:1.6; }
-html[data-theme] .admin-readonly-indicator, html[data-theme] .admin-live-indicator { border-radius:999px; padding:8px 11px; font-size:11px; }
+html[data-theme] .admin-content { width:100%; max-width:1640px; margin:0 auto; padding:16px clamp(18px,3vw,46px) 58px; }
 html[data-theme] .admin-state-card { border:1px solid var(--line) !important; border-radius:18px !important; background:var(--panel) !important; box-shadow:var(--shadow) !important; }
 html[data-theme] .admin-notification-button, html[data-theme] .admin-sound-toggle { background:var(--panel) !important; color:var(--text) !important; border-color:var(--line-strong) !important; }
 html[data-theme] .admin-notification-panel { background:var(--panel) !important; color:var(--text) !important; border:1px solid var(--line) !important; box-shadow:var(--shadow) !important; }
@@ -834,8 +822,6 @@ html[data-theme] .admin-notification-panel :is(h1,h2,h3,strong) { color:var(--te
 html[data-theme] .notification-item-copy span, html[data-theme] .notification-item-copy small,
 html[data-theme] .memory-item-copy p, html[data-theme] .admin-notification-panel :is(p,span,small) { color:var(--muted) !important; }
 html[data-theme] .admin-notification-count { color:var(--accent-contrast) !important; background:var(--danger) !important; }
-html[data-theme] .admin-live-indicator { color:var(--success) !important; background:var(--success-soft) !important; border-color:var(--line) !important; }
-html[data-theme] .admin-readonly-indicator { color:var(--muted) !important; background:var(--panel-2) !important; border-color:var(--line) !important; }
 html[data-theme] .voice-command-status { color:var(--text) !important; background:var(--panel-2) !important; border-color:var(--line) !important; }
 html[data-theme] .voice-command-status.error, html[data-theme] .error-bubble,
 html[data-theme] .admin-state-error { color:var(--danger) !important; background:var(--danger-soft) !important; border-color:color-mix(in srgb,var(--danger) 34%,var(--line)) !important; }
@@ -912,7 +898,7 @@ html[data-theme] .text-link, html[data-theme] .dashboard-footer a { color:var(--
 html[dir="rtl"] .theme-picker-menu { inset-inline-end:0; }
 @media(max-width:900px) {
   html[data-theme] .admin-shell { grid-template-columns:230px minmax(0,1fr); }
-  html[data-theme] .admin-content { padding:28px 22px 44px; }
+  html[data-theme] .admin-content { padding:16px 22px 44px; }
 }
 @media(max-width:720px) {
   .app-preferences-control { gap:5px; }
@@ -925,12 +911,12 @@ html[dir="rtl"] .theme-picker-menu { inset-inline-end:0; }
 @media(max-width:680px) {
   html[data-theme] .admin-shell { display:block; }
   html[data-theme] .admin-sidebar { position:relative; height:auto; min-height:unset; padding:15px 16px; }
-  html[data-theme] .admin-content { padding:24px 15px 38px; }
+  html[data-theme] .admin-content { padding:14px 15px 38px; }
   html[data-theme] .admin-topbar { min-height:60px; padding:0 15px; }
   /* Phones: the top bar wraps instead of widening the page, and its popovers open full-width under it
      (anchored to the actions row, not to their small trigger, so they never run off-screen). */
   html[data-theme] .admin-topbar { flex-wrap:wrap; row-gap:8px; padding-block:10px; }
-  html[data-theme] .admin-breadcrumb { display:none; }
+  html[data-theme] .admin-breadcrumb:not(.docked) > * { display:none; }
   html[data-theme] .admin-topbar-actions { position:relative; flex:1 1 100%; min-width:0; flex-wrap:wrap; justify-content:flex-end; row-gap:8px; }
   html[data-theme] :is(.theme-picker, .admin-notification-wrap) { position:static; }
   html[data-theme] :is(.theme-picker-menu, .admin-notification-panel) { position:absolute; inset-inline:0; top:calc(100% + 8px); width:auto; max-height:min(75dvh, 640px); overflow:auto; }
