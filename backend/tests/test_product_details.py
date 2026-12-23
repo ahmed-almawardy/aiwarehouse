@@ -11,9 +11,9 @@ from tests.test_add_inventory import _payload, _post, _variant, needs_db, world 
 BASE = "/api/v1/products"
 
 
-async def option(client, name, category=None):
+async def option(client, name, category=None, kind=None):
     response = await client.post(f"{BASE}/detail-options", json={
-        "kind": "subcategory" if category else "manufacturer", "name": name, "category": category,
+        "kind": kind or ("subcategory" if category else "manufacturer"), "name": name, "category": category,
     })
     assert response.status_code == 200, response.text
     return response.json()
@@ -139,3 +139,61 @@ async def test_bullets_under_each_description(world):
     assert plain["bullets_ar"] == plain["bullets_en"] == []
     legacy = await client.post(BASE, json={"name": "JSON create", "price": "5", "quantity": 0, "color_name": "Red", "color_hex": "#FF0000", "bullets_en": ["One"]})
     assert legacy.status_code == 201 and legacy.json()["product"]["bullets_en"] == ["One"], legacy.text
+
+
+@needs_db
+async def test_features_and_attributes(world):
+    """Four short texts, a yes/no that can stay unknown, and a list of attributes sent by id, each with its value."""
+    client = world.client
+    voltage, capacity, power = [await option(client, name, kind="attribute") for name in ("  Supply   voltage ", "السعة", "Power")]
+    assert voltage["name"] == "Supply voltage" and voltage == await option(client, "supply VOLTAGE", kind="attribute")
+    assert [row for row in (await client.get(f"{BASE}/categories")).json()["attributes"] if row in (voltage, capacity, power)]
+    values = lambda product: [(row["name"], row["value"]) for row in product["attributes"]]
+    sent = lambda *rows: [{"attribute_id": attribute["id"], "value": value} for attribute, value in rows]
+
+    features = {"recommended_use": " Indoor kitchens ", "special_features": "م" * 100, "included_components": "  ",
+                "care_instructions": "Hand wash\nonly", "assembly_required": False}
+    created = await _post(world, _payload(_variant(world.noon.id, "ATT-1"), **features, attributes=sent((voltage, " 220   V "), (capacity, "5 لتر"))))
+    assert created.status_code == 201, created.text
+    product = created.json()["product"]
+    assert [product[key] for key in features] == ["Indoor kitchens", "م" * 100, None, "Hand wash\nonly", False]
+    assert product["attributes"] == [{"attribute_id": voltage["id"], "name": "Supply voltage", "value": "220 V"},
+                                     {"attribute_id": capacity["id"], "name": "السعة", "value": "5 لتر"}]
+    url = f"{BASE}/{product['id']}"
+
+    # What isn't sent stays; the list is replaced as a whole: another order, a changed value, a new row, one left out.
+    untouched = (await client.patch(url, json={"finish_type": "Clear", "assembly_required": True})).json()["product"]
+    assert values(untouched) == values(product) and untouched["assembly_required"] is True and untouched["recommended_use"] == "Indoor kitchens"
+    same = (await client.patch(url, json={"attributes": sent((voltage, "220 V"), (capacity, "5 لتر"))})).json()["product"]
+    assert same["attributes"] == product["attributes"] and same["updated_at"] == untouched["updated_at"]
+    edited = (await client.patch(url, json={"attributes": sent((power, "750 W"), (voltage, "110 V"))})).json()["product"]
+    assert values(edited) == [("Power", "750 W"), ("Supply voltage", "110 V")] and edited["updated_at"] > same["updated_at"]
+    swapped = (await client.patch(url, json={"attributes": sent((voltage, "110 V"), (power, "750 W"))})).json()["product"]
+    assert values(swapped) == [("Supply voltage", "110 V"), ("Power", "750 W")]
+
+    unknown = await client.patch(url, json={"attributes": [{"attribute_id": str(uuid4()), "value": "1"}]})
+    assert unknown.status_code == 422 and (unknown.json()["detail"]["field"], unknown.json()["detail"]["reason"]) == ("attributes", "attribute_unknown")
+    for invalid in [sent((voltage, "   ")), sent((voltage, None)), sent((voltage, 5)), sent((voltage, "x" * 256)), [{"attribute_id": voltage["id"]}],
+                    [{"value": "220 V"}], sent((voltage, "1"), (voltage, "2")), [{**sent((voltage, "1"))[0], "name": "Voltage"}], "220 V"]:
+        assert (await client.patch(url, json={"attributes": invalid})).status_code == 422, invalid
+    for invalid in ({"recommended_use": "x" * 101}, {"care_instructions": 5}, {"assembly_required": "yes"}, {"assembly_required": 1}):
+        assert (await client.patch(url, json=invalid)).status_code == 422, invalid
+    rejected = await _post(world, _payload(_variant(world.noon.id, "ATT-2"), name="Unknown attribute", attributes=[{"attribute_id": str(uuid4()), "value": "1"}]))
+    assert rejected.status_code == 422 and rejected.json()["detail"]["reason"] == "attribute_unknown"
+    assert values((await client.get(f"{BASE}?limit=1")).json()["items"][0]) == values(swapped)
+
+    cleared = (await client.patch(url, json=dict.fromkeys((*features, "attributes")))).json()["product"]
+    assert all(cleared[key] is None for key in features) and cleared["attributes"] == []
+    legacy = await client.post(BASE, json={"name": "JSON create", "price": "5", "quantity": 0, "color_name": "Red", "color_hex": "#FF0000",
+                                           "special_features": "Light", "attributes": sent((power, "10 W"))})
+    assert legacy.status_code == 201 and values(legacy.json()["product"]) == [("Power", "10 W")], legacy.text
+
+    # A deleted product takes its values with it; the names stay for the others.
+    async with world.factory() as db:
+        with pytest.raises(IntegrityError):
+            await db.execute(text("DELETE FROM attributes WHERE id=:id"), {"id": power["id"]})
+        await db.rollback()
+        await db.execute(text("DELETE FROM products WHERE id=:id"), {"id": legacy.json()["product"]["id"]})
+        await db.commit()
+        assert await db.scalar(text("SELECT count(*) FROM product_attributes")) == 0
+        assert await db.scalar(text("SELECT count(*) FROM attributes")) == 3

@@ -278,7 +278,7 @@ onBeforeUnmount(() => {
         <span />
       </div>
 
-      <div v-if="loading" class="so-state"><LoaderCircle class="spin" :size="20" />{{ t('loading') }}</div>
+      <AppLoader v-if="loading" />
       <div v-else-if="!products.length" class="so-state"><PackageOpen :size="26" /><strong>{{ t('noProducts') }}</strong></div>
 
       <template v-else>

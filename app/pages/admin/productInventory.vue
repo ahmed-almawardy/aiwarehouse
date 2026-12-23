@@ -104,6 +104,7 @@ async function sendToWebsite(product: AdminProduct, createdDetail?: string) {
 
 /** The dialog passed every check: close it now and save it in the background (it reopens if the save fails). */
 async function onSubmitted(job: SaveJob) {
+  const from = list.value?.openId
   closePanel()
   inventory.track(job)
   try {
@@ -118,10 +119,10 @@ async function onSubmitted(job: SaveJob) {
     } else {
       actionToast.done(created ? 'created' : 'updated', { name: product.name, detail })
     }
-    await list.value?.reload(product.id)
+    await list.value?.reload(product.id, from)
   } catch (cause) {
     inventory.fail(job, cause)
-    if (job.product) await list.value?.reload(job.product.id) // part of an edit may have been saved
+    if (job.product) await list.value?.reload(job.product.id, from) // part of an edit may have been saved
   } finally {
     inventory.untrack(job)
   }

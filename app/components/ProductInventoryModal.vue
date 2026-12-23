@@ -2,7 +2,7 @@
 /**
  * Add Inventory modal: a "Product" tab (English and Arabic titles, optional brand, Arabic and English descriptions, each
  * with its bullets) and one tab per variant (merchant SKUs, price, quantity, colour with its Arabic name, Arabic and English
- * descriptions, photo). Brand and the separate Product Details group are optional. A product description is copied, as it is typed, to the
+ * descriptions, photo). Brand and the groups Product Details, Dimensions and Features & Attributes are optional. A product description is copied, as it is typed, to the
  * variants that still have the product's text in that language; a variant's own edits stay on the variant.
  *
  * Photos (required, one or many) and videos (optional, one or many) are picked in <MediaPicker>, with a Photos | Videos
@@ -29,7 +29,9 @@ import DescriptionBullets from './DescriptionBullets.vue'
 import { useProductDetails } from '~/composables/useProductDetails'
 import ProductLookup from './ProductLookup.vue'
 import ProductDimensions from './ProductDimensions.vue'
+import ProductFeatures from './ProductFeatures.vue'
 import { dimensionKeys } from '~/utils/dimensions'
+import { FEATURE_KEYS, FEATURE_TEXTS, attributesError, shownErrors } from '~/utils/features'
 import FoldSection from './FoldSection.vue'
 import MediaPicker from './MediaPicker.vue'
 import type { EntityAutocompleteItem } from '~/types/catalog'
@@ -142,6 +144,11 @@ const productDescriptionsSummary = computed(() => {
   const text = locale.value === 'ar' ? product.descriptionAr || product.descriptionEn : product.descriptionEn || product.descriptionAr
   return text.trim().split(/\s+/).join(' ') || t('invDescriptionsEmpty')
 })
+const productFeaturesSummary = computed(() => {
+  const product = store.draft.product
+  const attributes = product.attributes.filter(box => box.name).map(box => `${box.name}: ${box.value}`)
+  return [...FEATURE_TEXTS.map(key => product[key].trim()), ...attributes].filter(Boolean).join(' · ') || t('invAllOptional')
+})
 function pricingSummary(variant: Variant) {
   const parts = [
     variant.price.trim() ? `${variant.price.trim()} ${CURRENCY}` : '',
@@ -178,6 +185,7 @@ function fieldError(scope: Scope, field: string) {
   const server = store.serverError(scope, field)
   if (server) return server.key ? translate(server.key, server.values) : server.text || t('invSaveFailed')
   if (scope === 'product' && store.ui.duplicate && (field === 'name' || field === 'brand')) return t('invDuplicateField')
+  if (field === 'attributes') return t(attributesError(store.draft.product.attributes, shownErrors)) // each box shows its own
   if (!store.ui.showErrors) return ''
   const key = scope === 'product' ? store.errors.product[field] : store.errors.variants[scope]?.[field]
   return key ? translate(key) : ''
@@ -212,6 +220,9 @@ const submitMessage = computed(() => [
 
 /** Focus (and scroll to) the first field marked wrong on the open tab; else the reason shown at the bottom. */
 async function focusFirstInvalid() {
+  await nextTick()
+  // The wrong field can be under a group's other tab, the red one (GroupTabs): open that first.
+  body.value?.querySelector<HTMLElement>('[role="tablist"]:not(:has(.invalid[aria-selected="true"])) .invalid')?.click()
   await nextTick()
   const field = body.value?.querySelector<HTMLElement>('[aria-invalid="true"], [data-invalid="true"]')
   const target = field ?? (store.ui.submitKey === 'invNeedVariant' ? addVariantButton.value : alertBox.value)
@@ -509,6 +520,12 @@ onBeforeUnmount(() => {
             :invalid="dimensionsInvalid" :open="foldOpen('product:dimensions', false)"
             @update:open="setFold('product:dimensions', $event)">
             <ProductDimensions :product="store.draft.product" :units="units" :error="errorForProduct"/>
+          </FoldSection>
+          <FoldSection
+            id="inv-features" class="inv-wide" :title="t('featTitle')" :summary="productFeaturesSummary"
+            :invalid="anyError('product', [...FEATURE_KEYS, 'attributes'])" :open="foldOpen('product:features', false)" @update:open="setFold('product:features', $event)"
+          >
+            <ProductFeatures :product="store.draft.product" :names="inputs.attribute" :error="errorForProduct" />
           </FoldSection>
           <!-- Edit product only: Draft / In stock / Out of stock -->
           <div v-if="props.product" class="inv-field inv-wide">
@@ -829,8 +846,8 @@ onBeforeUnmount(() => {
   border-color: var(--danger) !important; box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 22%, transparent) !important;
 }
 .inv-color input[aria-invalid='true'] { border-color: var(--danger) !important; }
-.inv-error { display: flex; align-items: flex-start; gap: 5px; color: var(--danger); font-size: 12.5px; font-weight: 650; animation: inv-pop var(--dur-fast) var(--ease-out); }
-.inv-error::before { content: '!'; flex: none; display: grid; place-items: center; width: 15px; height: 15px; margin-top: 1px; border-radius: 50%; background: var(--danger); color: #fff; font-size: 10.5px; font-weight: 900; }
+.inv-modal :deep(.inv-error) { display: flex; align-items: flex-start; gap: 5px; color: var(--danger); font-size: 12.5px; font-weight: 650; animation: inv-pop var(--dur-fast) var(--ease-out); }
+.inv-modal :deep(.inv-error)::before { content: '!'; flex: none; display: grid; place-items: center; width: 15px; height: 15px; margin-top: 1px; border-radius: 50%; background: var(--danger); color: #fff; font-size: 10.5px; font-weight: 900; }
 
 
 .inv-variant { display: grid; gap: 16px; }

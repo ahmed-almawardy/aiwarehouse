@@ -352,7 +352,7 @@ onBeforeUnmount(() => {
             </header>
             <div ref="messageList" class="internal-chat-messages">
               <button v-if="hasMoreMessages && !loading" type="button" class="internal-chat-load-older" :disabled="loadingOlder" @click="loadOlderMessages">{{ loadingOlder ? t('loading') : t('chatLoadOlder') }}</button>
-              <div v-if="loading" class="internal-chat-state">{{ t('loading') }}</div>
+              <AppLoader v-if="loading" compact />
               <div v-else-if="!messages.length" class="internal-chat-state"><MessageCircle :size="30" /><strong>{{ t('chatStartConversation') }}</strong><span>{{ t('chatSendFirstMessage') }}</span></div>
               <article v-for="message in messages" :key="message.id" :class="['internal-chat-message', { mine: message.sender_user_id === currentUserId }]">
                 <span v-if="message.sender_user_id !== currentUserId" class="internal-chat-message-avatar">{{ initials(message.sender_email) }}</span>

@@ -142,7 +142,7 @@ function roleLabel(role: AdminUser['role']) {
         <label class="filter-select"><Activity :size="14" /><select v-model="statusFilter" :aria-label="t('status')"><option value="all">{{ t('allStatuses') }}</option><option value="active">{{ t('active') }}</option><option value="inactive">{{ t('inactive') }}</option></select></label>
       </div>
       <p v-if="error" class="users-error" role="alert">{{ error }} <button @click="loadUsers(true)">{{ t('retry') }}</button></p>
-      <div v-if="loading" class="users-state">{{ t('loadingAccounts') }}</div>
+      <AppLoader v-if="loading" />
       <div v-else-if="!filteredUsers.length" class="users-state"><UserRound :size="23" />{{ users.length ? t('noUsersMatch') : t('noAccounts') }}</div>
       <div v-else class="users-table-wrap">
         <table class="users-table">

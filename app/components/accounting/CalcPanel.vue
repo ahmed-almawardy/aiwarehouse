@@ -127,7 +127,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         </div>
       </header>
 
-      <div v-if="loading && !result" class="ac-empty"><LoaderCircle class="ac-spin" :size="24" />{{ t('acCalculating') }}</div>
+      <AppLoader v-if="loading && !result" />
       <div v-if="error" class="ac-calc-body">
         <p class="ac-alert" role="alert"><AlertTriangle :size="16" />{{ error }}</p>
         <button v-if="!result" type="button" class="ac-btn cr-fix" @click="emit('settings')"><Settings2 :size="15" />{{ t('acSettings') }}</button>

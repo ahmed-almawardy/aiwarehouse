@@ -87,7 +87,7 @@ def ios(root: Path) -> None:
     with plist.open("wb") as handle:
         plistlib.dump(data, handle, sort_keys=False)
 
-    # share_plus 13.x / cross_file 0.4.0 require iOS 13+.
+    # share_plus 13.x requires iOS 13+.
     podfile = root / "ios/Podfile"
     if podfile.is_file():
         pod_text = podfile.read_text(encoding="utf-8")

@@ -29,6 +29,9 @@ const props = withDefaults(defineProps<{
   maxlength: 160
 })
 
+// A class goes on the wrapper; every other attribute (id, aria-invalid, ui...) goes on the input menu.
+defineOptions({ inheritAttrs: false })
+
 const emit = defineEmits<{
   select: [item: EntityAutocompleteItem]
   create: [item: EntityAutocompleteItem]
@@ -43,6 +46,12 @@ const selectedId = defineModel<string | null>('selectedId', {
 })
 
 const { t } = useAppPreferences()
+/** The list closes when a new name is added and when the input is left (Tab, Enter): by itself it would stay over the next
+ *  fields. Pressing one of its options moves the focus into the list first, so that is not leaving. */
+const open = ref(false)
+function onBlur(event: FocusEvent) {
+  if (!(event.relatedTarget as Element | null)?.closest('[role="listbox"]')) open.value = false
+}
 const creating = ref(false)
 const createError = ref('')
 
@@ -135,6 +144,8 @@ async function handleCreate(value: string) {
     return
   }
 
+  open.value = false
+
   const existing = props.items.find(
     item => normalize(item.label) === normalize(name)
   )
@@ -178,9 +189,12 @@ async function handleCreate(value: string) {
 </script>
 
 <template>
-  <div class="entity-autocomplete">
+  <!-- The arrow leaves the focus in the input: leaving it would close the list the arrow is about to open or close. -->
+  <div :class="['entity-autocomplete', $attrs.class]" @mousedown="($event.target as Element).closest('button') && $event.preventDefault()">
     <UInputMenu
+      v-bind="{ ...$attrs, class: 'w-full' }"
       v-model="inputValue"
+      v-model:open="open"
       :items="menuItems"
       label-key="label"
       description-key="description"
@@ -194,7 +208,7 @@ async function handleCreate(value: string) {
       :disabled="disabled || creating"
       :placeholder="placeholder"
       autocomplete="off"
-      class="w-full"
+      @blur="onBlur"
       @create="handleCreate"
     >
       <template #empty="{ searchTerm }">

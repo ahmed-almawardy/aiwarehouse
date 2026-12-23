@@ -1,4 +1,5 @@
 import type { Dimensions, UnitOptions } from '../utils/dimensions'
+import type { SavedAttribute, SavedFeatures } from '../utils/features'
 import { ApiError } from '../utils/apiError'
 import type { AdminUser } from '../types/catalog'
 import { useAdminNotifications } from './useAdminNotifications'
@@ -171,7 +172,7 @@ export interface AdminProductImage {
   image_type: string
 }
 
-export interface ProductDetailsPayload extends Dimensions {
+export interface ProductDetailsPayload extends Dimensions, SavedFeatures {
   manufacturer_id: string | null
   subcategory_id: string | null
   finish_type: string | null
@@ -179,6 +180,8 @@ export interface ProductDetailsPayload extends Dimensions {
   /** The numbered list under each description, in order (empty: none). */
   bullets_ar: string[]
   bullets_en: string[]
+  /** The product's own attributes ("Voltage | 220 V"), in order. */
+  attributes: SavedAttribute[]
 }
 
 export interface DetailOption { id: string; name: string; category?: string }
@@ -672,10 +675,10 @@ export function useAdminApi() {
 
   /** The categories in use, with their number of products ("Other" always included). */
   function getProductCategories() {
-    return request<{ items: Array<{ name: string; products: number }>; manufacturers: DetailOption[]; subcategories: DetailOption[]; units: UnitOptions }>('/api/v1/products/categories')
+    return request<{ items: Array<{ name: string; products: number }>; manufacturers: DetailOption[]; subcategories: DetailOption[]; attributes: DetailOption[]; units: UnitOptions }>('/api/v1/products/categories')
   }
 
-  function createDetailOption(kind: 'manufacturer' | 'subcategory', name: string, category?: string) {
+  function createDetailOption(kind: 'manufacturer' | 'subcategory' | 'attribute', name: string, category?: string) {
     return request<DetailOption>('/api/v1/products/detail-options', {
       method: 'POST', body: JSON.stringify({ kind, name, category }),
     })

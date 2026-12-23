@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,7 +19,8 @@ from app.api.dependencies import (
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.entities import (
-    AdminNotification, Product, ProductProp, ProductBarcode, ProductImage, ProductMedia, User, Merchant, initial_product_status,
+    AdminNotification, Product, ProductAttribute, ProductProp, ProductBarcode, ProductImage, ProductMedia, User, Merchant,
+    initial_product_status, utcnow,
 )
 from app.schemas import (
     InventoryProductIn, ProductCreate, ProductPropCreate, ProductPropUpdate, ProductStockReceive, ProductUpdate,
@@ -83,7 +84,7 @@ async def product_categories(db: AsyncSession = Depends(get_db), _user: User = D
 
 
 class DetailOptionIn(BaseModel):
-    kind: Literal["manufacturer", "subcategory"]
+    kind: Literal["manufacturer", "subcategory", "attribute"]
     name: str = Field(min_length=1, max_length=160)
     category: str | None = Field(default=None, max_length=80)
 
@@ -103,7 +104,7 @@ async def create_detail_option(payload: DetailOptionIn, db: AsyncSession = Depen
     if not name:
         raise HTTPException(status_code=422, detail="Enter a name.")
     category = await _category(db, payload.category) if payload.kind == "subcategory" else None
-    item = await ensure_option(db, name, category)
+    item = await ensure_option(db, payload.kind, name, category)
     await db.commit()
     return item
 
@@ -119,6 +120,8 @@ async def _product_details(db: AsyncSession, payload: ProductDetails, category: 
         await validate_details(db, category, details)
     except FieldValueError as exc:
         raise HTTPException(status_code=422, detail=exc.detail()) from exc
+    if "attributes" in details:
+        details["attributes"] = [ProductAttribute(position=index, **row) for index, row in enumerate(details["attributes"])]
     return details
 
 
@@ -415,7 +418,7 @@ async def update_product(
     merchant_id = changes.pop("merchant_id", None)
     prop_id = changes.pop("product_prop_id", None)
     target_merchant_quantity = changes.pop("quantity", None)
-    product = await _load_product(db, product_id, for_update=target_merchant_quantity is not None or "category" in changes or "subcategory_id" in changes)
+    product = await _load_product(db, product_id, for_update=target_merchant_quantity is not None or bool({"category", "subcategory_id", "attributes"} & changes.keys()))
 
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
@@ -475,6 +478,14 @@ async def update_product(
         if changes["category"] != product.category:
             changes.setdefault("subcategory_id", None)
     changes.update(await _product_details(db, payload, changes.get("category", product.category)))
+    if "attributes" in changes:
+        before, after = ([(row.attribute_id, row.value) for row in rows] for rows in (product.attributes, changes["attributes"]))
+        if before == after:
+            del changes["attributes"]
+        else:
+            # They have a table of their own: the product's row is written too, so its history and updated_at show the edit.
+            await db.execute(text("SELECT set_config('app.product_attributes_changed', 'on', true)"))
+            product.updated_at = utcnow()
     for field, value in changes.items():
         if field == "category" or field in ProductDetails.model_fields:
             setattr(product, field, value)

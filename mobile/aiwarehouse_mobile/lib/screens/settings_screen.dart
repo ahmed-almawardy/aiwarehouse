@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/app_strings.dart';
 import '../core/app_theme.dart';
 import '../services/app_state.dart';
+import '../widgets/app_modals.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key, required this.app});
@@ -56,7 +57,6 @@ class SettingsScreen extends StatelessWidget {
               ...CatalogTheme.values.map((mode) {
                 final optionPalette = AppPalette.forTheme(mode);
                 final selected = app.theme == mode;
-                final previewSide = optionPalette.sidebar;
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: InkWell(
@@ -109,7 +109,7 @@ class SettingsScreen extends StatelessWidget {
               leading: Icon(Icons.logout_rounded, color: palette.danger),
               title: Text(s.t('logout'), style: TextStyle(color: palette.danger, fontWeight: FontWeight.w700)),
               onTap: () async {
-                final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+                final confirmed = await showAppDialog<bool>(context: context, builder: (context) => AlertDialog(
                   title: Text(s.t('logout')),
                   content: Text(s.t('confirmSignOut')),
                   actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: Text(s.t('cancel'))), FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(s.t('logout')))],

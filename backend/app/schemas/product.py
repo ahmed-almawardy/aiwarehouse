@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from .prop import ProductBatchCreate
 from .sku import MerchantSkuIn
@@ -41,6 +41,24 @@ MEASUREMENTS = ('product_length', 'product_width', 'product_height', 'product_we
 Measurement = Annotated[Decimal, Field(gt=0, max_digits=18, decimal_places=6, allow_inf_nan=False)]
 UnitName = Annotated[str, Field(min_length=1, max_length=40)]
 Bullets = Annotated[list[Annotated[str, Field(max_length=1000)]], Field(max_length=200)]
+FEATURE_TEXTS = ('recommended_use', 'special_features', 'included_components', 'care_instructions')
+FeatureText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
+
+
+class ProductAttributeIn(BaseModel):
+    """One attribute of a product: which one (by id, from GET /products/categories) and this product's value, never blank."""
+    model_config = ConfigDict(extra="forbid")
+
+    attribute_id: UUID
+    value: str = Field(max_length=255)
+
+    @field_validator("value")
+    @classmethod
+    def clean_value(cls, value: str) -> str:
+        text = " ".join(value.split())
+        if not text:
+            raise ValueError("Write the attribute's value.")
+        return text
 
 
 class ProductDetails(BaseModel):
@@ -107,6 +125,26 @@ class ProductDetails(BaseModel):
     @classmethod
     def clean_finish(cls, value: str | None) -> str | None:
         return (value or "").strip() or None
+
+    # Features & Attributes, all optional; null (or an empty text or list) clears one.
+    recommended_use: FeatureText | None = None
+    special_features: FeatureText | None = None
+    included_components: FeatureText | None = None
+    care_instructions: FeatureText | None = None
+    assembly_required: bool | None = Field(None, strict=True)
+    attributes: list[ProductAttributeIn] | None = Field(None, max_length=200)
+
+    @field_validator(*FEATURE_TEXTS)
+    @classmethod
+    def clean_feature(cls, value: str | None) -> str | None:
+        return value or None
+
+    @field_validator("attributes")
+    @classmethod
+    def one_value_each(cls, value: list[ProductAttributeIn] | None) -> list[ProductAttributeIn]:
+        if len({row.attribute_id for row in value or []}) != len(value or []):
+            raise ValueError("A product has one value for each attribute.")
+        return value or []
 
 
 class ProductCreate(ProductDetails):

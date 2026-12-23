@@ -604,8 +604,7 @@ test('each description of the product has its own bullets: ✓ keeps one in its 
   await list('English').getByRole('button', { name: 'Remove bullet 1' }).click()
   await dialog.getByRole('button', { name: 'Save changes' }).click()
   await expect(page.getByRole('status').filter({ hasText: `${name} was updated.` })).toBeVisible({ timeout: 15_000 })
-  await page.getByRole('button', { name: 'Product details' }).click() // a save goes back to the variants
-  await expect(details.locator('[lang="en"] li')).toHaveText(['Tight lid with four locks', 'One litre'])
+  await expect(details.locator('[lang="en"] li')).toHaveText(['Tight lid with four locks', 'One litre']) // still on its details
   await expect(details.locator('[lang="ar"] li')).toHaveText(['غطا محكم', 'لتر واحد'])
 })
 
@@ -829,6 +828,33 @@ test('two different products can be added one after the other', async ({ page })
     await expect(page.locator('#variants-panel h2')).toHaveText(`${productName} ${suffix}`)
     await page.locator('#variants-panel').getByRole('button', { name: 'Products', exact: true }).click()
   }
+})
+
+test('a save that finishes in the background leaves the person where they went meanwhile', async ({ page }) => {
+  let slow = false
+  let lists = 0 // product lists that arrived while the connection was slow
+  await page.routeWebSocket('**/api/v1/realtime/ws', socket => {
+    socket.connectToServer().onMessage(message => setTimeout(() => {
+      socket.send(message)
+      if (slow && String(message).includes('"has_more"')) lists++
+    }, slow ? 1000 : 0))
+  })
+  await signIn(page, ADMIN)
+  await page.goto('/admin/productInventory')
+  const open = (suffix: string) => page.getByRole('button', { name: `View product details ${productName} ${suffix}`, exact: true }).click()
+  const title = page.locator('#variants-panel h2')
+  await open('Max')
+  await page.getByRole('button', { name: 'Edit product' }).click()
+  await expect(page.getByRole('dialog').getByLabel('Title (English) *')).toHaveValue(`${productName} Max`)
+  slow = true
+  await page.getByRole('dialog').getByRole('button', { name: 'Save changes' }).click()
+  await page.locator('#variants-panel').getByRole('button', { name: 'Products', exact: true }).click()
+  await open('Mini')
+  await expect(title).toHaveText(`${productName} Mini`)
+  await expect(page.getByRole('status').filter({ hasText: `${productName} Max was updated.` })).toBeVisible({ timeout: 15_000 })
+  await expect.poll(() => lists).toBeGreaterThan(0) // the list came back after the save
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+  await expect(title).toHaveText(`${productName} Mini`)
 })
 
 test('the products page lists variants (one row each) and is view-only, even for an admin', async ({ page }) => {
@@ -1079,4 +1105,197 @@ test('optional product details in Arabic keep the flag ahead of the name on a ph
   await dialog.locator('#tab-packaging').click()
   await expect(dialog.locator('#packaging_length')).toBeVisible()
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+})
+
+test('features and attributes: counted texts, yes or no, and "name | value" boxes sent by id', async ({ page }) => {
+  test.setTimeout(90_000) // an add with a refresh in the middle, then an edit
+  const name = `Mixer ${stamp}`
+  const [voltage, capacity] = [`Voltage ${stamp}`, `Capacity ${stamp}`]
+  const newNames: string[] = []
+  page.on('request', request => { if (request.url().endsWith('/detail-options')) newNames.push(request.postDataJSON().name) })
+  /** A theme colour as the browser computes it. */
+  const colour = (token: string) => page.evaluate(value => {
+    const probe = document.body.appendChild(Object.assign(document.createElement('i'), { style: `color: var(${value})` }))
+    const result = getComputedStyle(probe).color
+    probe.remove()
+    return result
+  }, token)
+  await signIn(page, ADMIN)
+  await page.goto('/admin/productInventory')
+  await page.getByRole('button', { name: 'Add product' }).click()
+  const dialog = page.getByRole('dialog')
+  const fold = dialog.getByRole('button', { name: /^Features & Attributes/ })
+  const section = dialog.locator('#inv-features')
+  await fillProduct(page, name)
+  await expect(fold).toHaveAttribute('aria-expanded', 'false')
+  await fold.click()
+
+  // Each text counts its characters while it is written, and stops at 100.
+  const count = section.locator('#recommended_use-count')
+  await expect(count).toHaveCSS('opacity', '0')
+  await section.getByLabel('Recommended Use for the Product', { exact: true }).pressSequentially('Baking')
+  await expect(count).toHaveText('6/100')
+  await expect(count).toHaveCSS('opacity', '1')
+  const care = section.getByLabel('Care Instructions', { exact: true })
+  await care.fill('x'.repeat(98))
+  await care.pressSequentially('yes')
+  await expect(care).toHaveValue('x'.repeat(98) + 'ye')
+  await expect(section.locator('#care_instructions-count')).toHaveText('100/100')
+
+  // Assembly required: yes is green, no is black, and "Clear" takes the answer back.
+  for (const [answer, token] of [['Yes', '--success'], ['No', '--ink']] as const) {
+    await section.getByText(answer, { exact: true }).click()
+    await expect(section.getByRole('radio', { name: answer })).toBeChecked()
+    await expect(section.locator('.choice.selected')).toHaveCSS('background-color', await colour(token))
+  }
+  await section.getByRole('button', { name: 'Clear' }).click()
+  await expect(section.getByRole('radio', { checked: true })).toHaveCount(0)
+  await section.getByText('No', { exact: true }).click()
+
+  // An attribute: the value opens once there is a name, and ✓ needs both (the side that is wrong turns red).
+  await section.getByRole('tab', { name: /^Attributes/ }).click()
+  const add = section.getByRole('button', { name: 'Add product attribute' })
+  const keep = section.getByRole('button', { name: 'Save attribute' })
+  const nameSide = section.getByLabel('Name', { exact: true })
+  const valueSide = section.getByLabel('Value', { exact: true })
+  const boxes = section.getByRole('listitem')
+  await add.click()
+  await expect(nameSide).toBeFocused()
+  await expect(valueSide).toBeDisabled()
+  await expect(keep).toBeDisabled()
+  await nameSide.pressSequentially(voltage)
+  await expect(valueSide).toHaveAttribute('aria-invalid', 'false') // nothing is red before ✓
+  await keep.click()
+  await expect(valueSide).toBeFocused()
+  await expect(valueSide).toHaveAttribute('aria-invalid', 'true')
+  await expect(nameSide).toHaveAttribute('aria-invalid', 'false')
+  await expect(section.getByText('Value', { exact: true })).toHaveCSS('color', await colour('--danger'))
+  await expect(section.locator('.inv-error')).toHaveText('Write the attribute’s value.')
+  await page.keyboard.type('220 V')
+  await expect(section.locator('.inv-error')).toHaveCount(0)
+  await page.keyboard.press('Enter')
+  await expect(boxes).toHaveText([`${voltage}220 V`]) // read-only now
+  await expect(add).toBeFocused()
+
+  // The keyboard alone: Enter opens the next box, Tab goes to the value. The same attribute again is refused.
+  await page.keyboard.press('Enter')
+  await page.keyboard.type(voltage.toLowerCase())
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('listbox')).toHaveCount(0)
+  await page.keyboard.type('110 V')
+  await page.keyboard.press('Enter')
+  await expect(section.locator('.inv-error')).toHaveText('This attribute is already in the list.')
+  await expect(nameSide).toBeFocused()
+  await nameSide.fill('')
+  await expect(valueSide).toBeDisabled()
+  await expect(section.locator('.inv-error')).toHaveText('Write the attribute’s name first.')
+  await section.getByRole('button', { name: 'Cancel' }).click()
+  await expect(boxes).toHaveCount(1)
+  await add.click()
+  await nameSide.fill(capacity)
+
+  // The draft survives a refresh, a half-written box included. It opens by itself on the box to finish, and stays open.
+  await expect(dialog.locator('.inv-autosave')).toContainText('Draft saved')
+  await page.reload()
+  await expect(dialog.locator('.inv-restored')).toBeVisible()
+  await expect(fold).toContainText(`${voltage}: 220 V`)
+  await expect(fold).toHaveAttribute('aria-expanded', 'false')
+  await dialog.getByRole('button', { name: 'Add variant' }).click({ force: true })
+  await expect(valueSide).toBeFocused()
+  await expect(nameSide).toHaveValue(capacity)
+  await expect(valueSide).toHaveAttribute('aria-invalid', 'true')
+  await valueSide.fill('5 litres') // a box with both sides is saved without its ✓
+  await expect(fold).toHaveAttribute('aria-expanded', 'true')
+  await dialog.getByRole('button', { name: 'Add variant' }).click()
+  await fillVariant(page, {
+    skus: [[`MIX-${stamp}`, 'Jumia']], price: '900', quantity: '2', color: '#0000FF', arabic: 'أزرق', description: 'Blue', photo: photo('mixer.png'),
+  })
+  expect(newNames).toEqual([]) // nothing was sent before the product
+  const response = page.waitForResponse(r => r.url().endsWith('/products/inventory') && r.request().method() === 'POST')
+  await dialog.getByRole('button', { name: 'Add product', exact: true }).click()
+  const { product } = await (await response).json()
+  expect(newNames.sort()).toEqual([capacity, voltage])
+  expect(product).toMatchObject({
+    recommended_use: 'Baking', special_features: null, included_components: null, care_instructions: 'x'.repeat(98) + 'ye', assembly_required: false,
+    attributes: [{ name: voltage, value: '220 V' }, { name: capacity, value: '5 litres' }],
+  })
+
+  // Edit: a known name comes from the list. The product's details show the result.
+  let slow = false
+  let lists = 0 // product lists that arrived while the connection was slow
+  await page.routeWebSocket('**/api/v1/realtime/ws', socket => {
+    socket.connectToServer().onMessage(message => setTimeout(() => {
+      socket.send(message)
+      if (slow && String(message).includes('"has_more"')) lists++
+    }, slow ? 1200 : 0))
+  })
+  await page.reload()
+  await page.getByRole('button', { name: `View product details ${name}`, exact: true }).click()
+  await page.getByRole('button', { name: 'Edit product' }).click()
+  await fold.click()
+  await expect(section.getByRole('radio', { name: 'No' })).toBeChecked()
+  await section.getByRole('tab', { name: /^Attributes/ }).click()
+  await section.getByRole('button', { name: `Delete attribute: ${voltage}` }).click()
+  await section.getByRole('button', { name: `Edit attribute: ${capacity}` }).click()
+  await expect(valueSide).toBeFocused()
+  await valueSide.fill('7 litres')
+  await add.click() // keeps the open box and opens the next one
+  await nameSide.pressSequentially(voltage.toLowerCase().slice(0, -1))
+  await page.getByRole('option', { name: voltage, exact: true }).click({ delay: 400 }) // a slow press: the list stays until it ends
+  await expect(valueSide).toBeFocused()
+  await page.keyboard.type('110 V')
+  await keep.click()
+  await expect(boxes).toHaveText([`${capacity}7 litres`, `${voltage}110 V`])
+  newNames.length = 0
+  slow = true
+  await dialog.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByRole('status').filter({ hasText: `${name} was updated.` })).toBeVisible({ timeout: 15_000 })
+  expect(newNames).toEqual([])
+  await page.getByRole('button', { name: 'Product details', exact: true }).click()
+  const facts = [
+    'Recommended Use for the ProductBaking', `Care Instructions${'x'.repeat(98)}ye`, 'Assembly RequiredNo', `${capacity}7 litres`, `${voltage}110 V`,
+  ]
+  await expect(page.locator('.feature-facts > div')).toHaveText(facts)
+  // The list of products comes back after the confirmation: the details opened meanwhile stay open.
+  await expect.poll(() => lists).toBeGreaterThan(0)
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+  await expect(page.locator('.feature-facts > div')).toHaveText(facts)
+})
+
+test('features and attributes in Arabic: the name is on the right, the value on the left, and all of it fits a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 760 })
+  await signIn(page, ADMIN, 'ar')
+  await page.goto('/admin/productInventory')
+  await page.getByRole('button', { name: 'ضيف منتج', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: /^المميزات والخصائص/ }).click()
+  const section = dialog.locator('#inv-features')
+  await section.getByLabel('مميزات خاصة', { exact: true }).fill('خفيف ومقاوم للحرارة')
+  await expect(section.locator('#special_features-count')).toHaveText('19/100')
+  await section.getByRole('tab', { name: 'الخصائص' }).click()
+  await section.getByRole('button', { name: 'ضيف خاصية للمنتج' }).click()
+  const nameSide = section.getByLabel('الاسم', { exact: true })
+  const valueSide = section.getByLabel('القيمة', { exact: true })
+  await nameSide.fill('مصدر الطاقة')
+  await section.getByRole('button', { name: 'احفظ الخاصية' }).click()
+  await expect(section.locator('.inv-error')).toHaveText('اكتب قيمة الخاصية.')
+  await valueSide.fill('كهربا مباشرة من الحيطة أو بطارية قابلة للشحن')
+
+  // One long box: the two sides touch, the separator is a little before the middle, and the box grows with its value.
+  const [first, second] = await Promise.all([nameSide.boundingBox(), valueSide.boundingBox()])
+  expect(Math.abs(first!.x - (second!.x + second!.width))).toBeLessThanOrEqual(2)
+  expect(first!.width).toBeLessThan(second!.width)
+  expect(first!.width / (first!.width + second!.width)).toBeGreaterThan(0.38)
+  expect(second!.height).toBeGreaterThan(first!.height)
+  await section.getByRole('button', { name: 'احفظ الخاصية' }).click()
+  await expect(section.getByRole('listitem')).toHaveText(['مصدر الطاقةكهربا مباشرة من الحيطة أو بطارية قابلة للشحن'])
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  const frame = (await section.boundingBox())!
+  for (const part of await section.locator('.box, .side, .box button, .add').all()) {
+    const box = (await part.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(frame.x)
+    expect(box.x + box.width).toBeLessThanOrEqual(frame.x + frame.width)
+  }
+  await dialog.getByRole('button', { name: 'امسح المسودة' }).click()
+  await dialog.getByRole('button', { name: 'دوس تاني عشان تمسح' }).click()
 })

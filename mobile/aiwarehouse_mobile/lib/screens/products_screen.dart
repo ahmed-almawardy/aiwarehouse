@@ -1,4 +1,3 @@
-import 'package:cross_file/cross_file.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -7,6 +6,7 @@ import '../core/app_strings.dart';
 import '../core/app_theme.dart';
 import '../models/catalog_models.dart';
 import '../services/app_state.dart';
+import '../widgets/app_modals.dart';
 
 class ProductsScreen extends StatefulWidget {
   const ProductsScreen({super.key, required this.app});
@@ -93,7 +93,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
   }
 
   Future<void> _createProduct() async {
-    final created = await showModalBottomSheet<bool>(
+    final created = await showAppSheet<bool>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -104,7 +104,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
   }
 
   Future<void> _editProduct(CatalogProduct product) async {
-    final changed = await showModalBottomSheet<bool>(
+    final changed = await showAppSheet<bool>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -115,7 +115,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
   }
 
   Future<void> _deleteProduct(CatalogProduct product) async {
-    final confirm = await showDialog<bool>(
+    final confirm = await showAppDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(context.strings.t('deleteProduct')),
@@ -137,7 +137,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
   }
 
   void _showProduct(CatalogProduct product) {
-    showModalBottomSheet<void>(
+    showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -325,6 +325,34 @@ class ProductCard extends StatelessWidget {
   }
 }
 
+Color _colorFromHex(String? value) {
+  final hex = (value ?? '').trim().replaceFirst(RegExp(r'^#'), '');
+  final rgb = hex.length == 6 ? int.tryParse(hex, radix: 16) : null;
+  return Color(0xff000000 | (rgb ?? 0x808080));
+}
+
+class _DetailLine extends StatelessWidget {
+  const _DetailLine({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: Text(label, style: Theme.of(context).textTheme.labelLarge)),
+          const SizedBox(width: 12),
+          Expanded(flex: 2, child: Text(value, textAlign: TextAlign.end)),
+        ],
+      ),
+    );
+  }
+}
+
 class ProductDetailsSheet extends StatefulWidget {
   const ProductDetailsSheet({super.key, required this.app, required this.product});
   final AppState app;
@@ -378,7 +406,7 @@ class _ProductDetailsSheetState extends State<ProductDetailsSheet> {
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.strings.t('merchantLoadFailed'))));
         return;
       }
-      final result = await showModalBottomSheet<bool>(
+      final result = await showAppSheet<bool>(
         context: context,
         isScrollControlled: true,
         showDragHandle: true,

@@ -14,6 +14,12 @@ html[data-theme] {
   --ease-in-out: cubic-bezier(.65, 0, .35, 1);
   --dur-fast: .16s; --dur-base: .26s; --dur-slow: .5s;
   --topbar-bg: color-mix(in srgb, var(--bg) 62%, transparent); /* see-through, with a backdrop blur; --text on it keeps 4.5:1 over black or white */
+  --modal-surface: var(--panel);
+  --modal-scrim: var(--scrim);
+  --modal-filter: none;
+  --modal-shadow: inset 0 1px 0 rgb(255 255 255 / .1), var(--shadow-sm);
+  --viewer-shadow: 0 6px 16px rgb(0 0 0 / .24);
+  --viewer-scrim: rgb(6 7 10 / .94);
   --paper: var(--panel);
   --navy: var(--ink);
   --blue: var(--accent);
@@ -29,9 +35,22 @@ html[data-theme] {
   --ui-chart-1: var(--chart-1); --ui-chart-2: var(--chart-2); --ui-chart-3: var(--chart-3); --ui-chart-4: var(--chart-4); --ui-chart-5: var(--chart-5); --ui-chart-6: var(--chart-6);
 }
 
+/* Keep solid panels if the background cannot be blurred or transparency is disabled. */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) and (color: color-mix(in srgb, red, transparent)) {
+  @media screen and (not (forced-colors: active)) and (not (prefers-reduced-transparency: reduce)) {
+    html[data-theme] {
+      --modal-surface: color-mix(in srgb, var(--panel) var(--modal-opacity, 64%), transparent);
+      --modal-scrim: color-mix(in srgb, var(--scrim) 48%, transparent);
+      --modal-filter: blur(9px) saturate(1.12);
+      --viewer-scrim: rgb(6 7 10 / .60);
+    }
+  }
+}
+
 /* AURUM — obsidian & gold (dark) ------------------------------------------ */
 html[data-theme="aurum"] {
   color-scheme: dark;
+  --modal-opacity: 55%;
   --bg: #0a0b0f; --panel: #12141a; --panel-2: #171a21; --panel-3: #1e222b;
   --line: #242833; --line-strong: #323847; --text: #f3efe6; --muted: #aaa79d; --muted-2: #7b7a74;
   --accent: #d6b06a; --accent-dark: #b8924d; --accent-soft: #292417; --accent-border: #5b4a29; --accent-text: #e6c88d; --accent-contrast: #17120a;

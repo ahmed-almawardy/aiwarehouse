@@ -2,19 +2,20 @@
 /**
  * A group of fields that folds under its header (Add / Edit product): a click on the header opens or closes it, and its
  * line says what is inside while it is closed. A group with a field to fix (``invalid``) is opened and stays open, so a
- * message is never hidden.
+ * message is never hidden, nor the field while it is being fixed.
  */
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { ChevronDown } from '@lucide/vue'
 
 const props = defineProps<{ id: string; title: string; summary?: string; invalid?: boolean }>()
 const open = defineModel<boolean>('open', { default: true })
 const shown = computed(() => open.value || Boolean(props.invalid))
+watch(() => props.invalid, invalid => { if (invalid) open.value = true }, { immediate: true })
 </script>
 
 <template>
   <section :class="['fold', { invalid }]">
-    <button type="button" class="fold-head" :aria-expanded="shown" :aria-controls="id" @click="open = !shown">
+    <button type="button" class="fold-head" :aria-expanded="shown" :aria-controls="id" @click="open = Boolean(invalid) || !shown">
       <span>
         <strong>{{ title }}</strong>
         <small v-if="summary">{{ summary }}</small>

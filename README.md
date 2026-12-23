@@ -11,8 +11,14 @@ the category. Each category includes General. Nothing is assigned automatically.
 - Clearing a field on edit sends null. An omitted field on PATCH stays unchanged except that changing category clears any previous subcategory.
 - `bullets_ar` and `bullets_en` are the numbered lists under the Arabic and English descriptions: ordered lists of texts, empty when there are
   none (up to 200 each, 1,000 characters a bullet). Sending one replaces that list and leaves the other alone. `GET` returns them with the product.
-- The lookup lists are returned by `GET /api/v1/products/categories`. Admins and developers can reuse or create an option through
-  `POST /api/v1/products/detail-options` with `kind`, `name` and, for a subcategory, `category`.
+- **Features & Attributes** (its own section under Dimensions, all optional): `recommended_use`, `special_features`, `included_components` and
+  `care_instructions` accept up to 100 characters each; `assembly_required` is true, false or null (nobody said).
+- `attributes` is the product's own ordered list, sent as `[{"attribute_id": "…", "value": "220 V"}]` (up to 200, a value of 1 to 255 characters, each
+  attribute once). Sending it replaces the whole list; null or `[]` clears it. `GET` returns each one with its `name`. An unknown id is refused
+  with `invalid_field`, `field: attributes`, `reason: attribute_unknown`.
+- The lookup lists are returned by `GET /api/v1/products/categories` (`manufacturers`, `subcategories`, `attributes`). Admins and developers can reuse or
+  create an option through `POST /api/v1/products/detail-options` with `kind` (`manufacturer`, `subcategory` or `attribute`), `name` and, for a
+  subcategory, `category`. The window adds a new attribute's name this way when the product is saved, so a cancelled product leaves none behind.
 
 ## Update an existing installation
 
@@ -31,6 +37,8 @@ Downgrading to `20261222_0031` deletes the four new columns and lookup tables.
 Revision `20261225_0034` adds the table of typed purchase prices (Accounting). Downgrading it deletes those prices only.
 Revision `20261226_0035` adds the description bullets to products (none on the products you have) and records their edits in the
 product history. Downgrading it deletes the bullets only.
+Revision `20261227_0036` adds the features and attributes (empty on the products you have) and records their edits in the product
+history. Downgrading it deletes the features, the attributes and the list of their names only.
 
 ## Verification
 
@@ -38,7 +46,7 @@ Run `bun run check:frontend:regressions` and `bun run check:imports`. For the AP
 to a disposable PostgreSQL database using the asyncpg driver. The fixtures rebuild tables in that database.
 Run `python -m pytest tests/test_product_details.py tests/test_product_categories.py` from the backend directory.
 With the live stack, test admin credentials and a Jumia dealer configured as described in the test file,
-run `bun run test:e2e tests/e2e/add-inventory.spec.ts -g "optional product details"`.
+run `bun run test:e2e tests/e2e/add-inventory.spec.ts -g "optional product details|features and attributes"`.
 
 ---
 

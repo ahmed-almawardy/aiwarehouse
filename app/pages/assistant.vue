@@ -981,7 +981,8 @@ onMounted(async () => {
 
 
 <template>
-<main v-if="accessChecked && canAccessChatbot" class="app-shell">
+<AppLoader v-if="!accessChecked" fullscreen />
+<main v-else-if="canAccessChatbot" class="app-shell">
 <!--<main  class="app-shell">-->
   <aside :class="['sidebar', { 'sidebar-open': mobileSidebarOpen }]">
       <div class="brand-lockup">
@@ -1004,7 +1005,7 @@ onMounted(async () => {
         <span class="recent-count">{{ conversations.length }}</span>
       </div>
       <div class="recent-chat-list">
-        <div v-if="conversationsLoading && conversations.length === 0" class="sidebar-empty">{{ t('loading') }}</div>
+        <AppLoader v-if="conversationsLoading && conversations.length === 0" compact />
         <div v-else-if="recentGroups.length === 0" class="sidebar-empty">{{ t('emptyChats') }}</div>
         <section v-for="group in recentGroups" :key="group.label" class="recent-group">
           <div class="recent-group-label">{{ group.label }}</div>
@@ -1320,7 +1321,7 @@ onMounted(async () => {
           <button v-if="memoryItems.length" class="clear-memory-button" @click="clearAllMemories">{{ t('clearAll') }}</button>
         </div>
 
-        <div v-if="memoryLoading" class="memory-empty"><LoaderCircle :size="16" class="spin" /> {{ t('loading') }}</div>
+        <AppLoader v-if="memoryLoading" compact />
         <div v-else-if="memoryError" class="memory-error">{{ memoryError }}</div>
         <div v-else-if="memoryItems.length === 0" class="memory-empty">{{ memoryEnabled ? t('noSavedMemories') : t('memoryDisabledHint') }}</div>
         <div v-else class="memory-list">
@@ -1361,7 +1362,7 @@ onMounted(async () => {
           <span v-if="userRole === 'dev'">{{ t('superadminRoleHint') }}</span>
         </div>
 
-        <div v-if="adminLoading" class="memory-empty"><LoaderCircle :size="16" class="spin" /> {{ t('loadingAccounts') }}</div>
+        <AppLoader v-if="adminLoading" compact />
         <div v-else-if="adminError" class="memory-error">{{ adminError }}</div>
         <div v-else class="admin-user-list">
           <div v-for="account in adminUsers" :key="account.id" class="admin-user-row">
@@ -1408,11 +1409,8 @@ onMounted(async () => {
     <section class="main-panel">
       <div class="chat-inner">
         <div class="conversation-heading">
-          <h1>
-            {{ accessChecked ? t('accessRestricted') : t('checkPermissions') }}
-          </h1>
-
-          <p v-if="accessChecked">{{ t('assistantRoleNote') }}</p>
+          <h1>{{ t('accessRestricted') }}</h1>
+          <p>{{ t('assistantRoleNote') }}</p>
         </div>
       </div>
     </section>

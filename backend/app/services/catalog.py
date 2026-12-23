@@ -5,13 +5,13 @@ from uuid import UUID
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from app.services.field_errors import FieldValueError
 from app.core.config import settings
 from app.core.permissions import can_manage_stock, can_write_products
 from app.models.entities import (
-    Product, ProductBarcode, ProductImage, ProductMerchantStock, ProductProp, ProductPropsMerchantsSku,
+    Product, ProductAttribute, ProductBarcode, ProductImage, ProductMerchantStock, ProductProp, ProductPropsMerchantsSku,
 )
 from app.services.media import media_list, cover_path
 from app.services.product_aggregates import first_sku, serialize_merchant_skus
@@ -23,6 +23,7 @@ def product_load_options():
     return (
         selectinload(Product.manufacturer),
         selectinload(Product.subcategory),
+        selectinload(Product.attributes).joinedload(ProductAttribute.attribute),
         selectinload(Product.images),
         selectinload(Product.media),
         selectinload(Product.barcodes),
@@ -176,6 +177,13 @@ def serialize_product(product: Product, confidence: float | None = None) -> dict
         "fragile": product.fragile,
         "finish_type": product.finish_type,
         "country_of_origin": product.country_of_origin,
+        "recommended_use": product.recommended_use,
+        "special_features": product.special_features,
+        "included_components": product.included_components,
+        "care_instructions": product.care_instructions,
+        "assembly_required": product.assembly_required,
+        "attributes": [{"attribute_id": str(row.attribute_id), "name": row.attribute.name, "value": row.value}
+                       for row in _loaded(product, "attributes")],
         "fn_sku": product.fn_sku,
         "description_ar": product.description_ar,
         "description_en": product.description_en,

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:cross_file/cross_file.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:image_picker/image_picker.dart';
@@ -12,6 +11,7 @@ import '../core/app_strings.dart';
 import '../core/app_theme.dart';
 import '../models/catalog_models.dart';
 import '../services/app_state.dart';
+import '../widgets/app_modals.dart';
 import 'products_screen.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -152,7 +152,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _editMessage(ChatLine line) async {
     final controller = TextEditingController(text: line.content);
-    final edited = await showDialog<String>(
+    final edited = await showAppDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(context.strings.t('chatEdit')),
@@ -171,7 +171,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _resend(ChatLine line) => _send(overrideText: line.content, messageId: line.id, resendMode: line.mode, resendBarcode: line.barcode);
 
   Future<void> _attachImage() async {
-    final source = await showModalBottomSheet<ImageSource>(context: context, builder: (context) => SafeArea(child: Wrap(children: [
+    final source = await showAppSheet<ImageSource>(context: context, builder: (context) => SafeArea(child: Wrap(children: [
       ListTile(leading: const Icon(Icons.photo_library_outlined), title: Text(context.strings.t('gallery')), onTap: () => Navigator.pop(context, ImageSource.gallery)),
       ListTile(leading: const Icon(Icons.camera_alt_outlined), title: Text(context.strings.t('camera')), onTap: () => Navigator.pop(context, ImageSource.camera)),
     ])));

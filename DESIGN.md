@@ -29,7 +29,9 @@ so every theme (Aurum, Porcelain, Sapphire) works automatically.
 - **Sidebar:** `--sidebar`, `--sidebar-text`, `--sidebar-muted`, `--sidebar-active`, `--sidebar-accent`.
 - **Charts:** `--chart-1` … `--chart-6`, in order. Received is `--chart-1` and sold is `--chart-2`.
 - **Radius:** `--radius-xs 8` · `--radius-sm 10` (controls) · `--radius-md 14` · `--radius-lg 18` (cards) · `--radius-xl 24` (modals).
-- **Shadow:** `--shadow-sm` (resting cards) · `--shadow` (hover, menus, modals). **Scrim:** `--scrim`.
+- **Shadows** use `--shadow-sm` for resting cards, `--shadow` for menus and `--modal-shadow` for dialogs.
+- **Dialogs** share `--modal-surface` and a single blurred backdrop using `--modal-scrim` and `--modal-filter`. Keep fields and sticky headers opaque. Fullscreen photo and video viewers have a darker tint to keep controls legible. Reduced transparency, forced colors and browsers without blur get solid panels.
+- **Flutter dialogs and sheets** use `showAppDialog` and `showAppSheet` in `lib/widgets/app_modals.dart` with the active theme's surface, shadow and barrier colors.
 - **Motion:** `--dur-fast .16s` (colour, hover) · `--dur-base .26s` (lift, pop) · `--dur-slow .5s` (entrances); `--ease-out` by default.
 - **Font:** `--font-sans`, which is Plus Jakarta Sans for Latin text with IBM Plex Sans Arabic as the fallback for Arabic glyphs.
 
@@ -121,10 +123,10 @@ Page-specific styles go in the component's `<style scoped>`.
 - **Folded descriptions**: in a product's details the product description is folded under its header (like the variants)
   and opened with a click.
 - **Field groups in Add / Edit product** (`FoldSection.vue`: a header button with a line saying what the group holds, the
-  body in `<CollapseTransition>`): Product tab: [titles, brand, category, FN SKU], [optional product details] and [Arabic and English descriptions];
+  body in `<CollapseTransition>`): Product tab: [titles, brand, category, FN SKU], [optional product details], [dimensions], [features & attributes] and [Arabic and English descriptions];
   each variant: [price, quantity, set of], [colour, style, size] and [Arabic and English descriptions], whose line says
-  "Same as the product's description" or starts the variant's own text. Optional product details and variant descriptions start collapsed.
-  Any group with a field error opens automatically. Status and photos stay outside the groups.
+  "Same as the product's description" or starts the variant's own text. The optional groups and variant descriptions start collapsed.
+  Any group with a field error opens automatically, and stays open while the field is fixed. Status and photos stay outside the groups.
 - **Description text** is regular weight and small enough to read as body text: 14 px (Arabic 15 px, line height 1.9) in the
   catalogue and the edit window, 13 px in tables (Withdrawals, Received from merchants, Stock In / out).
 - **Category** (Add / Edit product, required): a list of the categories in use (`GET /api/v1/products/categories`) to choose
@@ -142,6 +144,21 @@ Page-specific styles go in the component's `<style scoped>`.
   12 integer and 6 fractional digits. Packaging also accepts a positive whole carton count, a packaging type
   and a nullable fragile flag. Leaving the flag empty means unknown. Shape and Material are optional per variant.
   Run `alembic upgrade head` in the backend before deploying this release (revision `20261224_0033`).
+- **Features & Attributes** is the fourth collapsible group (المميزات والخصائص), all of it optional, in two tabs that each say how many
+  of their fields are filled (`GroupTabs.vue`, the tabs of Dimensions too: arrows, Home and End; a tab with an error is red and opens).
+  - **Features** (`ProductFeatures.vue`): Recommended Use for the Product, Special Features, Included Components and Care Instructions,
+    texts of up to 100 characters whose count ("24/100") shows while they are written; and Assembly Required: **yes** is green
+    (`--success`), **no** is black (`--ink`), and "Clear" takes the answer back (null: nobody said).
+  - **Attributes** (`ProductAttributes.vue`): any number. **Add product attribute** (ضيف خاصية للمنتج) opens one long box with a separator a little
+    before its middle, "Name" over the first side and "Value" over the second (in Arabic the name is on the right). The name suggests
+    the attributes other products have; a new one can be typed. The value is off until there is a name, and the box grows with it.
+  - **✓** (or Enter) keeps the box in the draft, read-only, with a pen and a bin; ✕ (or Escape) gives up what is being typed. Both
+    sides are filled or neither, and an attribute is there once: after ✓ or Save the side that is wrong is red, its label over it and
+    the reason under it. Save takes a box with both sides without its ✓, and leaves out an empty one.
+  - Nothing reaches the server before Save. The product stores each attribute's **id** (`product_attributes`: id, value, place in the list);
+    a name typed for the first time joins the shared list (`attributes`, one spelling whatever the letter case) in that same save.
+  - On a phone the open box takes the whole row, with its buttons under it. A product's details list what is filled. Rules:
+    `utils/features.ts`. Migration `20261227_0036`.
 - **Set of** (each variant, optional): how many pieces one unit holds ("Set of 6"), next to the quantity on Add and Edit
   product. Empty, or a whole number above zero (`product_props.set_of`, checked by the database too); clearing it on Edit
   removes it. A new variant copies it from the previous one, like the price and quantity.
@@ -156,7 +173,8 @@ Page-specific styles go in the component's `<style scoped>`.
 - **Product inventory** shows one view at a time, without tabs: the products, or the one opened from them. Choosing a row fades
   the list out, then the product in. **← Products**, first in the bar at the top of the product, goes back to the same spot in
   the list, on the product that was open. The list keeps its search and filter; a product opened again keeps its variant
-  filters, and a different one starts without any.
+  filters, and a different one starts without any. A save leaves the open product as it is being read (its variants, one of
+  them, or its details), and never takes the person out of what they opened while it was being saved.
   Search variants by colour, size, merchant, SKU or barcode, filter by stock, or sort by quantity. Open a variant
   for allocations, media and barcodes. The separate Products page still handles bulk actions.
   - **One scroll:** the page scrolls, never a pane inside it. The product's bar (← Products, Edit and Delete; from an opened
@@ -341,7 +359,8 @@ Page-specific styles go in the component's `<style scoped>`.
   never grows taller than 75% of the screen (640px at most). **Product inventory** lets its content use the full width of the
   screen (`.admin-content-wide`) and gives the product's name column most of each row.
 - **Icons:** `@lucide/vue` only, at 14–18px. Use `class="rtl-flip"` on icons that point a direction (see §5).
-- **Shared building blocks:** `EntityAutocomplete`, `HoverBarChart` (bar charts), `LazyDonutChart`, `AnimatedNumber` (KPI values),
+- **Shared building blocks:** `EntityAutocomplete` (its list closes when the input is left; an `id` or `aria-invalid` given to it goes on
+  the input), `GroupTabs` (tabs inside a field group), `useRowFocus` (lists whose rows open and close in place), `HoverBarChart` (bar charts), `LazyDonutChart`, `AnimatedNumber` (KPI values),
   `v-reveal` (`utils/reveal.ts`), `ProductCatalogList` (the read-only catalogue; pages add actions through its slots).
   Reuse them before writing new ones.
 - **Auto-save:** every form, filter and composer keeps what the user typed across a refresh with `useAutosave(key, source, restore)`
@@ -459,9 +478,11 @@ Page-specific styles go in the component's `<style scoped>`.
 
 ## 6. Motion
 
+- Use `<AppLoader fullscreen />` during permission checks and route changes. Use `<AppLoader />` for lists and `<AppLoader compact />` inside dialogs. Only the ring rotates. Keep the logo still, give screen readers a localized status, and preserve access errors and action feedback. The assistant uses `app/spa-loading-template.html` until Vue mounts.
+
 - Entrances: `premium-rise` (sections and cards) and `premium-pop` (menus and small items). Stagger them in 70–80ms steps.
 - KPI values count up with `<AnimatedNumber :value :format>`. Blocks below the fold use `v-reveal`.
-- Hover effects: 2–3px lift, accent border, a small scale on icons. Avoid bounce, spin (except loaders) or anything over 1s.
+- Primary actions lift 2px on mouse hover. Navigation icons and thumbnails grow slightly while their rows stay still. Keep keyboard focus outlines, touch targets and disabled states intact.
 - Dropdowns, menus and folding blocks all use **one** motion, `<CollapseTransition>` (`components/CollapseTransition.vue`): height, padding,
   margins and borders grow from (or shrink to) nothing while the block fades and drifts a few pixels; it continues from where it was if
   toggled mid-way and does nothing under reduced motion. Wrap one element with `v-if` or `v-show`. Don't write CSS animations for opening
@@ -477,6 +498,7 @@ Page-specific styles go in the component's `<style scoped>`.
     glow at `--mx` / `--my`.
   - **Ripple:** primary buttons send a ripple out from the press point and give a little (`scale: .97`) under the finger.
   - Keep both off elements that hold popovers: the spotlight isolates its card, which would trap a dropdown under the next row.
+  - A small theme-colored glow follows the mouse on the same animation frame. It ignores clicks and hides on drag, keyboard input, window blur and pointer exit. Touch, forced colors and reduced motion or transparency suppress the glow.
 - **Theme change:** the new theme opens as a circle from the option that was clicked (View Transitions, 650ms). A new language cross-fades,
   so the flip between right-to-left and left-to-right doesn't jump. Browsers without view transitions simply switch.
 - **Side menu:** when a page opens, the active item's highlight glides in from the item of the page you came from (`.gliding`, 0.5s).

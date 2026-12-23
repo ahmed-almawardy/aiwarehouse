@@ -617,7 +617,7 @@ html[data-theme] .modal-done-button, html[data-theme] .merchant-primary-button {
 html[data-theme] .new-chat-button:hover, html[data-theme] .new-chat-compact:hover,
 html[data-theme] .send-button:hover:not(:disabled), html[data-theme] .report-date-submit:hover:not(:disabled),
 html[data-theme] .modal-done-button:hover, html[data-theme] .merchant-primary-button:hover {
-  background:var(--accent-dark) !important; border-color:var(--accent-dark) !important; transform:translateY(-1px);
+  background:var(--accent-dark) !important; border-color:var(--accent-dark) !important;
 }
 html[data-theme] .nav-item, html[data-theme] .admin-nav-link,
 html[data-theme] .recent-chat-button, html[data-theme] .recent-chat-copy strong { color:var(--sidebar-text) !important; }

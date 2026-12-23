@@ -27,7 +27,7 @@ def test_revision_graph_has_one_head_and_contains_schema_revisions():
     config = Config(str(BACKEND / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["20261226_0035"]
+    assert scripts.get_heads() == ["20261227_0036"]
     revisions = {revision.revision for revision in scripts.walk_revisions()}
     assert {
         "20261122_0001", "20261122_0002", "20261122_0003", "20261122_0004",
@@ -147,6 +147,7 @@ def test_frozen_baseline_contains_all_preapproval_orm_tables_and_columns():
         "manufacturers", "subcategories",  # revision 20261223_0032
         "measurement_units",  # revision 20261224_0033
         "accounting_purchase_prices",  # revision 20261225_0034
+        "attributes", "product_attributes",  # revision 20261227_0036
         "product_media",  # revision 20261211_0022
         "store_imports", "store_import_items", "import_marks", "product_seen",  # revision 20261220_0029
     }
@@ -183,6 +184,8 @@ def test_frozen_baseline_contains_all_preapproval_orm_tables_and_columns():
             expected_columns.discard("category")  # the category is added by revision 20261215_0024
             expected_columns.discard("fn_sku")  # revision 20261219_0028
             expected_columns -= {"bullets_ar", "bullets_en"}  # the bullets under the descriptions: revision 20261226_0035
+            # Features & Attributes: revision 20261227_0036.
+            expected_columns -= {"recommended_use", "special_features", "included_components", "care_instructions", "assembly_required"}
             # Measurements, packaging and fragile: revision 20261224_0033.
             measured = ("product_length", "product_width", "product_height", "product_weight",
                         "packaging_length", "packaging_width", "packaging_height", "packaging_weight")

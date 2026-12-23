@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** Accounting templates, a page at a time: each opens its sheet. "New template" creates one. */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Calculator, ChevronLeft, ChevronRight, FileSpreadsheet, LoaderCircle, Plus, Search, Store } from '@lucide/vue'
+import { Calculator, ChevronLeft, ChevronRight, FileSpreadsheet, Plus, Search, Store } from '@lucide/vue'
 import AdminShell from '../../../components/AdminShell.vue'
 import { useAccountingApi, type AccountingTemplate } from '../../../composables/useAccountingApi'
 import { useAppPreferences } from '../../../composables/useAppPreferences'
@@ -78,7 +78,7 @@ onBeforeUnmount(() => clearTimeout(searchTimer))
     <p v-if="error" class="ac-alert" role="alert">{{ error }}</p>
 
     <section class="ac-card ac-list-card" :aria-busy="loading">
-      <div v-if="loading && !items.length" class="ac-empty"><LoaderCircle class="ac-spin" :size="22" />{{ t('loading') }}</div>
+      <AppLoader v-if="loading && !items.length" />
       <div v-else-if="!items.length" class="ac-empty">
         <Calculator :size="30" />
         <strong>{{ search ? t('acNoTemplatesFound') : t('acNoTemplates') }}</strong>

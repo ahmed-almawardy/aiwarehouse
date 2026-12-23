@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/app_strings.dart';
 import '../services/app_state.dart';
+import '../widgets/app_modals.dart';
 import 'chat_screen.dart';
 import 'dashboard_screen.dart';
 import 'merchants_screen.dart';
@@ -94,7 +95,7 @@ class _NotificationButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return IconButton(
       tooltip: context.strings.t('notifications'),
-      onPressed: () => showModalBottomSheet<void>(
+      onPressed: () => showAppSheet<void>(
         context: context,
         isScrollControlled: true,
         showDragHandle: true,

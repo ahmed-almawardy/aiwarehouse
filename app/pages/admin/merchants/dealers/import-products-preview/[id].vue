@@ -277,7 +277,7 @@ onBeforeUnmount(() => {
     </nav>
 
     <p v-if="error" class="ip-error" role="alert"><TriangleAlert :size="16" />{{ error }}</p>
-    <div v-if="loading" class="ip-state"><LoaderCircle :size="20" class="ip-spin" />{{ t('loading') }}</div>
+    <AppLoader v-if="loading" />
     <div v-else-if="!allowed" class="ip-state"><Ban :size="22" />{{ t('stockInAdminDevOnly') }}</div>
 
     <template v-else-if="record">
@@ -357,7 +357,7 @@ onBeforeUnmount(() => {
 
         <section class="ip-editor" :aria-busy="itemLoading">
           <button type="button" class="ip-back" @click="showList = true"><ArrowLeft class="flip-rtl" :size="15" />{{ t('siBackToList') }}</button>
-          <div v-if="itemLoading && !item" class="ip-state"><LoaderCircle :size="20" class="ip-spin" />{{ t('loading') }}</div>
+          <AppLoader v-if="itemLoading && !item" compact />
           <StoreImportEditor
             v-else-if="item" ref="editor" :item="item" :editable="editable && ['ready', 'skipped'].includes(item.status)" :saving="savingEdits" :retrying="retrying"
             @patch="patch" @photo="addPhoto" @retry="retry"

@@ -16,6 +16,8 @@ export function useProductDetails(draft: Draft, original?: AdminProduct | null) 
   const loading = ref(false)
   const loadFailed = ref(false)
   const units = ref(defaultUnits())
+  /** The names of the attributes any product has: suggestions for the attributes' boxes. */
+  const attributes = ref<DetailOption[]>([])
   const options = ref<Record<Kind, DetailOption[]>>({ manufacturer: [], subcategory: [] })
   const category = computed(() => categoryOf(draft.product))
   const categoryKey = computed(() => normalize(category.value))
@@ -34,7 +36,8 @@ export function useProductDetails(draft: Draft, original?: AdminProduct | null) 
     if (category.value && !subs.some(row => row.label === t('invGeneral')))
       subs.unshift({ id: 'new-general', label: t('invGeneral') })
     const byName = (a: { label: string }, b: { label: string }) => a.label.localeCompare(b.label, locale.value)
-    return { manufacturer: manufacturers.sort(byName), subcategory: subs.sort(byName) }
+    const names = attributes.value.map(row => ({ id: row.id, label: row.name }))
+    return { manufacturer: manufacturers.sort(byName), subcategory: subs.sort(byName), attribute: names.sort(byName) }
   })
 
   async function load() {
@@ -43,6 +46,7 @@ export function useProductDetails(draft: Draft, original?: AdminProduct | null) 
     try {
       const result = await api.getProductCategories()
       units.value = result.units ?? defaultUnits()
+      attributes.value = result.attributes ?? []
       options.value = { manufacturer: result.manufacturers ?? [], subcategory: result.subcategories ?? [] }
       return result.items.map(row => row.name)
     } catch {

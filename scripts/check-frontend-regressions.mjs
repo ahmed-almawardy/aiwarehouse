@@ -132,15 +132,17 @@ assert.deepEqual(draftLogic.productErrors(fresh.product), {
 // The category: required, never blank; a draft saved before categories existed has none; an old product is under "Other".
 assert.equal(draftLogic.productErrors({ ...fresh.product, category: '   ' }).category, 'invCategoryRequired')
 assert.equal(draftLogic.productErrors({ ...fresh.product, category: undefined }).category, 'invCategoryRequired')
+/** What an empty "Features & Attributes" section saves. */
+const noFeatures = { recommended_use: null, special_features: null, included_components: null, care_instructions: null, assembly_required: null, attributes: [] }
 const optionalDetails = draftLogic.initialDraft({
   id: 'test', name: 'Desk', category: 'Office', manufacturer_id: 'maker-id', manufacturer_name: 'Factory',
   subcategory_id: 'desk-id', subcategory_name: 'Desks', finish_type: '  Satin  ', country_of_origin: 'EG',
 })
 assert.deepEqual(draftLogic.detailsPayload(optionalDetails.product), {
-  manufacturer_id: 'maker-id', subcategory_id: 'desk-id', finish_type: 'Satin', country_of_origin: 'EG', bullets_ar: [], bullets_en: [],
+  manufacturer_id: 'maker-id', subcategory_id: 'desk-id', finish_type: 'Satin', country_of_origin: 'EG', bullets_ar: [], bullets_en: [], ...noFeatures,
 })
 assert.deepEqual(draftLogic.detailsPayload(draftLogic.productDetails()), {
-  manufacturer_id: null, subcategory_id: null, finish_type: null, country_of_origin: null, bullets_ar: [], bullets_en: [],
+  manufacturer_id: null, subcategory_id: null, finish_type: null, country_of_origin: null, bullets_ar: [], bullets_en: [], ...noFeatures,
 })
 assert.equal(draftLogic.categoryOf({ category: '  Home   kitchen ' }), 'Home kitchen')
 assert.equal(draftLogic.initialDraft({ id: 'p', name: 'Old', brand: null, images: [], videos: [], product_props: [], status: 'in_stock' }).product.category, 'Other')
@@ -178,6 +180,77 @@ assert.equal(draftLogic.initialDraft({ id: 'p', name: 'Old', brand: null, images
   assert.equal(full.length, MAX_BULLETS)
 }
 assert.match(draftStore, /product: \{ \.\.\.productDetails\(product\.value\), \.\.\.saved\.product \}/, 'a draft saved before bullets existed keeps the product\'s own')
+// Features & Attributes: optional; an attribute has both its sides, or neither, and is sent by its id.
+{
+  const { addAttribute, attributeErrors, attributesError, cancelAttribute, confirmAttribute, isEmptyBox, newNames, refuseAttributes, removeAttribute, shownErrors } = await import('../app/utils/features.ts')
+  const saved = {
+    recommended_use: 'Kitchen', assembly_required: false,
+    attributes: [{ attribute_id: 'volt-id', name: 'Voltage', value: '220 V' }, { attribute_id: 'cap-id', name: 'السعة', value: '5 لتر' }],
+  }
+  const draft = draftLogic.initialDraft({ id: 'p', name: 'Mixer', product_props: [], status: 'in_stock', ...saved })
+  const { product } = draft
+  const { attributes } = product
+  const looks = () => attributes.map(box => box.typing ? `[${box.typing.name}|${box.typing.value}]` : `${box.name}|${box.value}`)
+  const sent = () => draftLogic.detailsPayload(product).attributes
+  assert.deepEqual([looks(), sent()], [['Voltage|220 V', 'السعة|5 لتر'], saved.attributes.map(({ name, ...rest }) => rest)], 'a saved product opens with its attributes')
+  Object.assign(product, { special_features: '  Light\nand quiet ', care_instructions: '   ' })
+  const { recommended_use, special_features, care_instructions, assembly_required } = draftLogic.detailsPayload(product)
+  assert.deepEqual([recommended_use, special_features, care_instructions, assembly_required], ['Kitchen', 'Light\nand quiet', null, false], '"No" is an answer; blank texts are none')
+
+  addAttribute(attributes)
+  const box = attributes[2]
+  refuseAttributes(attributes)
+  assert.equal(box.typing.refused, undefined, 'an empty box is nothing to refuse')
+  assert.deepEqual([isEmptyBox(box), attributesError(attributes), confirmAttribute(attributes, box)], [true, '', false], 'an empty box is fine, and ✓ does nothing')
+  addAttribute(attributes)
+  assert.deepEqual(looks(), ['Voltage|220 V', 'السعة|5 لتر', '[|]'], 'one empty box at a time')
+  const only = attributes.at(-1)
+  only.typing.name = '  Power  '
+  assert.deepEqual([attributeErrors(attributes, only), shownErrors(attributes, only)], [{ value: 'attrValueMissing' }, {}], 'nothing is red while the name is being typed')
+  assert.equal(draftLogic.productErrors({ ...product, name: 'x' }).attributes, 'attrValueMissing', 'half a box is not saved')
+  assert.equal(confirmAttribute(attributes, only), false)
+  assert.deepEqual(shownErrors(attributes, only), { value: 'attrValueMissing' }, 'a refused ✓ says why')
+  only.typing = { id: null, name: '', value: '750 W' }
+  assert.deepEqual(shownErrors(attributes, only), { name: 'attrNameMissing' }, 'a value without its name says so at once')
+  Object.assign(only.typing, { name: ' VOLTAGE ' })
+  assert.deepEqual(attributeErrors(attributes, only), { name: 'attrTwice' }, 'an attribute is there once, whatever its letter case')
+  assert.deepEqual(shownErrors(attributes, only), {})
+  refuseAttributes(attributes)
+  assert.equal(attributesError(attributes, shownErrors), 'attrTwice', 'so does a refused Save')
+  attributes[0].typing = { id: null, name: 'Input voltage', value: '220 V' }
+  assert.deepEqual(attributeErrors(attributes, only), { name: 'attrTwice' }, 'nor can it take the name of one being renamed: ✕ brings that back')
+  cancelAttribute(attributes, attributes[0])
+  Object.assign(only.typing, { name: ' Power  rating ', value: ' 750   W\n' })
+  assert.equal(attributesError(attributes), '')
+  const job = draftLogic.cloneDraft(draft)
+  assert.deepEqual(newNames(job.product.attributes).map(text => text.name), [' Power  rating '], 'Save before ✓ keeps a complete box; its new name needs an id')
+  for (const text of newNames(job.product.attributes)) text.id = 'power-id'
+  assert.deepEqual(draftLogic.createPayload(job).attributes.at(-1), { attribute_id: 'power-id', value: '750 W' })
+  assert.equal(only.typing.id, null, 'a save job keeps its own copy')
+  assert.equal(confirmAttribute(attributes, only), true)
+  assert.deepEqual(looks(), ['Voltage|220 V', 'السعة|5 لتر', 'Power rating|750 W'], '✓ makes it read-only, spaces tidied')
+
+  attributes[1].typing = { id: 'cap-id', name: 'السعة', value: '7 لتر' }
+  cancelAttribute(attributes, attributes[1])
+  assert.equal(looks()[1], 'السعة|5 لتر', 'Cancel brings the attribute back as it was')
+  attributes[1].typing = { id: null, name: ' ', value: '' }
+  assert.deepEqual(sent().map(item => item.attribute_id), ['volt-id', ''], 'both sides emptied: it is not saved')
+  addAttribute(attributes)
+  assert.deepEqual(looks(), ['Voltage|220 V', 'Power rating|750 W', '[|]'])
+  cancelAttribute(attributes, attributes[2])
+  removeAttribute(attributes, attributes[0])
+  assert.deepEqual(looks(), ['Power rating|750 W'])
+  const before = draftLogic.fieldValue(draft, 'product', 'attributes')
+  attributes[0].value = '800 W'
+  assert.notEqual(draftLogic.fieldValue(draft, 'product', 'attributes'), before, 'a server error about them goes away with an edit')
+  for (const step of ['product', null]) { // an edit, and a new product sent in one request
+    const { placed, banner } = draftLogic.placeServerErrors(draft, { message: 'x', code: 'invalid_field', detail: { field: 'attributes', reason: 'attribute_unknown', values: [] } }, step)
+    assert.deepEqual([placed, banner], [[{ scope: 'product', field: 'attributes', text: 'x', values: [], key: 'attrUnknown' }], []])
+  }
+  assert.deepEqual(draftLogic.placeServerErrors(draft, { message: 'x', code: 'invalid_field', detail: { field: 'price', reason: 'price_invalid' } }, null).banner, ['x'], 'which variant is not known')
+}
+assert.equal(draftStore.match(/showWrong\(\)/g).length, 3, 'Save and "Add variant" show what is wrong the same way')
+assert.match(draftStore, /await Promise\.all\(newNames\(job\.draft\.product\.attributes\)[\s\S]{0,140}?createDetailOption\('attribute'[\s\S]{0,80}?const saved = job\.product/, 'a new attribute name gets its id before the product is sent')
 assert.match(inventoryModal, /<\/label>\s*<DescriptionBullets :bullets="store\.draft\.product\[field\.bullets\]" :lang="field\.lang"/, 'each description of the product is followed by its bullets')
 const dimensionLogic = await import('../app/utils/dimensions.ts')
 for (const field of dimensionLogic.measurements) {
@@ -207,7 +280,7 @@ assert.equal(draftLogic.skuProblem(fresh, { sku: ' s26-blk ', merchantText: 'Noo
 assert.equal(draftLogic.skuProblem(fresh, { sku: 'NEW-1', merchantText: 'No', merchantId: null }, false), 'invMerchantRequired')
 assert.equal(draftLogic.skuProblem(fresh, { sku: 'NEW  1', merchantText: 'Noon', merchantId: 'm1' }, true), '')
 assert.deepEqual(draftLogic.createPayload({ ...fresh, product: { ...fresh.product, name: ' Galaxy ', nameAr: ' جالاكسي ', brand: ' ', category: ' Phones ', descriptionAr: 'موبايل', descriptionEn: 'Phone' } }), {
-  manufacturer_id: null, subcategory_id: null, finish_type: null, country_of_origin: null, bullets_ar: [], bullets_en: [],
+  manufacturer_id: null, subcategory_id: null, finish_type: null, country_of_origin: null, bullets_ar: [], bullets_en: [], ...noFeatures,
   name: 'Galaxy', name_ar: 'جالاكسي', brand: null, category: 'Phones', fn_sku: null, description_ar: 'موبايل', description_en: 'Phone',
   variants: [{ price: '1499.50', quantity: 3, color_name: 'أسود', color_hex: '#000000', currency: 'EGP', description_ar: '١٢٨ جيجا', description_en: '128 GB', merchant_skus: [{ merchant_id: 'm1', sku: 'S26-BLK' }], set_of: null, shape: null, material: null, style: null, size: null, label: null, fn_sku: null, photo_count: 0 }],
   photo_count: 0,

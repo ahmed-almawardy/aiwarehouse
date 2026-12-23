@@ -51,8 +51,7 @@ class AppPalette {
 
 ThemeData buildTheme(CatalogTheme mode) {
   final palette = AppPalette.forTheme(mode);
-  const isDark = false;
-  final brightness = isDark ? Brightness.dark : Brightness.light;
+  const brightness = Brightness.light;
   final scheme = ColorScheme.fromSeed(
     seedColor: palette.primary,
     brightness: brightness,
@@ -66,6 +65,9 @@ ThemeData buildTheme(CatalogTheme mode) {
   );
 
   final radius = BorderRadius.circular(18);
+  final modalSurface = palette.surface.withValues(alpha: .68);
+  final modalScrim = palette.text.withValues(alpha: .18);
+  final modalShadow = palette.text.withValues(alpha: .24);
   return ThemeData(
     useMaterial3: true,
     brightness: brightness,
@@ -74,6 +76,7 @@ ThemeData buildTheme(CatalogTheme mode) {
     canvasColor: palette.surface,
     cardColor: palette.surface,
     dividerColor: palette.border,
+    hoverColor: palette.primary.withValues(alpha: .08),
     visualDensity: VisualDensity.standard,
     appBarTheme: AppBarTheme(
       backgroundColor: palette.surface,
@@ -100,8 +103,8 @@ ThemeData buildTheme(CatalogTheme mode) {
     ),
     cardTheme: CardThemeData(
       color: palette.surface,
-      elevation: isDark ? 0 : 1,
-      shadowColor: Colors.black.withValues(alpha: isDark ? .18 : .045),
+      elevation: 1,
+      shadowColor: Colors.black.withValues(alpha: .045),
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(borderRadius: radius, side: BorderSide(color: palette.border)),
     ),
@@ -124,7 +127,7 @@ ThemeData buildTheme(CatalogTheme mode) {
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: isDark ? palette.surfaceAlt : const Color(0xFF202D42),
+      backgroundColor: const Color(0xFF202D42),
       contentTextStyle: const TextStyle(color: Colors.white),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
     ),
@@ -143,11 +146,18 @@ ThemeData buildTheme(CatalogTheme mode) {
     ),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: palette.surface,
+      modalBackgroundColor: modalSurface,
+      modalBarrierColor: modalScrim,
+      modalElevation: 6,
+      shadowColor: modalShadow,
       surfaceTintColor: Colors.transparent,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: palette.surface,
+      backgroundColor: modalSurface,
+      barrierColor: modalScrim,
+      elevation: 6,
+      shadowColor: modalShadow,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
     ),

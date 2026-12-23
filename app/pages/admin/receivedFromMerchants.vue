@@ -5,7 +5,7 @@
  * variant. Product, colour and merchant names are shown as they are now. Same layout as Withdrawals (ledger.css).
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ChevronLeft, ChevronRight, ImageOff, LoaderCircle, PackageOpen, RefreshCw, Search } from '@lucide/vue'
+import { ChevronLeft, ChevronRight, ImageOff, PackageOpen, RefreshCw, Search } from '@lucide/vue'
 import AdminShell from '../../components/AdminShell.vue'
 import LedgerDetailModal, { type LedgerFact } from '../../components/LedgerDetailModal.vue'
 import { useAdminApi, type AdminMerchant, type MerchantReceipt, type MerchantReceiptsResponse } from '../../composables/useAdminApi'
@@ -159,7 +159,7 @@ onBeforeUnmount(() => {
         <span>{{ t('variantNow') }}</span>
       </div>
 
-      <div v-if="loading" class="wd-state"><LoaderCircle class="spin" :size="20" />{{ t('loading') }}</div>
+      <AppLoader v-if="loading" />
       <div v-else-if="!items.length" class="wd-state"><PackageOpen :size="26" /><strong>{{ t('noReceipts') }}</strong></div>
       <template v-else>
         <article

@@ -89,7 +89,7 @@ async function save() {
         <button class="user-review-close" type="button" aria-label="Close" @click="emit('close')"><X :size="18" /></button>
       </header>
 
-      <div v-if="loading" class="user-review-state"><LoaderCircle class="user-review-spin" :size="19" /> Loading registration details…</div>
+      <AppLoader v-if="loading" compact />
       <div v-else-if="user" class="user-review-body">
         <div class="user-review-identity">
           <div class="user-review-field"><span><Mail :size="14" /> Email address</span><strong>{{ user.email }}</strong></div>

@@ -7,6 +7,7 @@ import type { AdminMedia, AdminProduct, ProductDetailsPayload, InventoryProductP
 
 import { readBullets, writeBullets } from './bullets'
 import { dimensionErrors, dimensionKeys, readDimensions, writeDimensions } from './dimensions'
+import { FEATURE_KEYS, attributesError, readAttributes, readFeatures, writeAttributes, writeFeatures } from './features'
 
 export const MAX_VARIANTS = 50
 export const MAX_PHOTO_BYTES = 15 * 1024 * 1024
@@ -68,7 +69,7 @@ export type ProductStatus = typeof PRODUCT_STATUSES[number]
 /** name is the English title and nameAr the Arabic one; the brand is optional; the category is required. */
 export function productDetails(product?: AdminProduct | null) {
   return {
-    ...readDimensions(product),
+    ...readDimensions(product), ...readFeatures(product), attributes: readAttributes(product?.attributes),
     bulletsAr: readBullets(product?.bullets_ar), bulletsEn: readBullets(product?.bullets_en),
     manufacturerId: product?.manufacturer_id ?? null, subcategoryId: product?.subcategory_id ?? null,
     finishType: product?.finish_type ?? '', countryOfOrigin: product?.country_of_origin ?? null,
@@ -77,7 +78,7 @@ export function productDetails(product?: AdminProduct | null) {
 
 export function detailsPayload(product: ProductFields): ProductDetailsPayload {
   return {
-    ...writeDimensions(product),
+    ...writeDimensions(product), ...writeFeatures(product), attributes: writeAttributes(product.attributes),
     bullets_ar: writeBullets(product.bulletsAr), bullets_en: writeBullets(product.bulletsEn),
     manufacturer_id: product.manufacturerId || null, subcategory_id: product.subcategoryId || null,
     finish_type: optionalText(product.finishType) || null, country_of_origin: product.countryOfOrigin || null,
@@ -243,6 +244,8 @@ export function skuProblem(draft: Draft, pending: PendingSku, merchantKnown: boo
 export function productErrors(product: ProductFields): FieldErrors {
   const errors: FieldErrors = {}
   Object.assign(errors, dimensionErrors(product))
+  const unfinished = attributesError(product.attributes)
+  if (unfinished) errors.attributes = unfinished
   if (!product.name.trim()) errors.name = 'invRequired'
   if (!product.nameAr.trim()) errors.nameAr = 'invRequired'
   if (!categoryOf(product)) errors.category = 'invCategoryRequired'
@@ -344,6 +347,7 @@ export function cloneDraft(draft: Draft): Draft {
     product: {
       ...draft.product, ...cloneMedia(draft.product),
       bulletsAr: draft.product.bulletsAr.map(bullet => ({ ...bullet })), bulletsEn: draft.product.bulletsEn.map(bullet => ({ ...bullet })),
+      attributes: draft.product.attributes.map(box => ({ ...box, typing: box.typing && { ...box.typing } })),
     },
     variants: draft.variants.map(v => ({
       ...v, ...cloneMedia(v), original: v.original && { ...v.original }, skus: v.skus.map(row => ({ ...row })), pending: v.pending && { ...v.pending },
@@ -372,6 +376,7 @@ export function fieldValue(draft: Draft, scope: Scope, field: string): string {
   if (scope === 'product') {
     const product = draft.product
     if (field === 'photo' || field === 'video') return mediaSignature(product, field)
+    if (field === 'attributes') return JSON.stringify(product.attributes)
     return String(product[field as keyof ProductFields] ?? '')
   }
   const v = draft.variants.find(item => item.key === scope)
@@ -395,7 +400,7 @@ export interface PlacedError { scope: Scope; field: string; text: string; key?: 
 
 /** The server's reason codes (FieldValueError.reason) -> i18n keys; {values} and {count} are filled in when shown. */
 export const REASON_KEYS: Record<string, string> = {
-  manufacturer_unknown: 'invManufacturerUnknown', subcategory_mismatch: 'invSubcategoryMismatch',
+  manufacturer_unknown: 'invManufacturerUnknown', subcategory_mismatch: 'invSubcategoryMismatch', attribute_unknown: 'attrUnknown',
   sku_taken: 'invSkuTaken', sku_repeated: 'invSkuRepeated', sku_length: 'invSkuTooLong', merchant_inactive: 'invMerchantInactive',
   quantity_below_allocated: 'invQuantityAllocated', quantity_invalid: 'invQuantityInvalid', price_invalid: 'invPriceInvalid', set_of_invalid: 'invSetOfInvalid',
   photo_type: 'invPhotoType', photo_size: 'invPhotoSize', photo_required: 'invPhotoRequired', video_type: 'invVideoType', video_size: 'invVideoSize',
@@ -403,7 +408,7 @@ export const REASON_KEYS: Record<string, string> = {
 
 /** API field names -> the draft input that shows the message. */
 const PRODUCT_INPUTS: Record<string, string> = {
-  ...Object.fromEntries(dimensionKeys.map(k => [k, k])),
+  ...Object.fromEntries([...dimensionKeys, ...FEATURE_KEYS, 'attributes'].map(k => [k, k])),
   name: 'name', name_ar: 'nameAr', brand: 'brand', category: 'category', fn_sku: 'fnSku', description: 'descriptionEn', description_ar: 'descriptionAr', description_en: 'descriptionEn',
   manufacturer_id: 'manufacturerId', subcategory_id: 'subcategoryId', finish_type: 'finishType', country_of_origin: 'countryOfOrigin',
   product_photo: 'photo', product_photos: 'photo', photo: 'photo', video: 'video', status: 'status',
@@ -446,7 +451,8 @@ export function placeServerErrors(draft: Draft, problem: SaveProblem, step: Scop
       if (owners.length) owners.forEach(v => put(v.key, 'skus', problem.message, values))
       else put(typeof step === 'number' ? step : null, 'skus', problem.message, values)
     } else {
-      put(step === null ? null : step, inputOf(step, field), problem.message)
+      const scope = step ?? (field in VARIANT_INPUTS ? null : 'product') // a new product: a field no variant has is the product's
+      put(scope, inputOf(scope, field), problem.message)
     }
   } else if (problem.issues?.length) {
     for (const issue of problem.issues) {

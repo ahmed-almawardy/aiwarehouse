@@ -206,6 +206,28 @@ class Subcategory(Base):
     )
 
 
+class Attribute(Base):
+    """The name of a product attribute (Voltage, Capacity ...), shared by every product that has it."""
+    __tablename__ = "attributes"
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(160))
+    __table_args__ = (
+        CheckConstraint("trim(name) <> ''", name="ck_attributes_name"),
+        Index("uq_attributes_name", func.lower(name), unique=True),
+    )
+
+
+class ProductAttribute(Base):
+    """One attribute of one product: its value, and its place in the product's list."""
+    __tablename__ = "product_attributes"
+    __table_args__ = (CheckConstraint("trim(value) <> ''", name="ck_product_attributes_value"),)
+    product_id: Mapped[PyUUID] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), primary_key=True)
+    attribute_id: Mapped[PyUUID] = mapped_column(ForeignKey("attributes.id"), primary_key=True, index=True)
+    value: Mapped[str] = mapped_column(String(255))
+    position: Mapped[int] = mapped_column(Integer)
+    attribute: Mapped[Attribute] = relationship(viewonly=True)
+
+
 class MeasurementUnit(Base):
     __tablename__ = "measurement_units"
     __table_args__ = (CheckConstraint("kind IN ('length', 'weight')", name="ck_unit_kind"),)
@@ -267,6 +289,13 @@ class Product(Base):
     fragile: Mapped[bool | None] = mapped_column(Boolean)
     finish_type: Mapped[str | None] = mapped_column(String(160))
     country_of_origin: Mapped[str | None] = mapped_column(String(2))
+    # Features & Attributes: four short texts, whether it needs assembly (None: not said), and its own list of attributes.
+    recommended_use: Mapped[str | None] = mapped_column(String(100))
+    special_features: Mapped[str | None] = mapped_column(String(100))
+    included_components: Mapped[str | None] = mapped_column(String(100))
+    care_instructions: Mapped[str | None] = mapped_column(String(100))
+    assembly_required: Mapped[bool | None] = mapped_column(Boolean)
+    attributes: Mapped[list[ProductAttribute]] = relationship(cascade="all, delete-orphan", order_by=ProductAttribute.position)
     manufacturer: Mapped[Manufacturer | None] = relationship(viewonly=True)
     subcategory: Mapped[Subcategory | None] = relationship(viewonly=True)
     # Optional: Amazon's fulfilment code (FN SKU) of the product; each variant can have its own too.

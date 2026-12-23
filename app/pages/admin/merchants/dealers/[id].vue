@@ -4,7 +4,7 @@
  * SKUs; New / Updated badges for this person) and its store imports (each opens its preview). "Add store" imports more.
  */
 import { computed, onMounted, ref, watch } from 'vue'
-import { Ban, Building2, ChevronLeft, ChevronRight, ImageOff, LoaderCircle, PackageSearch, Search, Store } from '@lucide/vue'
+import { Ban, Building2, ChevronLeft, ChevronRight, ImageOff, PackageSearch, Search, Store } from '@lucide/vue'
 import AdminShell from '../../../../components/AdminShell.vue'
 import ImportBadge from '../../../../components/ImportBadge.vue'
 import ProductImportDialog from '../../../../components/ProductImportDialog.vue'
@@ -100,7 +100,7 @@ onMounted(async () => {
       <span aria-current="page">{{ dealer?.name || '…' }}</span>
     </nav>
     <div v-if="!allowed" class="dd-state"><Ban :size="22" />{{ t('stockInAdminDevOnly') }}</div>
-    <div v-else-if="loading" class="dd-state"><LoaderCircle :size="20" class="dd-spin" />{{ t('loading') }}</div>
+    <AppLoader v-else-if="loading" />
     <template v-else>
       <p v-if="error" class="dd-error" role="alert">{{ error }}</p>
       <section v-if="dealer" class="dd-head">
@@ -123,7 +123,7 @@ onMounted(async () => {
 
       <section v-if="tab === 'products'" class="dd-panel" role="tabpanel" :aria-label="t('dealerProducts')">
         <label class="dd-search"><Search :size="16" /><input v-model="search" type="search" :placeholder="t('siSearch')" :aria-label="t('siSearch')"></label>
-        <div v-if="listLoading && !products.length" class="dd-state"><LoaderCircle :size="20" class="dd-spin" />{{ t('loading') }}</div>
+        <AppLoader v-if="listLoading && !products.length" compact />
         <div v-else-if="!products.length" class="dd-state"><PackageSearch :size="24" />{{ search ? t('siNoMatch') : t('dealerNoProducts') }}</div>
         <ul v-else class="dd-products" :class="{ busy: listLoading }">
           <li v-for="product in products" :key="product.id">

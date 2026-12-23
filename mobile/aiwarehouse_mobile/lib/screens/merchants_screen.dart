@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/app_strings.dart';
 import '../models/catalog_models.dart';
 import '../services/app_state.dart';
+import '../widgets/app_modals.dart';
 
 class MerchantsScreen extends StatefulWidget {
   const MerchantsScreen({super.key, required this.app});
@@ -60,7 +61,7 @@ class _MerchantsScreenState extends State<MerchantsScreen> {
   }
 
   Future<void> _addMerchant() async {
-    final result = await showModalBottomSheet<bool>(
+    final result = await showAppSheet<bool>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,

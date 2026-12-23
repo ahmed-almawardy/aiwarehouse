@@ -41,7 +41,7 @@ def test_migration_chain_has_one_head():
             parents.update(parent)
         elif parent:
             parents.add(parent)
-    assert revisions - parents == {"20261226_0035"}, "Unexpected migration head(s)"
+    assert revisions - parents == {"20261227_0036"}, "Unexpected migration head(s)"
 
 
 def test_legacy_revision_anchor_is_the_parent_of_the_current_baseline():
@@ -81,3 +81,11 @@ def test_bullets_migration_keeps_old_products_and_records_edits_in_the_audit():
     assert "nullable=False, server_default=sa.text(\"'[]'\")" in upgrade  # products from before have none
     assert "_audit(DESCRIPTION, WITH_BULLETS)" in upgrade
     assert downgrade.index("_audit(WITH_BULLETS, DESCRIPTION)") < downgrade.index("op.drop_column")
+
+
+def test_features_migration_keeps_old_products_and_records_edits_in_the_audit():
+    revision = (MIGRATIONS / "20261227_0036_product_features_attributes.py").read_text(encoding="utf-8")
+    upgrade, downgrade = revision.split("def upgrade()", 1)[1].split("def downgrade()", 1)
+    assert 'op.add_column("products", sa.Column(field, sa.String(100)))' in upgrade  # nullable: products from before have none
+    assert 'sa.ForeignKey("products.id", ondelete="CASCADE")' in upgrade and "_audit(WITH_FEATURES)" in upgrade
+    assert downgrade.index("_audit(") < downgrade.index("op.drop_table") < downgrade.index("op.drop_column")

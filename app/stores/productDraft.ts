@@ -19,6 +19,7 @@ import {
   type DescriptionField, type Draft, type FieldErrors, type MediaKind, type MediaOwner, type SaveProblem, type SavedMedia, type Scope,
   type SkuRow, type Variant,
 } from '~/utils/inventoryDraft'
+import { newNames, refuseAttributes } from '~/utils/features'
 import { useMerchantsStore } from './merchants'
 
 /** A submitted draft being saved after its dialog closed. */
@@ -146,7 +147,7 @@ export const useProductDraftStore = defineStore('productDraft', () => {
     if (draft.variants.length >= MAX_VARIANTS) return false
     const blocker = addVariantBlocker.value
     if (blocker) {
-      ui.showErrors = true
+      showWrong()
       const incomplete = draft.variants.find(v => !isComplete(v) || hasServerError(v.key))
       return fail(blocker, blocker === 'invAddVariantLocked' || !incomplete ? 'product' : incomplete.key)
     }
@@ -276,9 +277,15 @@ export const useProductDraftStore = defineStore('productDraft', () => {
     }
   }
 
+  /** From now on every field says what is wrong with it (an attribute's box too, which waits for ✓ or this). */
+  function showWrong() {
+    ui.showErrors = true
+    refuseAttributes(draft.product.attributes)
+  }
+
   /** Check every field in the browser; on a problem show the errors on the first tab that has one. */
   function validate(): boolean {
-    ui.showErrors = true
+    showWrong()
     setSubmitError()
     if (ui.duplicate) return fail('invDuplicate', 'product')
     if (!productComplete.value) return fail('invFixErrors', 'product')
@@ -316,6 +323,8 @@ export const useProductDraftStore = defineStore('productDraft', () => {
   /** Create the product (one transaction) or apply the edits. Throws on failure; the job keeps what was saved. */
   async function runSave(job: SaveJob): Promise<{ product: AdminProduct; created: boolean }> {
     const created = !job.product // createProduct() turns the job into an edit once the product exists
+    // Attributes are sent by id: a name typed for the first time is added to the list of names to get one.
+    await Promise.all(newNames(job.draft.product.attributes).map(async text => { text.id = (await api.createDetailOption('attribute', text.name)).id }))
     const saved = job.product ? await saveEdits(job, job.product.id) : await createProduct(job)
     return { product: saved, created }
   }

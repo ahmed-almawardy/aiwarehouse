@@ -2,11 +2,12 @@
 /** The inventory page supplies write actions. The list and variant inspector share a single product response. */
 import { computed, h, onBeforeUnmount, onMounted, nextTick, ref, watch, type FunctionalComponent } from 'vue'
 import { measurements, unitKey } from '~/utils/dimensions'
+import { FEATURE_TEXTS } from '~/utils/features'
 import ImportBadge from './ImportBadge.vue'
 import { useImportBadges } from '~/composables/useImportBadges'
 import { Sparkles,
   Barcode, ArrowLeft, ArrowUpNarrowWide, ChevronLeft, ChevronRight,
-  Download, ExternalLink,  Image as ImageIcon, LoaderCircle, PackageOpen,  RefreshCw,
+  Download, ExternalLink,  Image as ImageIcon, PackageOpen,  RefreshCw,
   Search, Tag, X
 } from '@lucide/vue'
 import {
@@ -162,6 +163,12 @@ async function loadProducts(isRefresh = false): Promise<void> {
 
 /** New / Updated badges (a store import saved the product), until this person opens it. */
 const importBadges = useImportBadges()
+/** Features & Attributes: the ones that are filled, then the product's own attributes in their order. */
+const featuresOf = (product: AdminProduct) => [
+  ...FEATURE_TEXTS.map(key => ({ key: key as string, label: t(`feat_${key}`), value: product[key] })),
+  { key: 'assembly', label: t('feat_assembly_required'), value: product.assembly_required == null ? null : t(product.assembly_required ? 'dimYes' : 'dimNo') },
+  ...(product.attributes ?? []).map(item => ({ key: item.attribute_id, label: item.name, value: item.value })),
+].filter(item => item.value)
 const origin = (code: string) => /^[a-z]{2}$/i.test(code) ? new Intl.DisplayNames(locale.value, { type: 'region' }).of(code) : code
 const product = computed(() => products.value.find(p => p.id === selectedId.value))
 /** One view at a time: the list of products or, in its place, the product opened from it. */
@@ -217,7 +224,7 @@ function resetVariants() {
 function choose(id: string) {
   if (id !== selectedId.value) resetVariants()
   show('variants')
-  if (opened.value) nextTick(() => revealTop()) // saved while it was open: it starts at its top again
+  if (opened.value) nextTick(() => revealTop()) // in place of another product: it starts at its top
   else listScroll = window.scrollY
   selectedId.value = id
   opened.value = true
@@ -263,15 +270,16 @@ function replaceProduct(updated: AdminProduct) {
   if (index >= 0) products.value.splice(index, 1, updated)
 }
 
-/** Reload the list and keep the open product open. */
-async function reload(focusId?: string) {
+/** The product on the screen; null for the list. */
+const openId = computed(() => opened.value ? selectedId.value : null)
+/** Reload the list, then open this product (saved in the background), unless the person went elsewhere meanwhile: `from` is
+ *  what was open when it was submitted. The product already open stays as it is being read: its variants, one, or its details. */
+async function reload(focusId?: string, from?: string | null) {
   await loadProducts(true)
-  if (focusId && products.value.some(item => item.id === focusId)) {
-    choose(focusId)
-  }
+  if (focusId && openId.value === from && from !== focusId && products.value.some(item => item.id === focusId)) choose(focusId)
 }
 
-defineExpose({ reload, replaceProduct })
+defineExpose({ reload, replaceProduct, openId })
 
 watch(search, () => {
   if (!filtersRestored) return
@@ -343,7 +351,7 @@ onBeforeUnmount(() => {
         <div class="actions"><slot name="overview-actions"/></div>
       </div>
       <div v-if="error" class="message" role="alert">{{ error }} <button @click="loadProducts(true)">{{ t('tryAgain') }}</button></div>
-      <div v-else-if="loading" class="message" role="status"><LoaderCircle :size="24" class="spin"/>{{ t('loadingCatalog') }}</div>
+      <AppLoader v-else-if="loading" />
       <div v-else-if="!products.length" class="message">
         <PackageOpen :size="32"/><strong>{{ t('noProducts') }}</strong>{{ t('trySearchOrFilter') }}
         <button @click="clearFilters">{{ t('clearFilters') }}</button>
@@ -624,6 +632,13 @@ onBeforeUnmount(() => {
             <div><dt>{{ t('photos') }}</dt><dd>{{ photoCount(product) }}</dd></div>
           </dl>
           <USeparator />
+          <template v-if="featuresOf(product).length">
+            <h3>{{ t('featTitle') }}</h3>
+            <dl class="facts feature-facts">
+              <div v-for="item in featuresOf(product)" :key="item.key"><dt><bdi>{{ item.label }}</bdi></dt><dd><bdi>{{ item.value }}</bdi></dd></div>
+            </dl>
+            <USeparator />
+          </template>
           <h3>{{ t('productDescription') }}</h3>
           <template v-if="product.description_ar || product.description_en">
             <section v-if="product.description_ar" class="bilingual-description bilingual-description-ar" lang="ar" dir="rtl">
@@ -813,6 +828,7 @@ div.columns { border-block: var(--rule); background: var(--panel-2); color: var(
 .product-batch-colour { display: inline-flex; align-items: center; gap: var(--space-2); }
 .product-batch-colour .dot { width: 14px; height: 14px; }
 .facts, .product-batch-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--space-3) var(--space-4); }
+.feature-facts { grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); white-space: pre-line; } /* sentences: wider columns */
 .product-batch-media, .product-batch-barcode, .barcode-card, .product-batch-merchants, .product-batch-total, .product-batch-skus { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .product-batch-skus, .product-batch-merchants, .product-batch-total { padding: var(--space-3) var(--space-4); border-radius: var(--radius-md, 14px); background: var(--panel-2); }
 .product-batch-total { justify-content: space-between; }

@@ -153,7 +153,7 @@ function imageUrl(path: string) {
         <button type="button" class="approval-icon-button" :aria-label="labels.close" @click="emit('close')"><X :size="19" /></button>
       </header>
 
-      <div v-if="loading" class="approval-state"><LoaderCircle class="approval-spin" :size="22" /> {{ labels.loading }}</div>
+      <AppLoader v-if="loading" compact />
       <div v-else-if="request" class="approval-modal-body">
         <div class="approval-meta-row">
           <span class="approval-status" :data-status="request.status">{{ request.status === 'pending' ? labels.pending : request.status }}</span>

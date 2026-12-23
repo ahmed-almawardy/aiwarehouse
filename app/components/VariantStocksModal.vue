@@ -7,7 +7,7 @@
  * and calls ``reload`` (optionally choosing a stock) once it is done or the stock changed elsewhere.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ImageOff, LoaderCircle, PackageMinus, PackageOpen, X } from '@lucide/vue'
+import { ImageOff, PackageMinus, PackageOpen, X } from '@lucide/vue'
 import FoldSection from './FoldSection.vue'
 import { useAdminApi, type AdminProduct, type MerchantReceipt, type ProductPropBatch } from '~/composables/useAdminApi'
 import { useAppPreferences } from '~/composables/useAppPreferences'
@@ -131,7 +131,7 @@ onBeforeUnmount(() => { if (opener?.isConnected) opener.focus() })
         <!-- One tab per stock. -->
         <section class="vs-stocks" :aria-label="t('stockRecords')">
           <h3>{{ t('stockRecords') }} <span>({{ number(total) }})</span></h3>
-          <p v-if="loading && !rows.length" class="vs-state"><LoaderCircle class="spin" :size="15" />{{ t('loading') }}</p>
+          <AppLoader v-if="loading && !rows.length" compact />
           <p v-else-if="failed" class="vs-state so-error" role="alert">{{ t('receiptsLoadFailed') }}</p>
           <div v-else-if="!rows.length" class="vs-state vs-empty">
             <span>{{ t('noOpenStockRows') }}</span>

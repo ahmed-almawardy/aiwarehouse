@@ -446,7 +446,7 @@ onBeforeUnmount(() => { document.removeEventListener('mousedown', closeDownloads
       </div>
     </Transition>
 
-    <div v-if="loading && !template" class="ac-card ac-empty"><LoaderCircle class="ac-spin" :size="22" />{{ t('loading') }}</div>
+    <AppLoader v-if="loading && !template" />
     <template v-else-if="template && rows">
       <AccountingSheet ref="sheet" :columns="template.columns" :rows="rows.items" :open-column="menu ? menu.columnId ?? '' : null" @commit="commit" @column="openColumn" @delete-row="deleteRow" />
       <div v-if="!rows.items.length" class="ac-empty sp-empty">

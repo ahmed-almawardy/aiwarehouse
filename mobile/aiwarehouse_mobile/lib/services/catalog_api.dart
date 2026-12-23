@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:cross_file/cross_file.dart';
 import 'package:dio/dio.dart';
@@ -7,7 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http_parser/http_parser.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus;
+import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../models/catalog_models.dart';
@@ -362,12 +362,12 @@ class CatalogApi {
       '/api/v1/admin/notifications/ws',
       queryParameters: cursor == null || cursor.isEmpty ? null : {'since': cursor},
     );
-    return WebSocketChannel.connect(uri, headers: {
+    return IOWebSocketChannel.connect(uri, headers: {
       if (savedCookieSync != null) 'Cookie': savedCookieSync!,
     });
   }
 
-  // WebSocketChannel.connect needs synchronous headers. Use the most recently hydrated cookie.
+  // Use the most recently hydrated cookie when opening the notification socket.
   String? savedCookieSync;
   Future<void> hydrateCookieForSocket() async {
     savedCookieSync = await storage.read(key: _cookieKey);
@@ -385,14 +385,14 @@ class CatalogApi {
       final safeName = fileName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
       final file = File('${directory.path}/$safeName');
       await file.writeAsBytes(bytes, flush: true);
-      await SharePlus.instance.share(ShareParams(files: [XFile.fileSystem(path: file.path)], title: fileName));
+      await SharePlus.instance.share(ShareParams(files: [XFile(file.path)], title: fileName));
     } on DioException catch (error) {
       throw _toException(error);
     }
   }
 
   Future<MultipartFile> _multipartFromXFile(XFile file) async {
-    final name = await file.name();
+    final name = file.name;
     final bytes = await file.readAsBytes();
     if (bytes.isEmpty) throw CatalogApiException('The selected file is empty.');
     return MultipartFile.fromBytes(

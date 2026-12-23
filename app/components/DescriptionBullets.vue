@@ -8,25 +8,18 @@
  * own language's direction, whatever the interface's. `bullets` is the draft's own list (its rules: utils/bullets.ts) and
  * `of` names the description it is under.
  */
-import { nextTick, ref } from 'vue'
+import { ref } from 'vue'
 import { Check, Pencil, Plus, X } from '@lucide/vue'
 import { useAppPreferences } from '~/composables/useAppPreferences'
+import { useRowFocus } from '~/composables/useRowFocus'
 import { MAX_BULLETS, MAX_BULLET_LENGTH, addBullet, cancelBullet, confirmBullet, removeBullet, type Bullet } from '~/utils/bullets'
 
 const props = defineProps<{ bullets: Bullet[]; lang: string; dir: 'rtl' | 'ltr'; of: string }>()
 const { t } = useAppPreferences()
 const root = ref<HTMLElement | null>(null)
-
-/** Move the window just enough to show a whole bullet, with "Add a bullet" under the one being typed (at once: typing cancels a smooth scroll). */
-const show = (element?: Element | null) => element?.closest('li, .add')?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+const { show, focus: focusRow } = useRowFocus(root)
 /** The focus goes on to what comes next: the open input, the pen of the bullet just edited, or "Add a bullet". */
-async function focus(bullet?: Bullet) {
-  await nextTick()
-  const own = bullet && root.value?.querySelector<HTMLElement>(`[data-key="${bullet.key}"] :is(textarea, .edit)`)
-  const target = own || root.value?.querySelector<HTMLElement>('.add')
-  target?.focus({ preventScroll: true })
-  show(target)
-}
+const focus = (bullet?: Bullet) => focusRow(bullet?.key, ':is(textarea, .edit)')
 function add() {
   addBullet(props.bullets)
   void focus(props.bullets.at(-1))
@@ -60,7 +53,7 @@ function remove(bullet: Bullet, clicks: number) {
           <span class="field" :data-text="bullet.typing">
             <textarea
               v-model="bullet.typing" rows="1" :maxlength="MAX_BULLET_LENGTH" enterkeyhint="done" :placeholder="t('invBulletPlaceholder')"
-              :aria-label="`${t('invBullet')} ${index + 1}: ${of}`" @input="nextTick(() => show($event.target as Element))"
+              :aria-label="`${t('invBullet')} ${index + 1}: ${of}`" @input="show($event.target as Element)"
               @keydown.enter.prevent="accept(bullet)" @keydown.esc.prevent="cancel(bullet)"
             />
           </span>
@@ -109,7 +102,7 @@ function remove(bullet: Bullet, clicks: number) {
 .field::after, .field textarea { grid-area: 1 / 1; min-width: 0; }
 html[data-theme] .field textarea {
   width: 100%; padding-inline: 0; border: 0 !important; border-radius: 0; outline: none !important; background: transparent !important; box-shadow: none !important;
-  color: inherit; font: inherit; overflow: hidden; overflow-wrap: anywhere; resize: none;
+  color: inherit; font: inherit; letter-spacing: inherit; text-rendering: inherit; overflow: hidden; overflow-wrap: anywhere; resize: none;
 }
 .bullets li button, .done { flex: none; display: grid; place-items: center; height: var(--target); }
 .bullets li button { width: var(--target); padding: 0; border: 0; border-radius: 99px; background: transparent; color: var(--muted); cursor: pointer; }

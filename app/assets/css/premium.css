@@ -43,6 +43,31 @@ html[data-theme] :is(.metric-card, .analytics-kpi, .product-card, .inventory-val
 html[data-theme] :is(.metric-card, .analytics-kpi, .product-card):hover { transform: translateY(-3px); box-shadow: var(--shadow) !important; border-color: var(--accent-border) !important; }
 html[data-theme] :is(.theme-picker-menu, .admin-notification-panel, .memory-modal, .product-editor-modal, .modal-card) { border-radius: var(--radius-xl) !important; box-shadow: var(--shadow) !important; }
 
+/* Blur only once, behind the entire dialog. The panel, fields and sticky headers stay sharp. */
+html[data-theme] :is(
+  .modal-backdrop, .inv-backdrop, .pi-backdrop, .so-backdrop, .sod-backdrop, .ld-backdrop,
+  .merchant-modal-backdrop, .ac-backdrop, .ac-calc-backdrop, .approval-modal-backdrop,
+  .user-review-backdrop, .internal-chat-overlay, .cd-backdrop, .ma-backdrop,
+  .lightbox, .ma-viewer
+) {
+  background: var(--modal-scrim) !important;
+  -webkit-backdrop-filter: var(--modal-filter);
+  backdrop-filter: var(--modal-filter);
+}
+html[data-theme] [aria-modal="true"]:not(.lightbox, .ma-viewer) {
+  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 4%, transparent), transparent 38%), var(--modal-surface) !important;
+  border-color: color-mix(in srgb, var(--text) 15%, transparent) !important;
+  box-shadow: var(--modal-shadow) !important;
+}
+html[data-theme] .inv-modal .fold { background-color: color-mix(in srgb, var(--panel-2) 46%, transparent); }
+html[data-theme] :is(.inv-footer, .approval-modal-footer, .internal-chat-header, .internal-chat-sidebar, .internal-chat-composer-wrap) {
+  background-color: color-mix(in srgb, var(--panel) 28%, transparent);
+}
+/* Fullscreen viewers are their own backdrops. White controls need a darker tint. */
+html[data-theme] :is(.lightbox, .ma-viewer)[aria-modal="true"] { background: var(--viewer-scrim) !important; }
+html[data-theme] .lightbox-stage img { filter: drop-shadow(var(--viewer-shadow)); }
+html[data-theme] .ma-viewer video { box-shadow: var(--viewer-shadow); }
+
 /* 4 · Controls ------------------------------------------------------------- */
 html[data-theme] :is(button, a, [role="button"], summary, select, input, textarea, label) {
   transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
@@ -57,6 +82,32 @@ html[data-theme] :is(.primary-button, .admin-primary-button, .new-chat-button, .
 html[data-theme] :is(.primary-button, .admin-primary-button, .new-chat-button, .new-chat-compact, .analytics-apply):not(:disabled):hover { transform: translateY(-1px); filter: brightness(1.06); }
 html[data-theme] :is(input, textarea, select):focus { border-color: var(--accent) !important; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent) !important; outline: none !important; }
 html[data-theme] :is(button, a, [role="button"], summary):focus-visible { outline: 2px solid var(--accent) !important; outline-offset: 3px !important; border-radius: 10px; }
+
+/* Keep dense rows and navigation targets still. Only their artwork moves. */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  html[data-theme] :is(.add-product-button, .product-edit-button, .inv-primary, .pi-import,
+    .so-primary, .so-withdraw, .sod-primary, .ac-btn.primary, .cd-actions button,
+    .approval-confirm-button, .user-review-save, .modal-done-button, .login-submit,
+    .merchant-primary-button, .report-date-submit, .send-button
+  ):hover:not(:disabled, [aria-disabled="true"], :active, :focus-visible) {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-sm);
+  }
+  html[data-theme] :is(.admin-nav-link, .nav-item, .admin-sidebar-toggle, .admin-notification-button,
+    .admin-sound-toggle, .admin-logout, .icon-button, [aria-modal="true"] button) > svg:first-child,
+  html[data-theme] :is(.product-thumb img, .merchant-icon, .ac-template-icon, .internal-chat-avatar) {
+    transition: scale var(--dur-base) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+  }
+  html[data-theme] :is(.admin-nav-link, .nav-item, .admin-sidebar-toggle, .admin-notification-button,
+    .admin-sound-toggle, .admin-logout, .icon-button, [aria-modal="true"] button):hover:not(:disabled, [aria-disabled="true"], :active) > svg:first-child,
+  html[data-theme] :is(.item, .merchant-select, .ac-template, .internal-chat-room):enabled:hover:not([aria-disabled="true"], :active)
+    :is(.product-thumb img, .merchant-icon, .ac-template-icon, .internal-chat-avatar) {
+    scale: 1.08;
+  }
+  html[data-theme] :is(.group-tabs button, .internal-chat-tabs button, .fold-head):enabled:hover:not(.active, [aria-selected="true"], [aria-disabled="true"]) {
+    background-color: color-mix(in srgb, var(--accent) 9%, transparent);
+  }
+}
 
 /* 5 · Navigation ----------------------------------------------------------- */
 html[data-theme] :is(.admin-nav-link, .nav-item) { border-radius: var(--radius-sm); position: relative; }
@@ -214,6 +265,16 @@ html[data-theme] :is(.so-primary, .so-withdraw, .add-product-button, .product-ed
    Cards light up softly where the mouse is; primary buttons ripple out from the press. Theme changes reveal the new
    theme in a circle from the clicked option; the active menu item's highlight glides from the page you came from.
    The prefers-reduced-motion rule in section 7 (and the plugin) switch all of it off. */
+.motion-cursor {
+  /* Pointer coordinates use the same viewport origin in both reading directions. */
+  position: fixed; inset: 0 auto auto 0; z-index: 10001; width: 40px; height: 40px;
+  pointer-events: none; user-select: none; translate: -50% -50%;
+  background: radial-gradient(circle, transparent 3%, color-mix(in srgb, var(--accent) 16%, transparent) 21%, transparent 70%);
+  transition: transform 65ms ease-out;
+}
+@media print, (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .motion-cursor { display: none; }
+}
 html[data-theme] :is(.metric-card, .analytics-kpi, .users-stats article, .ac-template, .inventory-value-item) { position: relative; isolation: isolate; }
 html[data-theme] :is(.metric-card, .analytics-kpi, .users-stats article, .ac-template, .inventory-value-item)::after {
   content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; opacity: 0;
@@ -248,3 +309,50 @@ html[data-theme] :is(.product-entry, .merchant-row, .ac-template-list > li, .use
 html[data-theme] :is(.product-entry, .merchant-row, .ac-template-list > li, .users-table tbody tr):nth-child(3) { animation-delay: 70ms; }
 html[data-theme] :is(.product-entry, .merchant-row, .ac-template-list > li, .users-table tbody tr):nth-child(4) { animation-delay: 105ms; }
 html[data-theme] :is(.product-entry, .merchant-row, .ac-template-list > li, .users-table tbody tr):nth-child(n+5) { animation-delay: 140ms; }
+
+/* 11 · The same ring surrounds the site mark during startup, navigation and local data loads. */
+.app-loader {
+  display: grid;
+  place-items: center;
+  min-height: 150px;
+  grid-column: 1 / -1;
+  box-sizing: border-box;
+}
+.app-loader--screen {
+  position: fixed;
+  inset: 0;
+  z-index: 10002;
+  min-height: 0;
+  background-color: var(--bg, #0a0b0f);
+  background-image: radial-gradient(circle at center, color-mix(in srgb, var(--accent, #d6b06a) 6%, transparent), transparent 250px);
+}
+.app-loader-orbit {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 66px;
+  height: 66px;
+  color: var(--accent, #d6b06a);
+}
+.app-loader--screen .app-loader-orbit { width: 88px; height: 88px; }
+.app-loader--compact { min-height: 84px; }
+.app-loader--compact .app-loader-orbit { width: 48px; height: 48px; }
+.app-loader--compact .brand-mark { width: 28px; height: 28px; border-radius: 9px; }
+.app-loader--compact .brand-mark svg { width: 20px; height: 20px; }
+.app-loader-orbit::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-top-color: currentColor;
+  border-right-color: color-mix(in srgb, currentColor 62%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .app-loader-orbit::before { animation: app-loader-turn 1s linear infinite; }
+}
+@keyframes app-loader-turn { to { transform: rotate(1turn); } }
+@media (forced-colors: active) {
+  .app-loader .brand-mark { color: CanvasText; }
+  .app-loader-orbit::before { border-style: dotted; border-top-style: solid; }
+}

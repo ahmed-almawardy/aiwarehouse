@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ChevronLeft, ChevronRight, ImageOff, LoaderCircle, RefreshCw, ScrollText, Search } from '@lucide/vue'
+import { ChevronLeft, ChevronRight, ImageOff, RefreshCw, ScrollText, Search } from '@lucide/vue'
 import AdminShell from '../../components/AdminShell.vue'
 import LedgerDetailModal, { type LedgerFact } from '../../components/LedgerDetailModal.vue'
 import { useAdminApi, type AdminCurrentUser, type AdminMerchant, type BatchWithdrawal, type BatchWithdrawalsResponse } from '../../composables/useAdminApi'
@@ -147,7 +147,7 @@ onBeforeUnmount(() => {
         <span>{{ t('batchBeforeAfter') }}</span>
       </div>
 
-      <div v-if="loading" class="wd-state"><LoaderCircle class="spin" :size="20" />{{ t('loading') }}</div>
+      <AppLoader v-if="loading" />
       <div v-else-if="!items.length" class="wd-state"><ScrollText :size="26" /><strong>{{ t('noWithdrawals') }}</strong></div>
       <template v-else>
         <article

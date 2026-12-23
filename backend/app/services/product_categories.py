@@ -5,12 +5,14 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import Manufacturer, MeasurementUnit, Product, Subcategory
+from app.models.entities import Attribute, Manufacturer, MeasurementUnit, Product, Subcategory
 from app.services.field_errors import FieldValueError
 
 DEFAULT_CATEGORY = "Other"
 MAX_LENGTH = 80
 _OTHER = {"other", "أخرى", "اخرى"}  # the default, as typed in either language
+#: The names kept in a list of their own, that a user can add to.
+OPTIONS = {"manufacturer": Manufacturer, "subcategory": Subcategory, "attribute": Attribute}
 
 
 async def resolve_category(db: AsyncSession, value) -> str:
@@ -40,9 +42,9 @@ async def list_categories(db: AsyncSession) -> list[dict]:
     return items
 
 
-async def ensure_option(db: AsyncSession, name: str, category: str | None = None) -> dict:
+async def ensure_option(db: AsyncSession, kind: str, name: str, category: str | None = None) -> dict:
     """Return the canonical spelling and ID, even if another editor concurrently added this option."""
-    model = Manufacturer if category is None else Subcategory
+    model = OPTIONS[kind]
     values = {"name": name}
     query = select(model).where(func.lower(model.name) == func.lower(name))
     if category is not None:
@@ -60,10 +62,12 @@ async def detail_options(db: AsyncSession) -> dict:
             units[unit.kind].append(unit.name)
     manufacturers = await db.scalars(select(Manufacturer).order_by(func.lower(Manufacturer.name)))
     subcategories = await db.scalars(select(Subcategory).order_by(func.lower(Subcategory.name)))
+    attributes = await db.scalars(select(Attribute).order_by(func.lower(Attribute.name)))
     return {
         "units": units,
         "manufacturers": [{"id": str(row.id), "name": row.name} for row in manufacturers],
         "subcategories": [{"id": str(row.id), "name": row.name, "category": row.category} for row in subcategories],
+        "attributes": [{"id": str(row.id), "name": row.name} for row in attributes],
     }
 
 
@@ -85,6 +89,9 @@ async def validate_details(db: AsyncSession, category: str, details: dict) -> No
     manufacturer_id = details.get("manufacturer_id")
     if manufacturer_id and not await db.get(Manufacturer, manufacturer_id):
         raise FieldValueError("Choose an existing manufacturer.", field="manufacturer_id", reason="manufacturer_unknown")
+    attribute_ids = {row["attribute_id"] for row in details.get("attributes") or []}
+    if attribute_ids and await db.scalar(select(func.count()).where(Attribute.id.in_(attribute_ids))) != len(attribute_ids):
+        raise FieldValueError("Choose an existing attribute.", field="attributes", reason="attribute_unknown")
     subcategory_id = details.get("subcategory_id")
     if subcategory_id:
         subcategory = await db.get(Subcategory, subcategory_id)

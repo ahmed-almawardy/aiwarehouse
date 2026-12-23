@@ -4,7 +4,7 @@
  * page (its products and imports); "Add store" imports a store's products for a dealer (one typed there is created).
  */
 import { computed, onMounted, ref } from 'vue'
-import { Ban, Building2, ChevronRight, LoaderCircle, RefreshCw, Search, Store } from '@lucide/vue'
+import { Ban, Building2, ChevronRight, RefreshCw, Search, Store } from '@lucide/vue'
 import AdminShell from '../../../../components/AdminShell.vue'
 import ProductImportDialog from '../../../../components/ProductImportDialog.vue'
 import { useAppPreferences } from '../../../../composables/useAppPreferences'
@@ -57,7 +57,7 @@ onMounted(async () => {
         <button type="button" class="dl-primary" @click="importing = true"><Store :size="16" />{{ t('importModeStore') }}</button>
       </section>
       <p v-if="error" class="dl-error" role="alert">{{ error }}</p>
-      <div v-if="loading" class="dl-state"><LoaderCircle :size="20" class="dl-spin" />{{ t('loading') }}</div>
+      <AppLoader v-if="loading" />
       <div v-else-if="!shown.length" class="dl-state"><Building2 :size="24" /><strong>{{ dealers.length ? t('siNoMatch') : t('dealersNone') }}</strong></div>
       <ul v-else class="dl-grid">
         <li v-for="dealer in shown" :key="dealer.id">

@@ -322,7 +322,7 @@ onBeforeUnmount(() => {
         <span aria-hidden="true">{{ t('variantAddedBy') }}</span>
       </div>
 
-      <div v-if="loading" class="wd-state"><LoaderCircle class="spin" :size="20" />{{ t('loading') }}</div>
+      <AppLoader v-if="loading" />
       <div v-else-if="!items.length" class="wd-state"><PackageSearch :size="26" /><strong>{{ t('noVariants') }}</strong></div>
       <template v-else>
         <article

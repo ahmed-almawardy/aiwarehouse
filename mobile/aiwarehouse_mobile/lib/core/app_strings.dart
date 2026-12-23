@@ -65,7 +65,7 @@ class AppStrings {
       'noStockAtMerchant': 'No stock is assigned to this merchant.', 'stockAtThisMerchant': 'Current merchant balances',
       'merchantDirectoryHint': 'Manage marketplaces, your website and future dealers.', 'registeredMerchants': 'Registered merchants',
       'chooseMerchant': 'Choose a merchant', 'saveMerchant': 'Save merchant', 'merchantNamePlaceholder': 'e.g. Future retail partner',
-      'colorNamePlaceholder': 'e.g. Matte Black', 'validPrice': 'Enter a valid price.', 'validQuantity': 'Enter a valid quantity.',
+      'colorNamePlaceholder': 'e.g. Matte Black',
     },
     'ar': {
       'appName': 'AI Warehouse', 'signIn': 'تسجيل الدخول', 'email': 'البريد الإلكتروني',
