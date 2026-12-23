@@ -39,10 +39,10 @@ html[data-theme] {
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) and (color: color-mix(in srgb, red, transparent)) {
   @media screen and (not (forced-colors: active)) and (not (prefers-reduced-transparency: reduce)) {
     html[data-theme] {
-      --modal-surface: color-mix(in srgb, var(--panel) var(--modal-opacity, 64%), transparent);
-      --modal-scrim: color-mix(in srgb, var(--scrim) 48%, transparent);
+      --modal-surface: color-mix(in srgb, var(--panel) var(--modal-opacity, 68%), transparent);
+      --modal-scrim: color-mix(in srgb, var(--scrim) 68%, transparent);
       --modal-filter: blur(9px) saturate(1.12);
-      --viewer-scrim: rgb(6 7 10 / .60);
+      --viewer-scrim: rgb(6 7 10 / .74);
     }
   }
 }
@@ -50,7 +50,7 @@ html[data-theme] {
 /* AURUM — obsidian & gold (dark) ------------------------------------------ */
 html[data-theme="aurum"] {
   color-scheme: dark;
-  --modal-opacity: 55%;
+  --modal-opacity: 74%;
   --bg: #0a0b0f; --panel: #12141a; --panel-2: #171a21; --panel-3: #1e222b;
   --line: #242833; --line-strong: #323847; --text: #f3efe6; --muted: #aaa79d; --muted-2: #7b7a74;
   --accent: #d6b06a; --accent-dark: #b8924d; --accent-soft: #292417; --accent-border: #5b4a29; --accent-text: #e6c88d; --accent-contrast: #17120a;
