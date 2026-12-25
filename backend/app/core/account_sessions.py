@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -9,7 +10,14 @@ from app.models.entities import AccountSession, User
 
 async def get_or_create_account_token(db: AsyncSession, user: User) -> str:
     # Locking the user row serializes simultaneous logins across all API workers.
-    await db.scalar(select(User).where(User.id == user.id).with_for_update())
+    # The password was verified before this lock. Reject a concurrent reset,
+    # identity change, deactivation or deletion before issuing a new token.
+    locked = await db.scalar(select(User).where(
+        User.id == user.id, User.is_active.is_(True),
+        User.password_hash == user.password_hash, User.email == user.email,
+    ).with_for_update().execution_options(populate_existing=True))
+    if locked is None:
+        raise HTTPException(401, "Incorrect email or password")
     now = datetime.now(timezone.utc)
     session = await db.get(AccountSession, user.id)
     if session and session.revoked_at is None and session.expires_at > now:

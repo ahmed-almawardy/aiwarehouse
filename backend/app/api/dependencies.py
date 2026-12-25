@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import decode_access_claims
 from app.db.session import get_db
 from app.models.entities import User, AccountSession
-from app.core.permissions import normalize_role
+from app.core.permissions import can_manage_application_roles, normalize_role
 
 
 async def get_current_user(
@@ -70,4 +70,10 @@ async def require_superadmin(user: User = Depends(get_current_user)) -> User:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only superadmin accounts can review product creation requests.",
         )
+    return user
+
+
+async def require_user_manager(user: User = Depends(get_current_user)) -> User:
+    if not user.is_active or not can_manage_application_roles(user.role, user.is_superadmin):
+        raise HTTPException(403, "User management requires a superadmin or Dev account.")
     return user

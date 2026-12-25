@@ -24,6 +24,10 @@ export const canManageInventory = (role?: string | null) => ['admin', 'dev'].inc
 export const canUseAccounting = (role?: string | null) => ['admin', 'dev'].includes(role || '')
 /** Default landing page: the dashboard, or the read-only catalog for roles without it. */
 export const landingPathFor = (role?: string | null) => (canViewDashboard(role) ? DASHBOARD_PATH : PRODUCTS_PATH)
+/** Account writes are narrower than directory access. */
+export const canManageAccounts = (actor?: { role: string; is_superadmin: boolean } | null) =>
+  actor?.role === 'dev' || (actor?.role === 'admin' && actor.is_superadmin)
+
 /** Merchants, users, Stock in and Stock out: Admin and Dev. */
 export const canManageMerchants = (role?: string | null) => ADMIN_ROLES.includes(role || '')
 

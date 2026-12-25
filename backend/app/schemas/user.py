@@ -1,8 +1,11 @@
-from  __future__ import annotations
+from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, EmailStr, ConfigDict, Field, field_validator
+from .auth import RegistrationRequest
+
+from pydantic import BaseModel, EmailStr, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 
 class UserView(BaseModel):
@@ -39,3 +42,33 @@ class UserSuperadminUpdate(BaseModel):
 class UserRoleUpdate(BaseModel):
     role: str = Field(pattern="^(admin|dev|moderator|normal)$")
 
+
+AccountRole = Literal["normal", "moderator", "admin", "dev"]
+
+
+class ManagedUserCreate(RegistrationRequest):
+    role: AccountRole = "normal"
+    is_active: StrictBool = True
+    is_superadmin: StrictBool = False
+
+
+class ManagedUserPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr | None = None
+    phone: str | None = Field(default=None, min_length=7, max_length=32)
+    password: str | None = Field(default=None, min_length=10, max_length=128, repr=False)
+    role: AccountRole | None = None
+    is_active: StrictBool | None = None
+    is_superadmin: StrictBool | None = None
+
+    @field_validator("phone")
+    @classmethod
+    def normalize_phone(cls, value: str | None) -> str | None:
+        return RegistrationRequest.validate_and_normalize_phone(value) if value is not None else None
+
+    @model_validator(mode="after")
+    def validate_fields(self):
+        if not self.model_fields_set or any(getattr(self, key) is None for key in self.model_fields_set):
+            raise ValueError("Provide at least one change and omit unchanged fields.")
+        return self

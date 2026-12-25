@@ -18,10 +18,16 @@ def test_roles_are_exactly_the_four_supported_roles():
     assert VALID_ROLES == {"admin", "dev", "moderator", "normal"}
 
 
-def test_admin_and_dev_can_write_and_manage_roles():
+def test_only_devs_and_superadmins_can_manage_users():
+    assert can_manage_application_roles("dev")
+    assert can_manage_application_roles("admin", True)
+    assert not can_manage_application_roles("admin")
+    assert not can_manage_application_roles("moderator", True)
+
+
+def test_admin_and_dev_can_write_products_and_stock():
     for role in ("admin", "dev"):
         assert can_write_products(role)
-        assert can_manage_application_roles(role)
         assert can_manage_stock(role)
         assert can_manage_merchants(role)
         assert database_write_tool_names(role) == {"create_product", "update_product"}

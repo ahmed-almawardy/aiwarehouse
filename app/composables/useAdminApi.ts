@@ -6,6 +6,11 @@ import { useAdminNotifications } from './useAdminNotifications'
 import { friendlyError } from '../utils/friendlyError'
 import type { PagesAnswer } from '../utils/browserImport'
 
+export type UserAccountInput = Pick<AdminUser, 'email' | 'role' | 'is_active' | 'is_superadmin'> & {
+  phone: string
+  password: string
+}
+
 export interface AdminCurrentUser {
   id: string
   email: string
@@ -544,6 +549,18 @@ export function useAdminApi() {
     return realtimeRequest<AdminUser[]>('users.list')
   }
 
+  function createUser(input: UserAccountInput) {
+    return realtimeRequest<AdminUser>('users.create', { ...input })
+  }
+
+  function editUser(userId: string, fields: Partial<UserAccountInput>) {
+    return realtimeRequest<AdminUser>('users.update', { ...fields, user_id: userId })
+  }
+
+  function deleteUser(userId: string) {
+    return realtimeRequest<{ id: string }>('users.delete', { user_id: userId })
+  }
+
   async function updateUserSuperadmin(userId: string, isSuperadmin: boolean): Promise<AdminUser> {
     return realtimeRequest<AdminUser>('users.update_superadmin', { user_id: userId, is_superadmin: isSuperadmin })
   }
@@ -862,5 +879,5 @@ export function useAdminApi() {
     }
   }
 
-  return { apiUrl, request, getMe, getUsers, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getDashboardSummary, getProducts, createProduct, createInventoryProduct, importProduct, importFromPages, importMedia, sendProductToWebsite, sendVariantsToWebsite, findProductIdentity, getProductCategories, createDetailOption, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, copyBatches, withdrawBatch, stockInVariant, planStockOutOrder, stockOutOrder, exportStockOutOrder, downloadBarcodeLabels, getWithdrawals, getReceipts, uploadProductImage, uploadProductBatchImage, uploadProductVideo, uploadProductBatchVideo, deleteProductImage, deleteProductMedia, getVariants, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
+  return { apiUrl, request, getMe, getUsers, createUser, editUser, deleteUser, updateUserSuperadmin, getUserForReview, updateUserAccess, getProductApproval, confirmProductApproval, declineProductApproval, getDashboard, getDashboardStockAnalytics, getDashboardSummary, getProducts, createProduct, createInventoryProduct, importProduct, importFromPages, importMedia, sendProductToWebsite, sendVariantsToWebsite, findProductIdentity, getProductCategories, createDetailOption, updateProduct, deleteProduct, getMerchants, createMerchant, updateMerchant, getProductInventory, getMerchantInventory, stockProduct, createProductProp, updateProductProp, copyBatches, withdrawBatch, stockInVariant, planStockOutOrder, stockOutOrder, exportStockOutOrder, downloadBarcodeLabels, getWithdrawals, getReceipts, uploadProductImage, uploadProductBatchImage, uploadProductVideo, uploadProductBatchVideo, deleteProductImage, deleteProductMedia, getVariants, imageDownloadUrl, barcodePreviewUrl, barcodeDownloadUrl, logout }
 }

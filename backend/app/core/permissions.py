@@ -40,8 +40,9 @@ def can_manage_merchants(role: str | None) -> bool:
     return can_manage_stock(role)
 
 
-def can_manage_application_roles(role: str | None) -> bool:
-    return normalize_role(role) in PRIVILEGED_ROLES
+def can_manage_application_roles(role: str | None, is_superadmin: bool = False) -> bool:
+    role = normalize_role(role)
+    return role == "dev" or (role == "admin" and is_superadmin is True)
 
 
 def can_edit_chat_messages(role: str | None) -> bool:

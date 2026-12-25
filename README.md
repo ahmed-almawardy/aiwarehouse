@@ -314,3 +314,27 @@ the photos are usually ready by the time Add product asks for them. Nothing is c
 - `@types/node` remains in `package.json` because it supplies TypeScript declarations for Node-compatible APIs used by Nuxt and its tooling; it does not mean the production server is run by Node.
 - The production Nuxt container now runs the Nitro output with Bun. FastAPI continues to run on Python.
 - Full Nuxt build and browser tests were not run in this environment because Bun and the project dependency tree are not installed here. Validate them on your project machine before deploying.
+
+## User management in v62
+
+Open **Users** at `/admin/users`. The directory remains visible to Admin and Dev accounts.
+A superadmin is an Admin with `is_superadmin` enabled. Only superadmins and Devs can add, edit
+or delete accounts. Only Devs can assign the Dev role or manage other Dev accounts.
+The controls block changes to your own account and preserve the last active superadmin.
+
+**Add user** requires a unique email, a unique phone number and a password of 10–128 characters.
+New managed accounts default to active standard users. Public registration still starts inactive.
+**Edit user** leaves the password unchanged when both password fields are blank. Changing a password,
+email or role, changing superadmin access, or deactivating an account ends its current session on all devices.
+
+**Delete user** permanently deletes the account and its dependent records after confirmation. This
+includes direct conversations, messages sent by the account and its product creation requests.
+To retain these records, edit the account and set its status to **Inactive**.
+
+Deploy the frontend and backend together. This change requires no additional database migration on v61.
+The WebSocket commands are `users.create`, `users.update` and `users.delete`. The corresponding HTTP
+routes are `POST /api/v1/admin/users`, `PATCH /api/v1/admin/users/{user_id}` and `DELETE /api/v1/admin/users/{user_id}`.
+The update accepts changed fields only. New and changed passwords are never returned in account views.
+
+Run `python -m pytest -q tests/test_user_management.py` from `backend/` with `TEST_DATABASE_URL` pointing
+to a disposable PostgreSQL database using the asyncpg driver. These tests use a separate temporary schema.

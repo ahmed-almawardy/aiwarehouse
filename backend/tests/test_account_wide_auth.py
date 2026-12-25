@@ -52,7 +52,7 @@ def test_login_reuses_existing_active_account_token(monkeypatch):
     monkeypatch.setattr(settings, "app_env", "development")
     monkeypatch.setattr(settings, "session_encryption_key", "")
     monkeypatch.setattr(settings, "jwt_secret", "local-test-secret-that-is-long-enough")
-    user = SimpleNamespace(id=uuid4())
+    user = SimpleNamespace(id=uuid4(), email="user@example.com", password_hash="verified")
 
     class FakeDb:
         def __init__(self):
@@ -88,7 +88,7 @@ def test_expired_account_session_is_replaced(monkeypatch):
     monkeypatch.setattr(settings, "app_env", "development")
     monkeypatch.setattr(settings, "session_encryption_key", "")
     monkeypatch.setattr(settings, "jwt_secret", "local-test-secret-that-is-long-enough")
-    user = SimpleNamespace(id=uuid4())
+    user = SimpleNamespace(id=uuid4(), email="user@example.com", password_hash="verified")
 
     class FakeDb:
         def __init__(self):

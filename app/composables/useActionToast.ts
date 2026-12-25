@@ -10,10 +10,13 @@ import { useAppPreferences } from './useAppPreferences'
 import { useAppToast } from './useAppToast'
 import { useCurrentUser } from './useCurrentUser'
 
-export type ActionKind = 'created' | 'updated' | 'deleted' | 'deletedMany' | 'stockIn' | 'withdrawn' | 'sentToWebsite' | 'sentManyToWebsite'
+export type ActionKind = 'accountCreated' | 'accountUpdated' | 'accountDeleted' | 'created' | 'updated' | 'deleted' | 'deletedMany' | 'stockIn' | 'withdrawn' | 'sentToWebsite' | 'sentManyToWebsite'
 
 /** Title key and audit-action key of each action. */
 const ACTIONS: Record<ActionKind, { title: string; audit: string }> = {
+  accountCreated: { title: 'accountCreated', audit: 'auditAccountCreated' },
+  accountUpdated: { title: 'accountUpdated', audit: 'auditAccountUpdated' },
+  accountDeleted: { title: 'accountDeleted', audit: 'auditAccountDeleted' },
   created: { title: 'invCreated', audit: 'auditCreated' },
   updated: { title: 'invUpdated', audit: 'auditUpdated' },
   deleted: { title: 'toastDeleted', audit: 'auditDeleted' },

@@ -47,7 +47,7 @@ import AppPreferencesControl from '../components/AppPreferencesControl.vue'
 import { useAppPreferences } from '../composables/useAppPreferences'
 import { useConfirm } from '../composables/useConfirm'
 import type { WebSocketRpcEvent } from '../utils/websocket-rpc'
-import { canUseAssistant, canViewDashboard, landingPathFor } from '../utils/access'
+import { canManageAccounts, canUseAssistant, canViewDashboard, landingPathFor } from '../utils/access'
 import { latinDigits } from '../utils/digits'
 import { clearUserDrafts, useAutosave } from '../composables/useAutosave'
 import { useCurrentUser } from '../composables/useCurrentUser'
@@ -123,7 +123,7 @@ const memoryError = ref('')
 const currentUser = ref<CurrentUser | null>(null)
 const sharedUser = useCurrentUser() // the dashboard's shared session state, cleared on sign-out
 const userRole = computed(() => currentUser.value?.role || 'normal')
-const canManageUsers = computed(() => ['admin', 'dev'].includes(userRole.value))
+const canManageUsers = computed(() => canManageAccounts(currentUser.value))
 const canAccessChatbot = computed(() => canUseAssistant(userRole.value))
 // Workspace shortcut: the dashboard, or the read-only catalog for roles without it.
 const workspacePath = computed(() => landingPathFor(userRole.value))
@@ -135,7 +135,8 @@ const customReportDate = ref('')
 const reportDateMax = computed(() => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date()))
 const databaseAccessSummary = computed(() => {
   if (userRole.value === 'normal') return t('readOnlyCatalogAccess')
-  if (['admin', 'dev'].includes(userRole.value)) return t('manageProductsAndRoles')
+  if (canManageUsers.value) return t('manageProductsAndRoles')
+  if (userRole.value === 'admin') return t('manageProductsOnly')
   return t('readOnlyProductsDashboard')
 })
 const rolePanelOpen = ref(false)
@@ -1372,12 +1373,12 @@ onMounted(async () => {
             </div>
             <select
               :value="account.role"
-              :disabled="roleSavingUserId === account.id"
+              :disabled="!!roleSavingUserId || !!superadminSavingUserId || account.id === currentUser?.id || account.is_superadmin || (account.role === 'dev' && userRole !== 'dev')"
               :aria-label="`Role for ${account.email}`"
               @change="changeUserRole(account, $event)"
             >
               <option value="admin">{{ t('admin') }}</option>
-              <option value="dev">{{ t('dev') }}</option>
+              <option v-if="userRole === 'dev' || account.role === 'dev'" value="dev">{{ t('dev') }}</option>
               <option value="moderator">{{ t('moderator') }}</option>
               <option value="normal">{{ t('normal') }}</option>
             </select>
@@ -1385,7 +1386,7 @@ onMounted(async () => {
               <input
                 type="checkbox"
                 :checked="account.is_superadmin"
-                :disabled="superadminSavingUserId === account.id"
+                :disabled="!!roleSavingUserId || !!superadminSavingUserId"
                 :aria-label="`Superadmin for ${account.email}`"
                 @change="changeUserSuperadmin(account, $event)"
               >

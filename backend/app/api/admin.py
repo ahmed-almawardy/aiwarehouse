@@ -11,7 +11,9 @@ from fastapi.responses import FileResponse, Response
 from sqlalchemy import and_, func, or_, select, update, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_current_user, require_admin_or_dev, require_roles, require_superadmin
+from app.api.dependencies import get_current_user, require_admin_or_dev, require_roles, require_superadmin, require_user_manager
+from app.schemas.user import ManagedUserCreate, ManagedUserPatch
+from app.services.user_management import change_account, create_account, user_view
 from app.core.config import settings
 from app.core.fast_json import dumps_text, json_response
 from app.core.origins import reject_cross_site_websocket
@@ -212,7 +214,7 @@ async def list_users(
     actor: User = Depends(require_roles("admin", "dev")),
 ):
     users = (await db.scalars(select(User).order_by(User.created_at.desc()))).all()
-    return [UserView(id=str(user.id), email=user.email, phone=user.phone, role=user.role, is_superadmin=bool(user.is_superadmin), is_active=bool(user.is_active), created_at=user.created_at) for user in users]
+    return [user_view(user) for user in users]
 
 
 @router.get("/users/{user_id}/review", response_model=UserView)
@@ -224,11 +226,38 @@ async def get_user_for_review(
     user = await db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
-    return UserView(
-        id=str(user.id), email=user.email, phone=user.phone, role=user.role,
-        is_superadmin=bool(user.is_superadmin), is_active=bool(user.is_active),
-        created_at=user.created_at,
-    )
+    if user.role == "dev":
+        raise HTTPException(403, "Dev accounts are excluded from registration review.")
+    return user_view(user)
+
+
+@router.post("/users", response_model=UserView, status_code=201)
+async def create_user(
+    payload: ManagedUserCreate,
+    db: AsyncSession = Depends(get_db),
+    actor: User = Depends(require_user_manager),
+):
+    return await create_account(db, actor, payload)
+
+
+@router.patch("/users/{user_id}", response_model=UserView)
+async def edit_user(
+    user_id: UUID,
+    payload: ManagedUserPatch,
+    db: AsyncSession = Depends(get_db),
+    actor: User = Depends(require_user_manager),
+):
+    return await change_account(db, actor, user_id, payload)
+
+
+@router.delete("/users/{user_id}", status_code=204)
+async def delete_user(
+    user_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    actor: User = Depends(require_user_manager),
+):
+    await change_account(db, actor, user_id, None)
+    return Response(status_code=204)
 
 
 @router.patch("/users/{user_id}/access", response_model=UserView)
@@ -238,43 +267,7 @@ async def update_user_access(
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(require_superadmin),
 ):
-    # Serialize changes to the active superadmin set so concurrent requests
-    # cannot remove the final active superadmin.
-    active_superadmins = (await db.scalars(
-        select(User).where(
-            User.role == "admin", User.is_superadmin.is_(True), User.is_active.is_(True)
-        ).order_by(User.id).with_for_update()
-    )).all()
-    target = await db.scalar(select(User).where(User.id == user_id).with_for_update())
-    if target is None:
-        raise HTTPException(status_code=404, detail="User not found")
-    if target.id == actor.id and (not payload.is_active or payload.role != "admin" or not payload.is_superadmin):
-        raise HTTPException(status_code=409, detail="You cannot deactivate or remove your own superadmin access.")
-    if payload.is_superadmin and payload.role != "admin":
-        raise HTTPException(status_code=422, detail="Only users with the Admin role can be superadmins.")
-
-    desired_superadmin = bool(payload.is_superadmin) if payload.role == "admin" else False
-    loses_active_superadmin = (
-        bool(target.is_active) and target.role == "admin" and bool(target.is_superadmin)
-        and not (payload.is_active and payload.role == "admin" and desired_superadmin)
-    )
-    if loses_active_superadmin and len(active_superadmins) <= 1:
-        raise HTTPException(status_code=409, detail="At least one active superadmin account must remain configured.")
-
-    target.role = payload.role
-    target.is_active = payload.is_active
-    target.is_superadmin = desired_superadmin
-    if not target.is_active:
-        account_session = await db.get(AccountSession, target.id, with_for_update=True)
-        if account_session and account_session.revoked_at is None:
-            account_session.revoked_at = datetime.now(timezone.utc)
-    await db.commit()
-    await db.refresh(target)
-    return UserView(
-        id=str(target.id), email=target.email, phone=target.phone, role=target.role,
-        is_superadmin=bool(target.is_superadmin), is_active=bool(target.is_active),
-        created_at=target.created_at,
-    )
+    return await change_account(db, actor, user_id, ManagedUserPatch(**payload.model_dump()))
 
 
 @router.patch("/users/{user_id}/role", response_model=UserView)
@@ -282,38 +275,9 @@ async def update_user_role(
     user_id: UUID,
     payload: UserRoleUpdate,
     db: AsyncSession = Depends(get_db),
-    actor: User = Depends(require_admin_or_dev),
+    actor: User = Depends(require_user_manager),
 ):
-    # Lock privileged accounts in a stable order before checking the last-admin
-    # invariant. This prevents two concurrent role changes from demoting the
-    # final Admin/Dev accounts at the same time.
-    privileged_users = (await db.scalars(
-        select(User)
-        .where(User.role.in_(["admin", "dev"]))
-        .order_by(User.id)
-        .with_for_update()
-    )).all()
-
-    user = await db.scalar(
-        select(User).where(User.id == user_id).with_for_update()
-    )
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    if user.is_superadmin and payload.role != "admin":
-        raise HTTPException(status_code=409, detail="A superadmin account must remain an Admin until its superadmin flag is removed.")
-
-    if user.role in {"admin", "dev"} and payload.role not in {"admin", "dev"}:
-        if len(privileged_users) <= 1:
-            raise HTTPException(
-                status_code=409,
-                detail="At least one Admin or Dev account must remain in the system.",
-            )
-
-    user.role = payload.role
-    await db.commit()
-    await db.refresh(user)
-    return UserView(id=str(user.id), email=user.email, phone=user.phone, role=user.role, is_superadmin=bool(user.is_superadmin), is_active=bool(user.is_active), created_at=user.created_at)
+    return await change_account(db, actor, user_id, ManagedUserPatch(role=payload.role))
 
 
 @router.patch("/users/{user_id}/superadmin", response_model=UserView)
@@ -323,23 +287,7 @@ async def update_user_superadmin(
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(require_roles("dev")),
 ):
-    # Lock the active superadmin set in a stable order so concurrent changes
-    # cannot demote the final two superadmins at the same time.
-    active_superadmins = (await db.scalars(
-        select(User).where(User.role == "admin", User.is_superadmin.is_(True), User.is_active.is_(True))
-        .order_by(User.id).with_for_update()
-    )).all()
-    user = await db.scalar(select(User).where(User.id == user_id).with_for_update())
-    if user is None:
-        raise HTTPException(status_code=404, detail="User not found")
-    if payload.is_superadmin and user.role != "admin":
-        raise HTTPException(status_code=422, detail="Only users with the Admin role can be superadmins.")
-    if user.is_superadmin and not payload.is_superadmin and len(active_superadmins) <= 1:
-        raise HTTPException(status_code=409, detail="At least one superadmin account must remain configured.")
-    user.is_superadmin = payload.is_superadmin
-    await db.commit()
-    await db.refresh(user)
-    return UserView(id=str(user.id), email=user.email, phone=user.phone, role=user.role, is_superadmin=bool(user.is_superadmin), is_active=bool(user.is_active), created_at=user.created_at)
+    return await change_account(db, actor, user_id, ManagedUserPatch(is_superadmin=payload.is_superadmin))
 
 
 @router.get("/dashboard")
@@ -1136,6 +1084,20 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                             merchant_id, limit=max(1, min(int(payload.get("limit", 50)), 200)),
                             offset=max(0, int(payload.get("offset", 0))), db=db, actor=actor,
                         )
+                    elif command_type in {"users.create", "users.update", "users.delete"}:
+                        await require_user_manager(actor)
+                        fields = {k: v for k, v in payload.items() if k not in {"type", "command_id"}}
+                        if command_type == "users.create":
+                            result = await create_user(ManagedUserCreate.model_validate(fields), db=db, actor=actor)
+                        else:
+                            target_id = UUID(str(fields.pop("user_id", "")))
+                            if command_type == "users.update":
+                                result = await edit_user(target_id, ManagedUserPatch.model_validate(fields), db=db, actor=actor)
+                            else:
+                                if fields:
+                                    raise HTTPException(422, "Unexpected delete fields.")
+                                await delete_user(target_id, db=db, actor=actor)
+                                result = {"id": str(target_id)}
                     elif command_type == "users.get_for_review":
                         require_admin_superadmin()
                         user_id_value = UUID(str(payload.get("user_id", "")))
@@ -1146,7 +1108,7 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                         model = UserAccessUpdate.model_validate({key: value for key, value in payload.items() if key not in {"type", "command_id", "user_id"}})
                         result = await update_user_access(user_id_value, model, db=db, actor=actor)
                     elif command_type == "users.update_role":
-                        require_admin_dev()
+                        await require_user_manager(actor)
                         from app.schemas import UserRoleUpdate
                         user_id_value = UUID(str(payload.get("user_id", "")))
                         model = UserRoleUpdate.model_validate({"role": payload.get("role")})
@@ -1266,7 +1228,11 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
             else:
                 await send_command_error(command_id, str(exc.detail), status=exc.status_code)
         except (ValueError, TypeError) as exc:
-            await send_command_error(command_id, f"Invalid command payload: {exc}", status=422)
+            # Pydantic includes rejected inputs in exception strings, including passwords.
+            if command_type.startswith("users."):
+                await send_command_error(command_id, "Invalid account details.", status=422)
+            else:
+                await send_command_error(command_id, f"Invalid command payload: {exc}", status=422)
         except Exception:
             logger.exception("Realtime WebSocket command failed: %s", command_type)
             await send_command_error(command_id, "The realtime command could not be completed", status=500)
