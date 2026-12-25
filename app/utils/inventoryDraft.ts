@@ -100,7 +100,7 @@ export const categoryPayload = (product: Pick<ProductFields, 'category' | 'categ
   product.categoryId ? { category_id: product.categoryId } : { category: categoryOf(product) }
 export type DescriptionField = 'descriptionAr' | 'descriptionEn'
 export interface Draft { product: ProductFields; variants: Variant[]; active: 'product' | number; nextKey: number }
-export type FieldErrors = Record<string, string>
+export type DraftErrors = Record<string, string>
 /** The product tab, or a variant (by its key). */
 export type Scope = 'product' | number
 
@@ -245,8 +245,8 @@ export function skuProblem(draft: Draft, pending: PendingSku, merchantKnown: boo
   return ''
 }
 
-export function productErrors(product: ProductFields): FieldErrors {
-  const errors: FieldErrors = {}
+export function productErrors(product: ProductFields): DraftErrors {
+  const errors: DraftErrors = {}
   Object.assign(errors, dimensionErrors(product))
   const unfinished = attributesError(product.attributes)
   if (unfinished) errors.attributes = unfinished
@@ -259,8 +259,8 @@ export function productErrors(product: ProductFields): FieldErrors {
   return errors
 }
 
-export function variantErrors(variant: Variant): FieldErrors {
-  const errors: FieldErrors = {}
+export function variantErrors(variant: Variant): DraftErrors {
+  const errors: DraftErrors = {}
   const price = variant.price.trim()
   const quantity = Number(variant.quantity)
   if (!variant.skus.length) errors.skus = 'invSkusRequired'

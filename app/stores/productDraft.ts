@@ -16,7 +16,7 @@ import {
   MAX_PHOTOS, MAX_VARIANTS, MAX_VIDEOS, categoryPayload, detailsPayload, productDetails, cloneDraft, createPayload, emptyPending, fieldValue, initialDraft, isDraft, markCreated, mediaFiles,
   newVariant, normalizeSku, photoProblem, placeServerErrors, productErrors, savedMedia, setProductDescription, skuProblem, variantChanges,
   optionalText, variantErrors, variantPayload, variantValues, videoProblem,
-  type DescriptionField, type Draft, type FieldErrors, type MediaKind, type MediaOwner, type SaveProblem, type SavedMedia, type Scope,
+  type DescriptionField, type Draft, type DraftErrors, type MediaKind, type MediaOwner, type SaveProblem, type SavedMedia, type Scope,
   type SkuRow, type Variant,
 } from '~/utils/inventoryDraft'
 import { newNames, refuseAttributes } from '~/utils/features'
@@ -74,7 +74,7 @@ export const useProductDraftStore = defineStore('productDraft', () => {
     draft.active === 'product' ? null : draft.variants.find(v => v.key === draft.active) ?? null)
   const errors = computed(() => ({
     product: productErrors(draft.product),
-    variants: Object.fromEntries(draft.variants.map(v => [v.key, variantErrors(v)])) as Record<number, FieldErrors>,
+    variants: Object.fromEntries(draft.variants.map(v => [v.key, variantErrors(v)])) as Record<number, DraftErrors>,
   }))
   const productComplete = computed(() => Object.keys(errors.value.product).length === 0)
   const isComplete = (v: Variant) => Object.keys(errors.value.variants[v.key] ?? {}).length === 0
