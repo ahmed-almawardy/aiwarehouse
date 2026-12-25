@@ -48,7 +48,7 @@ async def world():
         jumia = Merchant(id=uuid4(), name="Jumia", slug="jumia", merchant_type="marketplace")
         closed = Merchant(id=uuid4(), name="Closed Shop", slug="closed", merchant_type="dealer", is_active=False)
         product = Product(id=uuid4(), name="Galaxy S26", status="in_stock")
-        other = Product(id=uuid4(), name="Pixel 11", status="in_stock")
+        other = Product(id=uuid4(), name="Pixel 11", name_ar="بكسل 11", status="in_stock")
         db.add_all([noon, jumia, closed, product, other])
         await db.flush()
         white = ProductProp(id=uuid4(), product_id=product.id, price=Decimal("100"), quantity=10, color_name="White",
@@ -148,12 +148,14 @@ async def test_withdrawal_list_filters_and_totals_per_currency(world):
         everything = await list_withdrawals(db)
         noon_only = await list_withdrawals(db, merchant_id=world["noon"].id)
         searched = await list_withdrawals(db, search="pixel")
+        in_arabic = await list_withdrawals(db, search="بكسل")
         paged = await list_withdrawals(db, limit=2)
     assert everything["total"] == 3 and [i["product_name"] for i in everything["items"]] == ["Pixel 11", "Galaxy S26", "Galaxy S26"]
     assert everything["totals"] == [{"currency": "EGP", "quantity": 7, "amount": "550.00"},
                                     {"currency": "USD", "quantity": 1, "amount": "110.00"}]
     assert noon_only["total"] == 2 and {i["merchant_name"] for i in noon_only["items"]} == {"Noon"}
     assert searched["total"] == 1 and searched["items"][0]["note"] == "urgent"
+    assert in_arabic["items"] == searched["items"]
     assert paged["has_more"] is True and len(paged["items"]) == 2
 
 

@@ -8,7 +8,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
-import { LIVE, signIn, skipUnlessLive } from './helpers/live'
+import { LIVE, searchFor, signIn, skipUnlessLive } from './helpers/live'
 
 skipUnlessLive()
 test.describe.configure({ mode: 'serial' })
@@ -91,10 +91,11 @@ test('a whole store is imported through the browser, checked, fixed and saved fo
   await store.getByRole('textbox', { name: 'Store link 1' }).fill('https://www.amazon.eg/dp/B0H8QVNW89')
   await store.getByRole('combobox').fill(DEALER)
   await expect(store.getByText(`"${DEALER}" is new: a dealer with this name will be created.`)).toBeVisible()
-  // A product's link is not a store page: said under it in red, and Start waits.
+  // A product's link is not a store page: said under it in red, and Start does not start.
   await expect(store.getByText(/This is not an Amazon or Noon store page/)).toBeVisible()
   await expect(store.getByRole('textbox', { name: 'Store link 1' })).toHaveAttribute('aria-invalid', 'true')
-  await expect(store.getByRole('button', { name: 'Start import' })).toBeDisabled()
+  await store.getByRole('button', { name: 'Start import' }).click()
+  await expect(store.getByRole('textbox', { name: 'Store link 1' })).toBeFocused()
   await store.getByRole('textbox', { name: 'Store link 1' }).fill(STORE)
   await page.screenshot({ path: test.info().outputPath('add-store-en.png') })
   await store.getByRole('button', { name: 'Start import' }).click()
@@ -198,6 +199,10 @@ test('a whole store is imported through the browser, checked, fixed and saved fo
   await page.goBack()
   await expect(page.locator('.dd-product', { hasText: TITLE })).toBeVisible()
   await expect(page.locator('.dd-product', { hasText: TITLE }).locator('.import-badge')).toHaveCount(0)
+  // The same from the list under the search bar.
+  await page.locator('.suggest input').fill(TITLE)
+  await page.getByRole('listbox').getByRole('option', { name: TITLE }).locator('.option-photo img').click()
+  await expect(page.locator('#variants-panel h2')).toHaveText(TITLE)
 
   // Dealers: the new dealer is listed under Merchants.
   await page.goto('/admin/merchants/dealers')
@@ -205,9 +210,9 @@ test('a whole store is imported through the browser, checked, fixed and saved fo
 
   // Products › Reports & tools › Send to website: every ticked variant, with its product.
   await page.goto('/admin/products')
-  await page.getByRole('searchbox').fill(TITLE)
-  await expect(page.getByText('Showing 1–2 of 2')).toBeVisible() // the search is in: until then its rows are the newest of the whole list
-  const rows = page.locator('.wd-row', { hasText: TITLE })
+  await searchFor(page.getByLabel('Search by product, colour, SKU or barcode'), TITLE)
+  await expect(page.getByText('Showing 1–1 of 1 products')).toBeVisible() // the search is in: until then its rows are the newest of the whole list
+  const rows = page.locator('.vr-group', { hasText: TITLE }).locator('.wd-row')
   await expect(rows).toHaveCount(2)
   for (const row of await rows.all()) await row.locator('.vr-check').check()
   await page.getByRole('button', { name: /Reports & tools/ }).click()

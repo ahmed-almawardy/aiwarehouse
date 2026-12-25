@@ -27,7 +27,7 @@ NEW = {"email": "New@example.com", "password": PASSWORD, "phone": "+20 (100) 123
 
 
 @pytest.mark.parametrize("fields", [
-    {}, {"email": "bad"}, {"phone": "123"}, {"password": "short"}, {"role": "unknown"},
+    {}, {"email": "bad"}, {"phone": "123"}, {"phone": "01012345678"}, {"phone": "+966512345678"}, {"password": "short"}, {"role": "unknown"},
     {"is_active": "false"}, {"password_hash": "unsafe"}, {"is_superadmin": None}, {"email": None},
 ])
 def test_reject_invalid_patch(fields):
@@ -104,11 +104,11 @@ async def test_account_lifecycle(accounts, manager):
             stored = await db.get(User, uid)
             assert stored.password_hash != PASSWORD and await verify_password_async(PASSWORD, stored.password_hash)
         await sign_in(member, view["email"])
-        for collision in ({"email": "NEW@example.com", "phone": "12345678"}, {"email": "else@example.com"}):
+        for collision in ({"email": "NEW@example.com", "phone": "+201112345678"}, {"email": "else@example.com"}):
             assert (await api.post(USERS, json={**NEW, **collision})).status_code == 409
         assert (await api.patch(path, json={"email": users["admin"].email, "role": "admin"})).status_code == 409
         assert (await member.get(ME)).json()["role"] == "normal"
-        assert (await api.patch(path, json={"phone": "011-555-7777"})).json()["phone"] == "0115557777"
+        assert (await api.patch(path, json={"phone": "+2 011-5557-7770"})).json()["phone"] == "+201155577770"
         assert (await member.get(ME)).status_code == 200
         async with factory() as db:
             before_reset = await db.get(User, uid)
@@ -185,3 +185,22 @@ async def test_sign_up_knows_the_same_mobile_saved_without_the_fixed_plus_two(ac
         assert (await api.post("/api/v1/auth/register", json={**body, "phone": "01001234568"})).status_code == 422  # never without it
         created = await api.post("/api/v1/auth/register", json={**body, "phone": "+201001234568"})
         assert created.status_code == 201 and created.json()["phone"] == "+201001234568"
+
+
+@pytest.mark.parametrize("saved", ["+201001234567", "201001234567", "01001234567", "00201001234567"])
+async def test_the_users_page_knows_the_same_mobile_saved_without_the_fixed_plus_two(accounts, saved):
+    client, _users, factory = accounts
+    async with factory() as db:
+        earlier = User(email="earlier@example.com", phone=saved, password_hash="x", role="normal", is_active=True)
+        db.add(earlier)
+        await db.commit()
+    async with client() as api:
+        assert (await api.post(LOGIN, json={"email": "owner@example.com", "password": PASSWORD})).status_code == 200
+        assert (await api.post(USERS, json=NEW)).status_code == 409
+        other = await api.post(USERS, json={**NEW, "phone": "+201001234568"})
+        assert other.status_code == 201
+        assert (await api.patch(f"{USERS}/{other.json()['id']}", json={"phone": "+201001234567"})).status_code == 409
+        # Changing something else keeps an older number as it is; the account itself may get its own number with +2.
+        kept = await api.patch(f"{USERS}/{earlier.id}", json={"role": "moderator"})
+        assert kept.status_code == 200 and kept.json()["phone"] == saved
+        assert (await api.patch(f"{USERS}/{earlier.id}", json={"phone": "+201001234567"})).json()["phone"] == "+201001234567"

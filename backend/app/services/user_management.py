@@ -40,6 +40,14 @@ async def lock_managers(db: AsyncSession, actor: User) -> list[User]:
     return managers
 
 
+async def check_phone(db: AsyncSession, phone: str | None, user_id: UUID | None = None) -> None:
+    """409 when another account has this mobile (+2010…), also as it was saved before the fixed +2: 010…, 2010… or 002010…."""
+    if phone and await db.scalar(select(User.id).where(
+        User.id != user_id if user_id else True, User.phone.in_([phone, phone[1:], phone[2:], f"00{phone[1:]}"]),
+    ).limit(1)):
+        raise HTTPException(409, "An account with this phone number already exists")
+
+
 async def commit_change(db: AsyncSession, user: User, *, deleting: bool = False) -> None:
     email, phone, user_id = user.email, user.phone, user.id
     try:
@@ -65,6 +73,7 @@ async def create_account(db: AsyncSession, actor: User, data: ManagedUserCreate)
     password_hash = await hash_password_async(data.password)
     await lock_managers(db, actor)
     check_manager(actor, data.role)
+    await check_phone(db, data.phone)
     user = User(
         email=str(data.email).lower(), phone=data.phone, password_hash=password_hash,
         role=data.role, is_active=data.is_active, is_superadmin=data.is_superadmin,
@@ -113,6 +122,7 @@ async def change_account(
         await commit_change(db, target, deleting=True)
         return previous
 
+    await check_phone(db, changes.get("phone"), target.id)
     revoke = new_hash is not None or not active or any(
         field in changes and changes[field] != getattr(target, field)
         for field in ("email", "role", "is_superadmin")

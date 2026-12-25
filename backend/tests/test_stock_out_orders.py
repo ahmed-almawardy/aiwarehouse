@@ -5,10 +5,15 @@ Needs PostgreSQL (``TEST_DATABASE_URL``).
 """
 import io
 from urllib.parse import unquote
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+import zxingcpp
 from openpyxl import load_workbook
+from PIL import Image
+from sqlalchemy import delete, select
 
+from app.models.entities import ProductBarcode
+from app.services.stock_out_orders import order_pdf, order_xlsx
 from tests.test_add_inventory import _jpeg, _payload, _post, _variant, needs_db, world  # noqa: F401  (fixture)
 from tests.test_stock_rows import _rows, _stock_in
 
@@ -90,13 +95,18 @@ async def test_the_order_exports_as_excel_and_pdf_named_after_the_product(world)
     rows = [row for row in book.iter_rows(values_only=True)]
     assert rows[0][0] == "تحرير الطلبية (للصرف)"
     header = next(row for row in rows if row and row[0] == "#")
-    assert list(header) == ["#", "الصورة", "المنتج", "النوع", "كود التاجر", "FN SKU", "الكمية", "تاريخ الاستلام"]  # no prices
-    table = [row for row in rows if row and row[6] in (3, 2) and row[0] != "#"]
-    assert [row[6] for row in table] == [3, 2] and table[0][2] == "جالاكسي S26" and table[1][3] == "(تكملة)"
+    assert list(header) == ["#", "الصورة", "المنتج", "النوع", "الباركود", "كود التاجر", "FN SKU", "الكمية", "تاريخ الاستلام"]  # no prices
+    table = [row for row in rows if row and row[7] in (3, 2) and row[0] != "#"]
+    assert [row[7] for row in table] == [3, 2] and table[0][2] == "جالاكسي S26" and table[1][3] == "(تكملة)"
     assert not any(isinstance(cell, float) for row in rows for cell in row)  # no unit price or total anywhere
-    assert rows[-3][6] == 5 or any(row and row[2] == "الإجمالي" and row[6] == 5 for row in rows)  # the total quantity
-    # The variant's photo, once (not on the split's second row), small: at most 56 px.
-    assert len(book._images) == 1 and max(book._images[0].width, book._images[0].height) <= 56
+    assert rows[-3][7] == 5 or any(row and row[2] == "الإجمالي" and row[7] == 5 for row in rows)  # the total quantity
+    # The variant's photo and its barcode, once each (not on the split's second row); the photo is small: at most 56 px.
+    photo, bars = book._images
+    assert max(photo.width, photo.height) <= 56
+    async with world.factory() as db:
+        value = await db.scalar(select(ProductBarcode.value).where(ProductBarcode.product_prop_id == UUID(first)))
+    assert [row[4] for row in table] == [value, None]
+    assert [code.text for code in zxingcpp.read_barcodes(Image.open(io.BytesIO(bars._data())).convert("RGB"))] == [value]  # it scans
     assert any(row and row[0] and "الأقدم" in str(row[0]) for row in rows)  # the split is explained
     pdf = await world.client.post(f"/api/v1/products/{product_id}/stock-out-order/export",
                                   params={"format": "pdf", "lang": "en"}, json=body)
@@ -129,7 +139,7 @@ async def test_variants_of_several_products_make_one_order_and_one_stock_out(wor
     assert unquote(sheet.headers["content-disposition"].split("''")[-1]).startswith("Stock-out order ")
     rows = [row for row in load_workbook(io.BytesIO(sheet.content)).active.iter_rows(values_only=True)]
     assert ("Products: 2",) == rows[1][:1]
-    assert [(row[2], row[5], row[6]) for row in rows if row and row[0] in (1, 2)] == [(f"Order {tag}", "—", 2), (f"Other {tag}", f"X00{tag}", 4)]
+    assert [(row[2], row[6], row[7]) for row in rows if row and row[0] in (1, 2)] == [(f"Order {tag}", "—", 2), (f"Other {tag}", f"X00{tag}", 4)]
     pdf = await world.client.post("/api/v1/stock-out-orders/export", params={"format": "pdf", "lang": "ar"}, json=body)
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
 
@@ -205,3 +215,29 @@ async def test_the_products_page_gives_reports_and_tools_what_they_need(world):
     rows = {row["id"]: row for row in (await world.client.get("/api/v1/admin/variants", params={"search": f"Order {tag}"})).json()["items"]}
     assert (rows[first]["quantity"], rows[first]["unassigned_quantity"]) == (2, 2)
     assert [entry["sku"] for entry in rows[first]["merchant_skus"]] == [f"ORD-A-{tag}"]
+
+
+@needs_db
+async def test_an_exported_variant_from_before_barcodes_is_given_one_and_keeps_it(world):
+    _product_id, (first, _second), _tag = await _product(world)
+    async with world.factory() as db:
+        await db.execute(delete(ProductBarcode).where(ProductBarcode.product_prop_id == UUID(first)))
+        await db.commit()
+    written = []
+    for _again in range(2):
+        sheet = await world.client.post("/api/v1/stock-out-orders/export", params={"format": "xlsx", "lang": "en"},
+                                        json={"items": [{"product_prop_id": first, "quantity": 1}]})
+        assert sheet.status_code == 200, sheet.text
+        written.append(next(row[4] for row in load_workbook(io.BytesIO(sheet.content)).active.iter_rows(values_only=True) if row[0] == 1))
+    async with world.factory() as db:
+        assert written == [await db.scalar(select(ProductBarcode.value).where(ProductBarcode.product_prop_id == UUID(first)))] * 2
+
+
+def test_a_barcode_code_128_cannot_hold_is_written_not_drawn_wrong():
+    part = {"received_at": None, "quantity": 1}
+    line = {"product_name": "Old", "product_name_ar": "منتج باسم عربي طويل بيلف على أكتر من سطر في الملف", "variant": "Red", "sku": None,
+            "photo_path": None, "barcode": "كود-٩", "quantity": 1, "parts": [part], "split": False}
+    plan = {"product_name": None, "product_count": 1, "merchant_name": None, "lines": [line]}
+    book = load_workbook(io.BytesIO(order_xlsx(plan, "ar"))).active
+    assert book._images == [] and any(row[4] == "كود-٩" for row in book.iter_rows(values_only=True))
+    assert order_pdf(plan, "ar").startswith(b"%PDF")

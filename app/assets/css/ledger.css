@@ -1,6 +1,7 @@
 /* Ledger pages (Withdrawals, Received from merchants): toolbar, currency totals, table rows, pager.
    Each page imports it as a scoped stylesheet and sets its own `.wd-grid` columns. */
 .wd-toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; }
+.wd-search-list { flex: 1; }
 .wd-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; height: 42px; padding-inline: 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--input-bg); color: var(--muted); }
 .wd-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; box-shadow: none !important; }
 .wd-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
@@ -56,6 +57,7 @@ html[dir="rtl"] .flip-rtl { transform: scaleX(-1); }
 }
 @media (max-width: 620px) {
   .wd-toolbar { flex-wrap: wrap; }
+  .wd-search-list { flex-basis: 100%; } /* the search and its list take the whole width, the rest goes under them */
   .wd-select { flex: 1; }
   .wd-grid { grid-template-columns: 1fr; }
 }

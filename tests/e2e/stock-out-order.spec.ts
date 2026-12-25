@@ -6,7 +6,7 @@
  */
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
-import { LIVE, signIn, skipUnlessLive } from './helpers/live'
+import { LIVE, searchFor, signIn, skipUnlessLive } from './helpers/live'
 
 test.describe.configure({ mode: 'serial' })
 skipUnlessLive()
@@ -52,12 +52,12 @@ async function createProducts(page: Page) {
 
 async function search(page: Page, lang: 'en' | 'ar') {
   await page.goto('/admin/productInventory')
-  await page.getByLabel(SEARCH[lang]).fill(name)
+  await searchFor(page.getByLabel(SEARCH[lang]), name)
 }
 /** The Products page (one row per variant), searched for both test products. */
 async function variants(page: Page, lang: 'en' | 'ar') {
   await page.goto('/admin/products')
-  await page.getByLabel(VARIANT_SEARCH[lang]).fill(name)
+  await searchFor(page.getByLabel(VARIANT_SEARCH[lang]), name)
   await expect(page.locator('.wd-row')).toHaveCount(3)
 }
 const tickBox = (page: Page, label: string) => page.getByRole('checkbox', { name: `Select this variant: ${label}`, exact: true })
@@ -150,6 +150,7 @@ test('variants of two products make one order: oldest stock first, files without
     expect(download.suggestedFilename()).toMatch(new RegExp(`^Stock-out order \\d{4}-\\d{2}-\\d{2}\\.${extension}$`))
     const bytes = await readFile((await download.path())!)
     expect(bytes.subarray(0, 4).toString('latin1')).toBe(extension === 'pdf' ? '%PDF' : 'PK\u0003\u0004')
+    if (extension === 'xlsx') expect(bytes.toString('latin1').match(/xl\/media\/image\d+\.png/g)?.length).toBeGreaterThanOrEqual(6) // a photo and a barcode each
   }
 
   // Stock out needs the merchant; then every product's units come off the stock in one go, and the selection is cleared.

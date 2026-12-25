@@ -4,7 +4,9 @@ import { Languages, LockKeyhole, Mail, ShieldCheck } from '@lucide/vue'
 import { useAppPreferences } from '../composables/useAppPreferences'
 import { useCurrentUser } from '../composables/useCurrentUser'
 import { useEarlyTyping } from '../composables/useEarlyTyping'
-import { friendlyError } from '../utils/friendlyError'
+import { useFieldErrors } from '../composables/useFieldErrors'
+import { emailProblem } from '../utils/accountRules'
+import { fetchError } from '../utils/friendlyError'
 
 useSeoMeta({ title: 'Sign in — AI Warehouse', description: 'Sign in to your AI Warehouse workspace.' })
 const config = useRuntimeConfig()
@@ -16,7 +18,12 @@ const email = ref('')
 const password = ref('')
 useEarlyTyping({ email, password })
 const busy = ref(false)
-const error = ref('')
+const ready = ref(false) // until the page's scripts run, the browser itself would send the form and empty it
+onMounted(() => { ready.value = true })
+const errors = useFieldErrors(() => ({
+  email: [email.value, t(emailProblem(email.value))],
+  password: [password.value, t(password.value ? '' : 'invRequired')],
+}))
 const logoutRetryPending = ref(false)
 
 onMounted(async () => {
@@ -26,7 +33,7 @@ onMounted(async () => {
     await $fetch(`${apiBase}/api/v1/auth/logout`, { method: 'POST', credentials: 'include' })
     await navigateTo('/login', { replace: true })
   } catch {
-    error.value = t('logoutUnconfirmed')
+    errors.fail(t('logoutUnconfirmed'))
   } finally {
     logoutRetryPending.value = false
   }
@@ -34,8 +41,8 @@ onMounted(async () => {
 
 async function submit() {
   if (busy.value || logoutRetryPending.value || route.query.logout_pending === '1') return
+  if (!errors.check()) return
   busy.value = true
-  error.value = ''
   try {
     await $fetch(`${apiBase}/api/v1/auth/login`, {
       method: 'POST',
@@ -46,9 +53,10 @@ async function submit() {
     currentUser.clear() // a new session: drafts and permissions follow the account that just signed in
     await navigateTo(next, { replace: true })
   } catch (cause: unknown) {
-    const value = cause as { statusCode?: number; data?: { detail?: unknown } }
-    error.value = value.statusCode ? friendlyError(value.statusCode, String(value.data?.detail ?? '')) : friendlyError(undefined, String(cause))
-    if (error.value === t('err_checkInput')) error.value = t('loginFailed')
+    const failure = fetchError(cause)
+    const refused = failure.message === t('srv_wrongLogin') || failure.status === 422 // which of the two is wrong is not said
+    if (refused) errors.fail(failure.status === 422 ? t('loginFailed') : failure.message, 'email', 'password')
+    else errors.fail(failure.message)
   } finally {
     busy.value = false
   }
@@ -64,13 +72,15 @@ async function submit() {
       </div>
       <h1>{{ t('loginTitle') }}</h1>
       <p class="intro">{{ t('loginIntro') }}</p>
-      <form class="login-form" @submit.prevent="submit">
+      <form class="login-form" novalidate @submit.prevent="submit" @focusout="errors.leave">
         <label for="email">{{ t('emailLabel') }}</label>
-        <div class="field"><Mail :size="18" /><input id="email" v-model="email" type="email" dir="ltr" autocomplete="username" placeholder="you@company.com" required /></div>
+        <div class="field" data-field-box><Mail :size="18" /><input id="email" v-model="email" v-bind="errors.field('email')" type="email" dir="ltr" autocomplete="username" placeholder="you@company.com" required /></div>
+        <FieldError :errors="errors" name="email" />
         <label for="password">{{ t('passwordLabel') }}</label>
-        <div class="field"><LockKeyhole :size="18" /><input id="password" v-model="password" type="password" dir="ltr" autocomplete="current-password" :placeholder="t('passwordPlaceholder')" required /></div>
-        <p v-if="error" class="error" role="alert">{{ error }}</p>
-        <button type="submit" :disabled="busy || logoutRetryPending || route.query.logout_pending === '1' || !email.trim() || !password">
+        <div class="field" data-field-box><LockKeyhole :size="18" /><input id="password" v-model="password" v-bind="errors.field('password')" type="password" dir="ltr" autocomplete="current-password" :placeholder="t('passwordPlaceholder')" required /></div>
+        <FieldError :errors="errors" name="password" />
+        <p v-if="errors.rest()" class="error" role="alert">{{ errors.rest() }}</p>
+        <button type="submit" :disabled="busy || !ready || logoutRetryPending || route.query.logout_pending === '1'">
           {{ logoutRetryPending ? t('signingOut') : busy ? t('signingIn') : t('signIn') }}
         </button>
       </form>

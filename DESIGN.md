@@ -69,6 +69,12 @@ Page-specific styles go in the component's `<style scoped>`.
 - **States:** every async view has a loading state, an empty state with a hint, and an error state (`role="alert"` with a retry button).
 - **Forms:** label above the field, inputs 40px tall, focus ring `0 0 0 4px` accent at 18%. Errors appear under the field in `--danger`.
   - A wrong field turns red: border, a light `--danger-soft` tint, red label and a red focus ring. The first wrong field gets the focus and scrolls into view.
+  - **Every form uses `useFieldErrors`** (Add product, the import preview and a new accounting template have their own, with the same look): `rules` says what
+    is wrong with each value, `v-bind="errors.field('email')"` marks the input and `<FieldError :errors="errors" name="email" />` writes it under it. A wrong value is said
+    when the field is left, everything wrong on save, and it goes by itself once the value is right. A field left empty is only said on save.
+  - The form has `novalidate` (the browser's own bubbles are in its language, not the page's), and the save button is never greyed out because a field
+    is empty or wrong: pressing it says what is missing.
+  - An input without a border of its own puts `data-field-box` on the box around it: the box turns red.
   - Server errors go under the input they are about (the API's `invalid_field` code, its `field` and `reason`, or the 422 `loc`). Anything else goes in the alert at the bottom.
   - A server error clears when its input changes.
   - A dialog whose fields are all valid closes at once and saves in the background, with a "Saving …" pill on the page. If the save fails, the dialog opens again with the data and the errors.
@@ -79,6 +85,13 @@ Page-specific styles go in the component's `<style scoped>`.
   - It saves the product exactly like **Add product** (dialog closes at once, saved in the background); the page then calls
     `POST /api/v1/products/{id}/send-to-website`, which stores a `product.sent_to_website` notification for every active Admin/Dev
     (the bell in `AdminShell`). That endpoint is where a real website publish call goes once one exists.
+- **Products page groups** (`pages/admin/products.vue`): a product's variants stay together. `grouped=true` of `GET /api/v1/admin/variants` makes
+  `limit`, `offset` and `total` count products, so a page never cuts one.
+  - Two variants or more hang under a heading: a stack of up to three of their photos (it fans out under the pointer), how many there are and
+    their colours, the price range of those in stock, the units, and a green / amber / red bar of how many are available. A single variant is one plain row.
+  - The variants are beads in their own colour on a thread from the heading to the last one (on cards the thread is the starting edge).
+  - The heading (or its button, `aria-expanded`) folds them; **Fold variants / Show variants** does it for every product and is auto-saved. Its box ticks them all.
+  - A product stands where the first of its variants would in the sorting; its variants follow the same order, or the order they were added in for "#".
 - **Products page columns** (the owner's catalogue sheet): م / #, الصورة, اسم المنتج, الباركود, النوع / التصنيف (with the subcategory
   under it), السعر, الكمية المتاحة, التوفر, حالة المخزون. A real `<table>` while the list is 900px wide or more, cards below that
   (a container query, so folding the menu counts).
@@ -111,7 +124,7 @@ Page-specific styles go in the component's `<style scoped>`.
     - Prices come from `POST /api/v1/stock-out-orders/plan`: each variant's oldest stock row first (`created_at`), at that
       row's price; when it is not enough the rest comes from the next row, and the dialog lists each part ("3 at 100, then
       2 at 120"). Units older than the stock rows are priced at the variant's price ("earlier stock").
-    - **Export** (PDF / Excel, in the page's language) lists #, photo, product, variant (colour · style · size), merchant SKU,
+    - **Export** (PDF / Excel, in the page's language) lists #, photo, product, variant (colour · style · size), its barcode (CODE-128, with the number under it), merchant SKU,
       FN SKU (the variant's, else the product's), quantity and received-on, and the total quantity: **no prices** (it is for
       packing). Named after the product, or "Stock-out order 2026-12-19" when the variants come from several. The photo is
       a small-medium thumbnail (13 mm in the PDF, 56 px in Excel) on a variant's first row only.
@@ -142,10 +155,12 @@ Page-specific styles go in the component's `<style scoped>`.
   Any group with a field error opens automatically, and stays open while the field is fixed. Status and photos stay outside the groups.
 - **Description text** is regular weight and small enough to read as body text: 14 px (Arabic 15 px, line height 1.9) in the
   catalogue and the edit window, 13 px in tables (Withdrawals, Received from merchants, Stock In / out).
-- **Category** (Add / Edit product, required): a list of the categories in use (`GET /api/v1/products/categories`) to choose
-  from, or a new one typed and added ("… is new. Add it as a category"). Stored on `products.category` (never blank: a database
-  check); a category typed in other letter case keeps the existing spelling. Products from before categories existed are
-  under **Other**, shown as **أخرى** in Arabic (typing either word means it). Shown next to "Product record" in a product's details.
+- **Category** (Add / Edit product, required): a table of its own, `categories` (one row for a name, whatever its capitals). Products and
+  subcategories keep its **`category_id`**; the database refuses a subcategory of another category (`fk_products_subcategory`).
+  - The form **searches by the name and saves the id** (`useProductDetails`, `categoryPayload`). A new name is added from the list
+    ("… is new. Add it as a category"), or by the API when it is only typed; every new category starts with a General subcategory.
+  - The API still answers with the name (`category`) beside `category_id`, and takes either (a store import only knows the name).
+  - "Other" (أخرى) has the same id in every database: the category of a product saved without one. Migration `20261228_0037`.
 - **Product Details** is optional on Add and Edit. Search by name or create a manufacturer. Subcategory appears directly after Category once a category is entered.
   The product stores their UUIDs. Changing category clears the subcategory. Each category has a General option
   that remains unselected by default. Finish Type is free text. Country of Origin searches English and Arabic names
@@ -372,6 +387,14 @@ Page-specific styles go in the component's `<style scoped>`.
   never grows taller than 75% of the screen (640px at most). **Product inventory** lets its content use the full width of the
   screen (`.admin-content-wide`) and gives the product's name column most of each row.
 - **Icons:** `@lucide/vue` only, at 14–18px. Use `class="rtl-flip"` on icons that point a direction (see §5).
+- **Photos in search:** whatever a search finds shows its photo when it has one. Lists of products and variants have their thumbnail; a
+  suggestion (`EntityAutocomplete`, `ProductLookup`) takes a `photo`, shown beside its name and in the field once chosen (`OptionPhoto`). Once one
+  item has a photo the others get a picture sign, so the names stay in line. The main search bars that find products (Products, Product
+  inventory, Stock in, Stock out, Received from merchants, Withdrawals, a dealer's products) have a small list under them while
+  someone types (`SearchSuggest`): the first six products the page itself found (it asks for nothing more), each with its photo, name and a
+  short detail. Choosing one searches for it (`fill`), and opens it on Stock in and Stock out; in Product inventory and a dealer's products it
+  opens the product. Arrows and Enter choose, Escape or leaving closes it, and a remembered search never opens it. So the page's own search
+  must find a product by the name the list shows, Arabic names too. A category's, subcategory's or manufacturer's is its newest product's.
 - **Shared building blocks:** `EntityAutocomplete` (its list closes when the input is left; an `id` or `aria-invalid` given to it goes on
   the input), `GroupTabs` (tabs inside a field group), `useRowFocus` (lists whose rows open and close in place), `HoverBarChart` (bar charts), `LazyDonutChart`, `AnimatedNumber` (KPI values),
   `v-reveal` (`utils/reveal.ts`), `ProductCatalogList` (the read-only catalogue; pages add actions through its slots).
@@ -532,7 +555,7 @@ Page-specific styles go in the component's `<style scoped>`.
 - **Products** is a view-only list for every role; Admin/Dev can also delete from it (tick, then **Delete**, after a confirmation).
   Every other product write (add, edit, restock, stock at a merchant) lives on
   **Product inventory** (`/admin/productInventory`, Admin/Dev; the old `/admin/addInventory` address redirects here).
-- Landing page: `/` redirects to `/admin/dashboard`, or to `/admin/products` for read-only roles. The product assistant is at `/assistant`.
+- Landing page: `/` redirects to `/admin/dashboard`, or to `/admin/products` for read-only roles. Read-only accounts have only that page: every other address leads there (`middleware/auth.global.ts`). The product assistant is at `/assistant`.
 
 ## 8. Text & translation
 

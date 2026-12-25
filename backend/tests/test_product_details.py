@@ -33,7 +33,7 @@ async def test_optional_details_and_category_scoping(world):
     other = await option(client, "Cases", "Tablets")
     assert sub["id"] != other["id"]
     catalog = (await client.get(f"{BASE}/categories")).json()
-    assert maker in catalog["manufacturers"] and sub in catalog["subcategories"]
+    assert {**maker, "photo_url": None} in catalog["manufacturers"] and {**sub, "photo_url": None} in catalog["subcategories"]
     fields = dict(manufacturer_id=maker["id"], subcategory_id=sub["id"], finish_type=" Matte ", country_of_origin="eg")
     created = await _post(world, _payload(_variant(world.noon.id, "CASE-1"), **fields))
     assert created.status_code == 201, created.text
@@ -49,7 +49,7 @@ async def test_optional_details_and_category_scoping(world):
         assert (await client.patch(url, json=invalid)).status_code == 422
     async with world.factory() as db:
         with pytest.raises(IntegrityError):
-            await db.execute(text("UPDATE products SET category='Tablets' WHERE id=:id"), {"id": product["id"]})
+            await db.execute(text("UPDATE products SET category_id=(SELECT id FROM categories WHERE name='Tablets') WHERE id=:id"), {"id": product["id"]})
         await db.rollback()
     moved = (await client.patch(url, json={"category": "Tablets"})).json()["product"]
     assert moved["subcategory_id"] is None and moved["subcategory_name"] is None

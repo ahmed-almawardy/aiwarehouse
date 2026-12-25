@@ -1,9 +1,9 @@
 /**
- * The Products page's columns: each one sorts the whole list (every page), the sorting survives a refresh, cards have the same
+ * The Products page: a product's variants together, under a heading that folds and ticks them all. Its columns: each one sorts the whole list (every page), the sorting survives a refresh, cards have the same
  * sorting, and the details windows read right to left in Arabic with every merchant's SKU.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { LIVE, signIn, skipUnlessLive } from './helpers/live'
+import { LIVE, searchFor, signIn, skipUnlessLive } from './helpers/live'
 
 test.describe.configure({ mode: 'serial' })
 skipUnlessLive()
@@ -49,7 +49,7 @@ test('every column sorts the whole list, and the sorting survives a refresh', as
   await signIn(page, LIVE.admin)
   await seed(page)
   await page.goto('/admin/products')
-  await page.getByLabel(SEARCH.en).fill(stamp)
+  await searchFor(page.getByLabel(SEARCH.en), stamp)
   await order(page, ['Birch', 'Apple', 'Cedar']) // newest first
   const header = (name: string) => page.getByRole('columnheader', { name, exact: true })
   await expect(page.getByRole('columnheader')).toHaveCount(10) // the tick box and the nine columns
@@ -82,7 +82,8 @@ test('every column sorts the whole list, and the sorting survives a refresh', as
   await settled()
   await header('Price').getByRole('button').click()
   await settled()
-  const prices = () => page.locator('td.vr-price').allTextContents().then(all => all.map(text => Number(text.replace(/[^\d.-]/g, ''))))
+  // A product stands where its dearest variant would; that one is the first under its heading.
+  const prices = () => page.locator('.vr-group').evaluateAll(all => all.map(group => Number(group.querySelector('.wd-row td.vr-price')!.textContent!.replace(/[^\d.-]/g, ''))))
   const first = await prices()
   expect(first).toEqual([...first].sort((a, b) => b - a))
   const next = page.getByRole('button', { name: 'Next page' })
@@ -91,6 +92,72 @@ test('every column sorts the whole list, and the sorting survives a refresh', as
     await expect(page.locator('td.vr-created').first()).toHaveText('26')
     expect((await prices())[0]!).toBeLessThanOrEqual(first.at(-1)!)
   }
+})
+
+test('a product’s variants stay together under a heading that folds, counts and ticks them', async ({ page }) => {
+  await signIn(page, LIVE.admin)
+  const merchants = (await (await page.request.get(`${API}/api/v1/admin/merchants`)).json()).items as Array<{ id: string; name: string }>
+  const seller = merchants.find(item => item.name === 'Noon')!.id
+  const form = new FormData()
+  const variants = [['Red', '#ff0000', '100.00', 20], ['Green', '#00aa00', '250.00', 2], ['Blue', '#0000ff', '180.00', 0]] as const
+  form.append('payload', JSON.stringify({
+    name: `Maple ${stamp}`, name_ar: `قيقب ${stamp}`, brand: 'E2E', category: 'Garden', description_ar: 'وصف', description_en: 'About',
+    variants: variants.map(([color, hex, price, quantity]) => ({ price, quantity, color_name: color, color_hex: hex, description_ar: 'وصف', description_en: 'About',
+      photo_count: 1, merchant_skus: [{ merchant_id: seller, sku: `M-${color}-${stamp}` }] })),
+  }))
+  for (const [color] of variants) form.append('variant_photos', new Blob([PNG], { type: 'image/png' }), `${color}.png`)
+  const created = await page.request.post(`${API}/api/v1/products/inventory`, { multipart: form })
+  expect(created.status(), await created.text()).toBe(201)
+
+  await page.goto('/admin/products')
+  await searchFor(page.getByLabel(SEARCH.en), stamp)
+  await expect(page.getByText('Showing 1–4 of 4 products')).toBeVisible()
+  const maple = page.locator('.vr-group', { hasText: `Maple ${stamp}` })
+  const heading = maple.getByRole('button', { name: `Maple ${stamp}`, exact: true })
+  await expect(page.locator('.vr-head')).toHaveCount(1) // a single variant is one plain row
+  await expect(maple.locator('.wd-row .vr-open')).toHaveText(['Red', 'Green', 'Blue']) // as they were added
+  await expect(maple.locator('.vr-bead').first()).toHaveCSS('background-color', 'rgb(255, 0, 0)')
+  const head = maple.locator('.vr-head')
+  await expect(head).toContainText('3 variants')
+  await expect(head.locator('.vr-price')).toHaveText(/^EGP\s100\.00 – EGP\s250\.00$/) // the one with none left has no price
+  await expect(head.locator('.vr-quantity')).toHaveText('22')
+  await expect(head.locator('.vr-levels small span')).toHaveText(['Available: 1', 'Limited quantity: 1', 'Unavailable: 1'])
+
+  // Sorted by price it stands where its dearest variant would, and its variants follow the same order.
+  await page.getByRole('columnheader', { name: 'Price' }).getByRole('button').click()
+  await page.getByRole('columnheader', { name: 'Price' }).getByRole('button').click()
+  await expect(maple.locator('.wd-row .vr-open')).toHaveText(['Green', 'Red', 'Blue'])
+  await expect(page.locator('.vr-group').first()).toContainText(`Maple ${stamp}`)
+
+  // Its box ticks all of its variants, folded or not.
+  const box = maple.getByRole('checkbox', { name: `Select every variant of: Maple ${stamp}` })
+  await maple.getByRole('checkbox', { name: /Red$/ }).check()
+  await expect(box).toHaveJSProperty('indeterminate', true)
+  await heading.press('Enter')
+  await expect(heading).toHaveAttribute('aria-expanded', 'false')
+  await expect(maple.locator('.wd-row')).toHaveCount(0)
+  await box.check()
+  await expect(page.locator('.tools-selected')).toContainText('3 selected')
+  await head.click() // anywhere on the heading
+  await expect(maple.locator('.vr-ticked')).toHaveCount(3)
+  await box.uncheck()
+  await expect(page.locator('.tools-selected')).toHaveCount(0)
+
+  // All at once, and kept after a refresh.
+  await page.getByRole('button', { name: 'Fold variants' }).click()
+  await expect(maple.locator('.wd-row')).toHaveCount(0)
+  await expect(page.locator('.wd-row')).toHaveCount(3) // the single ones stay
+  await page.waitForTimeout(500) // auto-save
+  await page.reload()
+  await expect(heading).toHaveAttribute('aria-expanded', 'false')
+  await page.getByRole('button', { name: 'Show variants' }).click()
+  await expect(maple.locator('.wd-row')).toHaveCount(3)
+
+  // A search for one of them shows that one only.
+  await searchFor(page.getByLabel(SEARCH.en), `M-Red-${stamp}`)
+  await expect(page.locator('.wd-row')).toHaveCount(1)
+  const removed = await page.request.delete(`${API}/api/v1/products/${(await created.json()).product.id}`)
+  expect(removed.ok()).toBe(true)
 })
 
 test('a slow answer never replaces the order asked for after it', async ({ page }) => {
@@ -106,7 +173,7 @@ test('a slow answer never replaces the order asked for after it', async ({ page 
   })
   await signIn(page, LIVE.admin)
   await page.goto('/admin/products')
-  await page.getByLabel(SEARCH.en).fill(stamp)
+  await searchFor(page.getByLabel(SEARCH.en), stamp)
   await order(page, ['Birch', 'Apple', 'Cedar'])
   await page.getByRole('columnheader', { name: 'Price' }).getByRole('button').click()
   await expect(page.locator('.vr-list')).toHaveAttribute('aria-busy', 'true')
@@ -120,7 +187,7 @@ test('a slow answer never replaces the order asked for after it', async ({ page 
 test('in Arabic the details window reads from the right and lists every merchant SKU', async ({ page }) => {
   await signIn(page, LIVE.admin, 'ar')
   await page.goto('/admin/products')
-  await page.getByLabel(SEARCH.ar).fill(stamp)
+  await searchFor(page.getByLabel(SEARCH.ar), stamp)
   await page.getByRole('columnheader', { name: 'اسم المنتج' }).getByRole('button').click()
   await order(page, ['أرز', 'بتولا', 'تفاح']) // the Arabic names, in Arabic order
   const row = page.locator('.wd-row', { hasText: 'تفاح' })
@@ -138,7 +205,7 @@ test('in Arabic the details window reads from the right and lists every merchant
 
   // The same window on the two ledgers; "before ← after" reads from the right as well.
   await page.goto('/admin/receivedFromMerchants')
-  await page.getByRole('searchbox').fill(`Apple ${stamp}`)
+  await searchFor(page.locator('.suggest input'), `Apple ${stamp}`)
   await expect(page.locator('.wd-row')).toHaveCount(1)
   await expect(page.locator('.wd-row')).toContainText('0 ← 3')
   await page.locator('.wd-row').click()
@@ -152,7 +219,7 @@ test('on a phone the rows are cards with the same sorting, and nothing is wider 
   await page.setViewportSize({ width: 390, height: 844 })
   await signIn(page, LIVE.admin)
   await page.goto('/admin/products')
-  await page.getByLabel(SEARCH.en).fill(stamp)
+  await searchFor(page.getByLabel(SEARCH.en), stamp)
   await order(page, ['Birch', 'Apple', 'Cedar'])
   await expect(page.getByRole('columnheader')).toHaveCount(0)
   await page.getByLabel('Sort order').selectOption({ label: 'Price' })
@@ -171,7 +238,7 @@ test('moderators see the merchants’ SKUs; read-only accounts do not', async ({
     await page.context().clearCookies()
     await signIn(page, email)
     await page.goto('/admin/products')
-    await page.getByLabel(SEARCH.en).fill(`Apple ${stamp}`)
+    await searchFor(page.getByLabel(SEARCH.en), `Apple ${stamp}`)
     await expect(page.locator('.wd-row')).toHaveCount(1)
     await expect(page.getByRole('checkbox')).toHaveCount(0)
     await page.locator('.wd-row').click()

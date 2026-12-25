@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { LoaderCircle, Plus, Store, TriangleAlert, X } from '@lucide/vue'
 import { useAppPreferences } from '~/composables/useAppPreferences'
 import { useAdminApi, type AdminMerchant } from '~/composables/useAdminApi'
+import { useFieldErrors } from '~/composables/useFieldErrors'
 import { importPreviewPath, useStoreImportApi, type Dealer } from '~/composables/useStoreImportApi'
 import { IMPORT_STORES } from '~/utils/productImport'
 import { storeLinkKind } from '~/utils/storeImport'
@@ -25,20 +26,22 @@ const dealers = ref<Dealer[]>([])
 /** Every merchant: a name that is another kind of merchant becomes this import's dealer (it is not created twice). */
 const merchants = ref<AdminMerchant[]>([])
 const starting = ref(false)
-const error = ref('')
 const form = ref<HTMLFormElement>()
 const filled = computed(() => links.value.filter(row => row.url.trim()))
 const detected = (row: Row) => IMPORT_STORES.find(store => store.id === storeLinkKind(row.url))?.label || ''
 function updateLink(row: Row, url: string) {
   row.url = url
   if (!row.manual) row.dealer = detected(row)
-  error.value = ''
 }
+/** An empty link is left out, except when there is no link at all. */
 function problem(row: Row) {
-  if (!row.url.trim()) return ''
+  if (!row.url.trim()) return filled.value.length || row !== links.value[0] ? '' : t('invRequired')
   if (!storeLinkKind(row.url)) return t('storeImportWrongLink')
   return filled.value.some(other => other !== row && other.url.trim() === row.url.trim()) ? t('storeDuplicate') : ''
 }
+const errors = useFieldErrors(() => Object.fromEntries(links.value.flatMap(row => [
+  [`url-${row.key}`, [row.url, problem(row)]], [`dealer-${row.key}`, [row.dealer, row.url.trim() && !row.dealer.trim() ? t('invRequired') : '']],
+])))
 function dealerHint(row: Row) {
   const name = row.dealer.trim()
   if (!name) return t('storeImportDealerHint')
@@ -47,7 +50,6 @@ function dealerHint(row: Row) {
   if (existing) return t('storeImportDealerExisting').replace('{count}', String(existing.products))
   return t(merchants.value.some(matches) ? 'storeImportDealerOther' : 'storeImportDealerNew').replace('{name}', name)
 }
-const ready = computed(() => filled.value.length > 0 && filled.value.every(row => !problem(row) && row.dealer.trim()))
 async function addLink() {
   if (links.value.length >= MAX_LINKS) return
   links.value.push(newLink())
@@ -57,20 +59,18 @@ async function addLink() {
 function removeLink(index: number) {
   links.value.splice(index, 1)
   if (!links.value.length) links.value.push(newLink())
-  error.value = ''
 }
 async function start() {
-  if (starting.value || !ready.value) return
+  if (starting.value || !errors.check()) return
   starting.value = true
   emit('busy', true)
-  error.value = ''
   try {
     const result = await api.startBatch(filled.value.map(row => ({
       url: row.url.trim(), dealer: row.manual ? row.dealer.trim() : undefined, auto_confirm: row.auto,
     })))
     emit('started', importPreviewPath(result.ids[0]!))
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : t('storeImportFailed')
+    errors.refuse(cause, t('storeImportFailed'))
   } finally {
     starting.value = false
     emit('busy', false)
@@ -86,7 +86,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <form ref="form" class="si-form" novalidate @submit.prevent="start">
+  <form ref="form" class="si-form" novalidate @submit.prevent="start" @focusout="errors.leave">
     <p class="si-intro">{{ t('storeImportIntro') }}</p>
 
     <datalist id="si-dealers"><option v-for="item in dealers" :key="item.id" :value="item.name" /></datalist>
@@ -102,9 +102,9 @@ onMounted(async () => {
         <div class="si-link">
           <input :value="row.url" type="url" dir="ltr" inputmode="url" autocomplete="off" spellcheck="false" maxlength="4096"
             :placeholder="index % 2 ? 'https://www.noon.com/egypt-en/p-…/' : 'https://www.amazon.eg/s?me=…'"
-            :aria-labelledby="'link-' + row.key" :aria-invalid="!!problem(row)" :disabled="starting"
+            :aria-labelledby="'link-' + row.key" v-bind="errors.field(`url-${row.key}`)" :disabled="starting"
             @input="updateLink(row, ($event.target as HTMLInputElement).value)">
-          <small v-if="problem(row)" class="si-link-error">{{ problem(row) }}</small>
+          <FieldError :errors="errors" :name="`url-${row.key}`" />
         </div>
         <div class="si-settings">
           <div class="si-field">
@@ -113,8 +113,9 @@ onMounted(async () => {
               <button v-if="row.manual && detected(row)" type="button" class="si-reset" :disabled="starting"
                 @click="row.manual = false; updateLink(row, row.url)">{{ t('storeUseDetected') }} · {{ detected(row) }}</button>
             </div>
-            <input :id="'dealer-' + row.key" v-model="row.dealer" list="si-dealers" autocomplete="off" maxlength="160"
-              :placeholder="t('storeImportDealerPlaceholder')" :disabled="starting" @input="row.manual = true; error = ''">
+            <input :id="'dealer-' + row.key" v-model="row.dealer" v-bind="errors.field(`dealer-${row.key}`)" list="si-dealers" autocomplete="off" maxlength="160"
+              :placeholder="t('storeImportDealerPlaceholder')" :disabled="starting" @input="row.manual = true">
+            <FieldError :errors="errors" :name="`dealer-${row.key}`" />
             <small class="si-hint">{{ dealerHint(row) }}</small>
           </div>
           <label class="si-switch">
@@ -128,11 +129,11 @@ onMounted(async () => {
     <button v-if="links.length < MAX_LINKS" type="button" class="si-add" :disabled="starting" @click="addLink"><Plus :size="15" />{{ t('storeImportAddLink') }}</button>
     <p class="si-hint">{{ t('storeImportLinksHint') }}</p>
 
-    <div v-if="error" class="si-error" role="alert"><TriangleAlert :size="16" aria-hidden="true" /><p>{{ error }}</p></div>
+    <div v-if="errors.rest()" class="si-error" role="alert"><TriangleAlert :size="16" aria-hidden="true" /><p>{{ errors.rest() }}</p></div>
 
     <footer class="si-actions">
       <button type="button" class="si-cancel" :disabled="starting" @click="emit('cancel')">{{ t('cancel') }}</button>
-      <button type="submit" class="si-start" :disabled="starting || !ready">
+      <button type="submit" class="si-start" :disabled="starting">
         <LoaderCircle v-if="starting" :size="15" class="si-spin" /><Store v-else :size="15" />{{ t('storeImportStart') }}
       </button>
     </footer>
@@ -163,8 +164,6 @@ onMounted(async () => {
 .si-store.amazon, .si-store.noon { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
 .si-link input, .si-field input { width: 100%; height: 42px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--text); font: inherit; font-weight: 500; min-width: 0; }
 .si-link input:focus, .si-field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
-html[data-theme] .si-link input[aria-invalid="true"] { border-color: var(--danger) !important; box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent) !important; }
-.si-link-error { grid-column: 1; color: var(--danger); font-size: 12px; font-weight: 700; }
 .si-remove { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 99px; background: var(--panel); color: var(--muted); cursor: pointer; }
 .si-remove:hover:not(:disabled) { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); }
 .si-add { justify-self: start; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border: 1px dashed var(--accent-border); border-radius: 99px; background: transparent; color: var(--accent-text); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }

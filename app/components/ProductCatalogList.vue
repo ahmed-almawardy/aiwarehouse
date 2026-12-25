@@ -14,6 +14,8 @@ import {
   useAdminApi, type AdminProduct, type AdminProductsResponse, type ProductPropBatch
 } from '~/composables/useAdminApi'
 import MediaAlbum from './MediaAlbum.vue'
+import SearchSuggest from './common/SearchSuggest.vue'
+import type { EntityAutocompleteItem } from '~/types/catalog'
 import { useAppPreferences } from '~/composables/useAppPreferences'
 import { useAutosave } from '~/composables/useAutosave'
 
@@ -221,6 +223,11 @@ function resetVariants() {
   ascending.value = false
   view.value = 'variants'
 }
+/** Under the search bar while typing; choosing one opens it, as its row does. */
+const suggestions = computed<EntityAutocompleteItem[]>(() => products.value.map(item => ({
+  id: item.id, label: title(item), photo: productCover(item) ? api.apiUrl(productCover(item)!) : null,
+  description: [item.brand, item.category, `${formatNumber(totalUnits(item))} ${t('units')}`].filter(Boolean).join(' · '),
+})))
 function choose(id: string) {
   if (id !== selectedId.value) resetVariants()
   show('variants')
@@ -335,11 +342,13 @@ onBeforeUnmount(() => {
     <Transition name="view-fade" mode="out-in" @enter="onViewEnter">
     <div v-if="!opened || !product" id="products-panel">
       <div class="toolbar">
-        <div class="finder">
-          <Search :size="18"/>
-          <input v-model="search" :aria-label="t('searchProducts')" :placeholder="t('inventorySearch')">
-          <button v-if="search" :aria-label="t('clearFilters')" @click.prevent="search = ''"><X :size="17"/></button>
-        </div>
+        <SearchSuggest v-slot="{ field }" class="finder-list" v-model:query="search" :items="suggestions" :loading="loading || refreshing" @pick="choose($event.id)">
+          <div class="finder">
+            <Search :size="18"/>
+            <input v-model="search" v-bind="field" :aria-label="t('searchProducts')" :placeholder="t('inventorySearch')">
+            <button v-if="search" :aria-label="t('clearFilters')" @click.prevent="search = ''"><X :size="17"/></button>
+          </div>
+        </SearchSuggest>
         <select v-model="stockFilter" :aria-label="t('filterStock')">
           <option value="">{{ t('allProducts') }}</option>
           <option value="in_stock">{{ t('inStockOption') }}</option>
@@ -708,6 +717,7 @@ dd { margin: 2px 0 0; font-weight: 700; overflow-wrap: anywhere; }
 .toolbar { margin-bottom: var(--space-3); }
 .toolbar .actions { margin-inline-start: auto; }
 .finder { display: flex; flex: 1 1 280px; align-items: center; gap: var(--space-2); min-width: 0; max-width: 640px; padding: 0 var(--space-2) 0 var(--space-3); color: var(--muted); }
+.finder-list { flex: 1 1 280px; max-width: 640px; }
 .finder, .workspace select, .icon { min-height: var(--control); border: 1px solid var(--line-strong); border-radius: var(--field-radius); background: var(--input-bg); font-size: 14px; }
 .workspace select { padding: 0 var(--space-3); color: var(--text); }
 .finder:focus-within { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
@@ -848,7 +858,7 @@ div.columns { border-block: var(--rule); background: var(--panel-2); color: var(
 .no-media { color: var(--muted); }
 
 @container workspace (max-width: 740px) {
-  .toolbar .finder { flex-basis: 100%; max-width: none; }
+  .toolbar .finder-list { flex-basis: 100%; max-width: none; }
   .toolbar select { flex: 1; min-width: 0; }
 }
 @container workspace (max-width: 520px) {

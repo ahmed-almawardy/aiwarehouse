@@ -15,6 +15,7 @@ import { useAdminApi, type AdminProduct, type OrderVariant, type SelectedVariant
 import { useActionToast } from '~/composables/useActionToast'
 import { useAppPreferences } from '~/composables/useAppPreferences'
 import { useConfirm } from '~/composables/useConfirm'
+import { useFieldErrors } from '~/composables/useFieldErrors'
 import { useMerchantsStore } from '~/stores/merchants'
 import { variantLabel } from '~/utils/variantLabel'
 
@@ -26,7 +27,7 @@ const { confirm } = useConfirm()
 const actionToast = useActionToast()
 const merchants = useMerchantsStore()
 
-interface Pick { text: string | number; quantity: number | null; editing: boolean; error: string }
+interface Pick { text: string | number; quantity: number | null; editing: boolean }
 /** Units that can leave now: what is not held by a merchant balance (same rule as Stock Out). */
 const available = (variant: OrderVariant) => Math.max(0, variant.unassigned_quantity ?? variant.quantity)
 const stocked = computed(() => props.lines.filter(line => available(line.variant) > 0))
@@ -35,7 +36,7 @@ const productOf = (variant: OrderVariant) => props.lines.find(line => line.varia
 const products = computed(() => [...new Map(props.lines.map(line => [line.product.id, line.product])).values()])
 /** Selected variants with nothing to stock out are left out of the list (and counted). */
 const leftOut = computed(() => props.lines.length - stocked.value.length)
-const picks = reactive(new Map<string, Pick>(stocked.value.map(line => [line.variant.id, { text: '', quantity: null, editing: true, error: '' }])))
+const picks = reactive(new Map<string, Pick>(stocked.value.map(line => [line.variant.id, { text: '', quantity: null, editing: true }])))
 const merchantText = ref('')
 const merchantId = ref<string | null>(null)
 const plan = ref<StockOutPlan | null>(null)
@@ -69,25 +70,30 @@ const partText = (part: StockOutPart, currency: string) => fill(part.received_at
   count: count(part.quantity), price: money(part.unit_price, currency), date: part.received_at ? date(part.received_at) : '',
 })
 
+const quantityField = (variant: OrderVariant) => `quantity-${variant.id}`
+/** The quantities being typed (a saved one is right), and the merchant. */
+const errors = useFieldErrors(() => ({
+  merchant: [merchantText.value, merchantId.value ? '' : t('orderNeedMerchant')],
+  ...Object.fromEntries(variants.value.filter(variant => picks.get(variant.id)?.editing).map(variant => {
+    const [text, max] = [picks.get(variant.id)!.text, available(variant)]
+    const right = /^\d+$/.test(String(text ?? '').trim()) && Number(text) >= 1 && Number(text) <= max
+    return [quantityField(variant), [text, right ? '' : fill('orderQuantityInvalid', { max: count(max) })]]
+  })),
+}))
+watch([picks, merchantText], () => { error.value = '' }) // what it asked for may be done now
+
 function toggle(variant: OrderVariant) {
   if (picks.has(variant.id)) {
     picks.delete(variant.id)
     return
   }
-  picks.set(variant.id, { text: '', quantity: null, editing: true, error: '' })
+  picks.set(variant.id, { text: '', quantity: null, editing: true })
   void nextTick(() => document.getElementById(`sod-qty-${variant.id}`)?.focus())
 }
 function save(variant: OrderVariant) {
   const pick = picks.get(variant.id)
-  if (!pick) return
-  const raw = String(pick.text ?? '').trim() // a number input's v-model gives a number
-  const value = Number(raw)
-  const max = available(variant)
-  if (!/^\d+$/.test(raw) || value < 1 || value > max) {
-    pick.error = fill('orderQuantityInvalid', { max: count(max) })
-    return
-  }
-  Object.assign(pick, { quantity: value, editing: false, error: '' })
+  if (!pick || !errors.check([quantityField(variant)])) return
+  Object.assign(pick, { quantity: Number(pick.text), editing: false })
 }
 function edit(variant: OrderVariant) {
   const pick = picks.get(variant.id)
@@ -98,7 +104,7 @@ function edit(variant: OrderVariant) {
 function cancel(variant: OrderVariant) {
   const pick = picks.get(variant.id)
   if (!pick?.quantity) picks.delete(variant.id) // never saved: unpick
-  else Object.assign(pick, { editing: false, error: '' })
+  else Object.assign(pick, { editing: false })
 }
 
 /* The plan: what each saved quantity costs, oldest stock first (nothing changes until Stock out). */
@@ -123,9 +129,10 @@ watch([items, merchantId], () => {
 }, { deep: true })
 
 function ready(needMerchant: boolean) {
-  error.value = editing.value ? t('orderFinishEditing') : !items.value.length ? t('orderNeedVariant')
-    : needMerchant && !merchantId.value ? t('orderNeedMerchant') : ''
-  return !error.value
+  const typing = variants.value.filter(variant => picks.get(variant.id)?.editing).map(quantityField)
+  const right = errors.check(needMerchant ? ['merchant', ...typing] : typing)
+  error.value = editing.value ? t('orderFinishEditing') : !items.value.length ? t('orderNeedVariant') : ''
+  return right && !error.value
 }
 
 async function exportAs(format: 'pdf' | 'xlsx') {
@@ -199,13 +206,14 @@ onBeforeUnmount(() => {
         <button type="button" class="sod-icon" :aria-label="t('close')" :title="t('close')" :disabled="working === 'stockOut'" @click="close"><X :size="17" /></button>
       </header>
 
-      <div class="sod-body">
+      <div class="sod-body" @focusout="errors.leave">
         <p class="sod-lead">{{ t('orderLead') }}</p>
-        <label class="sod-field">
+        <div class="sod-item"><label class="sod-field">
           <span>{{ t('orderTo') }}</span>
-          <EntityAutocomplete v-model="merchantText" v-model:selected-id="merchantId" :items="merchantItems" :placeholder="t('invMerchantPlaceholder')" :maxlength="160" />
-          <small>{{ t('orderToHint') }}</small>
+          <EntityAutocomplete v-bind="errors.field('merchant')" v-model="merchantText" v-model:selected-id="merchantId" :items="merchantItems" :placeholder="t('invMerchantPlaceholder')" :maxlength="160" />
         </label>
+          <FieldError :errors="errors" name="merchant" />
+          <small class="sod-hint">{{ t('orderToHint') }}</small></div>
 
         <h3>{{ t('orderVariants') }}</h3>
         <p v-if="!variants.length" class="sod-empty">{{ t('toolsNoStock') }}</p>
@@ -243,7 +251,7 @@ onBeforeUnmount(() => {
                   min="1"
                   :max="available(variant)"
                   step="1"
-                  :aria-invalid="!!picks.get(variant.id)!.error"
+                  v-bind="errors.field(quantityField(variant))"
                   @keydown.enter.prevent="save(variant)"
                 >
                 <small>{{ fill('orderQuantityHint', { max: count(available(variant)) }) }}</small>
@@ -251,7 +259,7 @@ onBeforeUnmount(() => {
               <button type="button" class="sod-ok" :aria-label="t('orderConfirmQuantity')" :title="t('orderConfirmQuantity')" @click="save(variant)"><Check :size="16" /></button>
               <button type="button" class="sod-icon" :aria-label="t('cancel')" :title="t('cancel')" @click="cancel(variant)"><X :size="15" /></button>
             </div>
-            <p v-if="picks.get(variant.id)?.error" class="sod-field-error" role="alert">{{ picks.get(variant.id)!.error }}</p>
+            <FieldError :errors="errors" :name="quantityField(variant)" />
 
             <div v-if="lineOf(variant.id) && !picks.get(variant.id)?.editing" :class="['sod-fifo', { split: lineOf(variant.id)!.split }]">
               <template v-if="lineOf(variant.id)!.split">
@@ -302,11 +310,10 @@ onBeforeUnmount(() => {
 .sod-body { display: grid; gap: 12px; padding: 4px 22px 16px; overflow-y: auto; }
 .sod-lead { margin: 0; color: var(--muted); font-size: 13px; }
 .sod-body h3 { margin: 4px 0 0; font-size: 14px; }
-.sod-field { display: grid; gap: 5px; font-size: 13px; }
+.sod-field, .sod-item { display: grid; gap: 5px; font-size: 13px; }
 .sod-field > span { font-weight: 700; }
-.sod-field small { color: var(--muted); font-size: 12px; }
+.sod-field small, .sod-hint { color: var(--muted); font-size: 12px; }
 .sod-field input { height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--text); font: inherit; }
-.sod-field input[aria-invalid='true'] { border-color: var(--danger); }
 .sod-note { margin: 0; color: var(--muted); font-size: 12.5px; }
 .sod-name .sod-product { color: var(--text); font-weight: 650; }
 .sod-empty { margin: 0; padding: 14px; border: 1px dashed var(--line-strong); border-radius: var(--radius-md); color: var(--muted); font-size: 13px; }
@@ -326,7 +333,6 @@ onBeforeUnmount(() => {
 .sod-chip bdi { color: var(--muted); }
 .sod-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: start; gap: 8px; animation: sod-pop var(--dur-base) var(--ease-out); }
 .sod-entry > button { margin-top: 23px; }
-.sod-field-error { margin: -4px 0 0; color: var(--danger); font-size: 12.5px; font-weight: 600; }
 .sod-fifo { display: grid; gap: 4px; padding: 8px 10px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--accent-soft) 60%, transparent); font-size: 12.5px; line-height: 1.6; }
 .sod-fifo.split { border: 1px solid color-mix(in srgb, var(--warning, #c98a10) 45%, transparent); background: color-mix(in srgb, var(--warning, #c98a10) 10%, transparent); }
 .sod-fifo p { display: flex; align-items: center; gap: 6px; margin: 0; font-weight: 650; }

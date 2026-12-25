@@ -19,7 +19,7 @@ from app.api.dependencies import (
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.entities import (
-    AdminNotification, Product, ProductAttribute, ProductProp, ProductBarcode, ProductImage, ProductMedia, User, Merchant,
+    AdminNotification, Category, Product, ProductAttribute, ProductProp, ProductBarcode, ProductImage, ProductMedia, User, Merchant,
     initial_product_status, utcnow,
 )
 from app.schemas import (
@@ -33,7 +33,7 @@ from app.services.catalog import (
 from app.services.inventory import allocate_unassigned_stock, create_product_prop_batch, optional_text, update_product_prop_fields
 from app.schemas.product import ProductDetails
 from app.schemas.product import MEASUREMENTS
-from app.services.product_categories import detail_options, ensure_option, list_categories, resolve_category, validate_details
+from app.services.product_categories import chosen_category, detail_options, ensure_option, list_categories, validate_details
 from app.services.product_aggregates import product_total_quantity
 from app.services.product_identity import DuplicateProductError, ensure_new_product_identity, find_same_product
 from app.services.media import add_media, media_dict, store_photo, store_video, sync_product_cover
@@ -79,22 +79,25 @@ async def list_products(
 
 @router.get("/categories")
 async def product_categories(db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin_or_dev)):
-    """The categories in use (suggestions for the Add / Edit product form)."""
+    """The categories, and the other lists the Add / Edit product form suggests from, each with its ids."""
     return {"items": await list_categories(db), **await detail_options(db)}
 
 
 class DetailOptionIn(BaseModel):
-    kind: Literal["manufacturer", "subcategory", "attribute"]
+    kind: Literal["category", "manufacturer", "subcategory", "attribute"]
     name: str = Field(min_length=1, max_length=160)
+    # A subcategory's category: its id, or its name while it is a new one.
+    category_id: UUID | None = None
     category: str | None = Field(default=None, max_length=80)
 
 
-async def _category(db: AsyncSession, value: str | None) -> str:
+async def _category(db: AsyncSession, category_id: UUID | None, name: str | None) -> Category:
     try:
-        category = await resolve_category(db, value)
+        return await chosen_category(db, category_id, name)
+    except FieldValueError as exc:
+        raise HTTPException(status_code=422, detail=exc.detail()) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=[{"loc": ["body", "category"], "msg": str(exc), "type": "value_error"}]) from exc
-    return category
 
 
 @router.post("/detail-options")
@@ -103,13 +106,15 @@ async def create_detail_option(payload: DetailOptionIn, db: AsyncSession = Depen
     name = " ".join(payload.name.split())
     if not name:
         raise HTTPException(status_code=422, detail="Enter a name.")
-    category = await _category(db, payload.category) if payload.kind == "subcategory" else None
+    category = await _category(db, payload.category_id, payload.category) if payload.kind == "subcategory" else None
+    if payload.kind == "category" and len(name) > 80:
+        raise HTTPException(status_code=422, detail="A category is at most 80 characters.")
     item = await ensure_option(db, payload.kind, name, category)
     await db.commit()
     return item
 
 
-async def _product_details(db: AsyncSession, payload: ProductDetails, category: str) -> dict:
+async def _product_details(db: AsyncSession, payload: ProductDetails, category_id: UUID) -> dict:
     details = payload.model_dump(include=set(ProductDetails.model_fields), exclude_unset=True)
     # Clearing either half of a measurement clears the pair, including on PATCH.
     for field in MEASUREMENTS:
@@ -117,7 +122,7 @@ async def _product_details(db: AsyncSession, payload: ProductDetails, category: 
             if details.get(field) is None:
                 details[field] = details[field + "_unit"] = None
     try:
-        await validate_details(db, category, details)
+        await validate_details(db, category_id, details)
     except FieldValueError as exc:
         raise HTTPException(status_code=422, detail=exc.detail()) from exc
     if "attributes" in details:
@@ -271,10 +276,10 @@ async def create_product(
     await _reject_duplicate(db, payload.name, payload.brand)
 
     await set_audit_actor(db, str(user.id))
-    category = await _category(db, payload.category)
+    category = await _category(db, payload.category_id, payload.category)
     product = Product(
-        name=payload.name, merchant_from=merchant, category=category,
-        **await _product_details(db, payload, category),
+        name=payload.name, merchant_from=merchant, category_row=category,
+        **await _product_details(db, payload, category.id),
         description_ar=(payload.description_ar or "").strip() or None, description_en=(payload.description_en or "").strip() or None,
         status=initial_product_status(int(payload.quantity or 0)),
         brand=payload.brand.strip() if payload.brand else None,
@@ -344,11 +349,11 @@ async def create_inventory_product(
     if len(variant_photos) != sum(variant.photo_count for variant in data.variants):
         raise HTTPException(status_code=422, detail="Every variant needs at least one photo.")
     await _reject_duplicate(db, data.name, data.brand)
-    category = await _category(db, data.category)
+    category = await _category(db, data.category_id, data.category)
     await set_audit_actor(db, str(user.id))
     product = Product(
-        **await _product_details(db, data, category),
-        name=data.name, name_ar=data.name_ar, brand=data.brand, category=category, fn_sku=optional_text(data.fn_sku),
+        **await _product_details(db, data, category.id),
+        name=data.name, name_ar=data.name_ar, brand=data.brand, category_row=category, fn_sku=optional_text(data.fn_sku),
         description_ar=data.description_ar, description_en=data.description_en,
         status=initial_product_status(sum(variant.quantity for variant in data.variants)),
     )
@@ -418,7 +423,7 @@ async def update_product(
     merchant_id = changes.pop("merchant_id", None)
     prop_id = changes.pop("product_prop_id", None)
     target_merchant_quantity = changes.pop("quantity", None)
-    product = await _load_product(db, product_id, for_update=target_merchant_quantity is not None or bool({"category", "subcategory_id", "attributes"} & changes.keys()))
+    product = await _load_product(db, product_id, for_update=target_merchant_quantity is not None or bool({"category_id", "category", "subcategory_id", "attributes"} & changes.keys()))
 
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
@@ -473,11 +478,13 @@ async def update_product(
             await db.rollback()
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    if "category" in changes:
-        changes["category"] = await _category(db, changes["category"])
-        if changes["category"] != product.category:
+    category_id = product.category_id
+    if {"category_id", "category"} & changes.keys():
+        category = await _category(db, changes.pop("category_id", None), changes.pop("category", None))
+        if category.id != category_id:
+            category_id, product.category_row = category.id, category
             changes.setdefault("subcategory_id", None)
-    changes.update(await _product_details(db, payload, changes.get("category", product.category)))
+    changes.update(await _product_details(db, payload, category_id))
     if "attributes" in changes:
         before, after = ([(row.attribute_id, row.value) for row in rows] for rows in (product.attributes, changes["attributes"]))
         if before == after:
@@ -487,7 +494,7 @@ async def update_product(
             await db.execute(text("SELECT set_config('app.product_attributes_changed', 'on', true)"))
             product.updated_at = utcnow()
     for field, value in changes.items():
-        if field == "category" or field in ProductDetails.model_fields:
+        if field in ProductDetails.model_fields:
             setattr(product, field, value)
         if field == "fn_sku":
             product.fn_sku = optional_text(value)

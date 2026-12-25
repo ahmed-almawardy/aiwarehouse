@@ -4,13 +4,13 @@
 Needs PostgreSQL (``TEST_DATABASE_URL``).
 """
 from decimal import Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
 from app.core.config import settings
 from app.models.entities import Product, ProductMerchantStock, ProductProp, Subcategory
-from app.services.variants import stock_level
+from app.services.variants import SORTS, stock_level
 from tests.test_add_inventory import _payload, _post, _variant, needs_db, world  # noqa: F401  (fixture)
 
 URL = "/api/v1/admin/variants"
@@ -36,10 +36,11 @@ async def _catalogue(world):
         row = await db.get(ProductProp, UUID(held))
         db.add(ProductMerchantStock(product_id=row.product_id, product_prop_id=row.id, merchant_id=world.amazon.id, quantity=8, sale_price=Decimal("1")))
         (await db.get(ProductProp, UUID(plenty))).photo_path = None
-        boxes = Subcategory(category="Kitchen", name="Boxes")
+        product = await db.get(Product, (await db.get(ProductProp, UUID(plenty))).product_id)
+        boxes = Subcategory(category_id=product.category_id, name="Boxes")
         db.add(boxes)
         await db.flush()
-        (await db.get(Product, (await db.get(ProductProp, UUID(plenty))).product_id)).subcategory_id = boxes.id
+        product.subcategory_id = boxes.id
         await db.commit()
     return plenty, few, held, none
 
@@ -96,6 +97,24 @@ async def test_sorting_goes_with_the_search_and_an_unknown_column_is_refused(wor
     assert (await world.client.get(URL, params={"order": "up"})).status_code == 422
 
 
+@needs_db
+async def test_every_product_search_finds_the_arabic_name_and_the_barcode(world):
+    """What the list under a search bar offers is what that page finds again once it is chosen."""
+    await _catalogue(world)
+    barcode = (await _rows(world, search="Banana"))[0]["barcode"]
+
+    async def found(path, field, search):
+        response = await world.client.get(f"/api/v1/admin/{path}", params={"search": search})
+        assert response.status_code == 200, response.text
+        return {row[field] for row in response.json()["items"]}
+
+    for search in ("Banana box", "صندوق", barcode):
+        assert await found("products", "name", search) == {"Banana box"}
+    for search in ("Banana box", "صندوق"):
+        assert await found("receipts", "product_name", search) == {"Banana box"}
+    assert await found("products", "name", "ثلاجة") == set()
+
+
 def test_low_stock_is_a_setting(monkeypatch):
     assert [stock_level(units) for units in (0, 1, 5, 6)] == ["out_of_stock", "low_stock", "low_stock", "in_stock"]
     monkeypatch.setattr(settings, "low_stock_quantity", 0)  # no such level
@@ -146,3 +165,50 @@ async def test_read_only_accounts_see_the_stock_but_not_the_merchants_codes(worl
         rows = {row["id"]: row for row in await _rows(world, sort="price", order="asc")}
         assert ("merchant_skus" in rows[few]) is sees_codes, role
         assert (rows[held]["unassigned_quantity"], rows[held]["availability"]) == (0, "out_of_stock"), role
+
+
+@needs_db
+async def test_grouped_variants_stay_together_and_pages_count_products(world):
+    tag = uuid4().hex[:8]
+    made = {}
+    for name, prices in (("Ash", ("30.00", "90.00", "60.00")), ("Bay", ("70.00",)), ("Fir", ("10.00", "80.00"))):  # oldest first
+        response = await _post(world, _payload(*(_variant(world.noon.id, f"{name}-{index}-{tag}", quantity=2, price=price, color_name=f"{name}{index}")
+                                                 for index, price in enumerate(prices)), name=f"{name} {tag}"))
+        assert response.status_code == 201, response.text
+        made[name] = response.json()["product"]["id"]
+
+    async def listed(**params):
+        answer = await world.client.get("/api/v1/admin/variants", params={"search": tag, "grouped": True, **params})
+        assert answer.status_code == 200, answer.text
+        body = answer.json()
+        return [(row["product_name"].split()[0], row["price"]) for row in body["items"]], body
+
+    # The dearest variant puts its product first; the product's others follow it, in the same order.
+    rows, body = await listed(sort="price", order="desc")
+    assert rows == [("Ash", "90.00"), ("Ash", "60.00"), ("Ash", "30.00"), ("Fir", "80.00"), ("Fir", "10.00"), ("Bay", "70.00")]
+    assert (body["total"], body["has_more"]) == (3, False)
+    assert [row["product_variants"] for row in body["items"]] == [3, 3, 3, 2, 2, 1]
+    rows, _ = await listed(sort="price", order="asc")
+    assert rows == [("Fir", "10.00"), ("Fir", "80.00"), ("Ash", "30.00"), ("Ash", "60.00"), ("Ash", "90.00"), ("Bay", "70.00")]
+    # Newest products first, each with its variants as they were added.
+    assert (await listed())[0] == [("Fir", "10.00"), ("Fir", "80.00"), ("Bay", "70.00"), ("Ash", "30.00"), ("Ash", "90.00"), ("Ash", "60.00")]
+
+    # A page holds whole products, however many variants they have.
+    first, body = await listed(sort="name", order="asc", limit=2)
+    assert [name for name, _price in first] == ["Ash", "Ash", "Ash", "Bay"] and (body["total"], body["has_more"]) == (3, True)
+    second, body = await listed(sort="name", order="asc", limit=2, offset=2)
+    assert [name for name, _price in second] == ["Fir", "Fir"] and body["has_more"] is False
+
+    # Only the variants the search finds, and how many the product has in all.
+    _, body = await listed(search=f"Ash-1-{tag}")
+    assert [(row["color_name"], row["product_variants"]) for row in body["items"]] == [("Ash1", 3)] and body["total"] == 1
+    for sort in SORTS:  # every column works both ways, grouped
+        for order in ("asc", "desc"):
+            rows, body = await listed(sort=sort, order=order)
+            names = [name for name, _price in rows]
+            assert len(rows) == 6 and sum(a != b for a, b in zip(names, names[1:])) == 2, (sort, order)
+    assert (await listed(search="nothing-has-this-name"))[1] | {"limit": 25} == {"items": [], "total": 0, "limit": 25, "offset": 0, "has_more": False}
+
+    world.user.role = "normal"  # read-only accounts: no totals, but the next page is known
+    _, body = await listed(sort="name", order="asc", limit=2)
+    assert (body["total"], body["has_more"], len({row["product_id"] for row in body["items"]})) == (None, True, 2)

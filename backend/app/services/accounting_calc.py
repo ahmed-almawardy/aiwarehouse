@@ -30,7 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.accounting import AccountingPurchasePrice
-from app.models.entities import Merchant, Product, ProductBarcode, ProductProp, ProductPropsMerchantsSku, StockReceipt, utcnow
+from app.models.entities import Category, Merchant, Product, ProductBarcode, ProductProp, ProductPropsMerchantsSku, StockReceipt, utcnow
 from app.schemas.accounting import CalcSettings
 from app.services.accounting import load_template, row_cells
 from app.services.accounting_values import is_blank
@@ -66,9 +66,9 @@ async def _catalog(db: AsyncSession, merchant_id, attributes: set[str]):
     }
     variants = (await db.execute(select(
         ProductProp.id, ProductProp.product_id, ProductProp.color_name, ProductProp.style, ProductProp.size, ProductProp.label, ProductProp.price,
-        ProductProp.source_url, Product.name, Product.name_ar, Product.brand, Product.category,
+        ProductProp.source_url, Product.name, Product.name_ar, Product.brand, Category.name.label("category"),
         *(column for attribute, columns in texts.items() if attribute in attributes for column in columns),
-    ).join(Product, Product.id == ProductProp.product_id))).all()
+    ).join(Product, Product.id == ProductProp.product_id).join(Category, Category.id == Product.category_id))).all()
     by_product = defaultdict(set)
     info = {}
     index = {attribute: defaultdict(set) for attribute in attributes}

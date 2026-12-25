@@ -64,6 +64,9 @@ assert.match(internalChat, /const firstMessage = messages\.value\[0\][\s\S]*?if 
 // (Admin/Dev, once variants are ticked, after a confirmation): the API has no variant delete, so it removes whole products.
 const productsPage = read('app/pages/admin/products.vue')
 assert.match(productsPage, /api\.getVariants\(/, 'the products page lists variants, one row each')
+assert.match(productsPage, /grouped: true, limit: pageSize/, 'a page holds whole products: a product is never cut by its end')
+assert.match(productsPage, /class="vr-open" :aria-expanded="isOpen\(group\)"/, 'a product folds from the keyboard, and says whether it is open')
+assert.match(read('app/middleware/auth.global.ts'), /onlySeesProducts\(me\?\.role\)/, 'read-only accounts go straight to Products')
 assert.match(productsPage, /item\.added_by/, 'each variant shows who added it')
 assert.doesNotMatch(productsPage, /add-product-button|ProductInventoryModal|api\.(create|update|stock|copy|upload)/, 'the products page must not add or edit anything')
 assert.doesNotMatch(productsPage, /api\.delete(?!Product\()/, 'the products page deletes whole products only (the API has no variant delete)')
@@ -157,6 +160,10 @@ assert.deepEqual(draftLogic.detailsPayload(draftLogic.productDetails()), {
   manufacturer_id: null, subcategory_id: null, finish_type: null, country_of_origin: null, bullets_ar: [], bullets_en: [], ...noFeatures,
 })
 assert.equal(draftLogic.categoryOf({ category: '  Home   kitchen ' }), 'Home kitchen')
+// Searched by its name, saved by its id; the name is sent only while the category is a new one.
+assert.deepEqual(draftLogic.categoryPayload({ category: ' Home   kitchen ', categoryId: 'home-id' }), { category_id: 'home-id' })
+assert.deepEqual(draftLogic.categoryPayload({ category: ' Home   kitchen ', categoryId: null }), { category: 'Home kitchen' })
+assert.equal(draftLogic.initialDraft({ id: 'p', name: 'Old', category_id: 'c', category: 'Home', images: [], videos: [], product_props: [], status: 'in_stock' }).product.categoryId, 'c')
 assert.equal(draftLogic.initialDraft({ id: 'p', name: 'Old', brand: null, images: [], videos: [], product_props: [], status: 'in_stock' }).product.category, 'Other')
 // Bullets under the product's descriptions: typed in an input, read-only in their place after ✓, each language on its own.
 {
@@ -731,7 +738,7 @@ assert.match(album, /if \(lightbox\.state\.value\) return/, 'Escape in the light
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
       const absolute = path.join(directory, entry.name)
       if (entry.isDirectory()) { scan(absolute); continue }
-      if (!/\.(?:ts|vue)$/.test(entry.name) || /ProductApprovalReviewModal|AdminProductApproval|EntityAutocomplete/.test(entry.name)) continue
+      if (!/\.(?:ts|vue)$/.test(entry.name) || /ProductApprovalReviewModal|AdminProductApproval|EntityAutocomplete|SearchSuggest/.test(entry.name)) continue
       if (/\b(?:product|batch|prop|variant|item|detail\.batch)\.description\b(?!_)/.test(fs.readFileSync(absolute, 'utf8'))) offenders.push(path.relative(projectRoot, absolute))
     }
   }
@@ -864,10 +871,28 @@ assert.doesNotMatch(read('app/components/AnimatedNumber.vue'), /aria-label/)
   for (const page of ['app/pages/login.vue', 'app/pages/register.vue']) assert.doesNotMatch(read(page), /error\.value = '[A-Z]/, `${page}: messages come from the translations`)
 }
 
-// Sign-up: +2 and Egypt's flag stand beside the number, outside the input, and are sent with it.
+// Forms: what is wrong is written under its field in the page's language (useFieldErrors), never by the browser's own bubbles,
+// and no save button is greyed out for an empty field, which would not say why.
 {
-  const register = read('app/pages/register.vue')
-  assert.match(register, /<EgyptFlag [^>]*\/>\{\{ EGYPT_CODE \}\}<\/span>\s*<input id="phone"/)
+  const forms = [
+    'pages/login', 'pages/register', 'components/UserAccountDialog', 'pages/admin/merchants/index', 'components/CallRoomsPanel', 'pages/admin/stock-in',
+    'pages/admin/stock-out', 'components/StoreImportForm', 'components/ProductImportDialog', 'components/accounting/ColumnMenu',
+  ]
+  for (const name of forms) {
+    const form = read(`app/${name}.vue`)
+    assert.match(form, /useFieldErrors\(/, `${name}: field errors`)
+    assert.match(form, /<FieldError /, `${name}: the message under the field`)
+    for (const [tag] of form.matchAll(/<form\b[^>]*>/g)) assert.match(tag, /novalidate/, `${name}: no browser bubbles`)
+    for (const [tag] of form.matchAll(/<button\b[^>]*type="submit"[^>]*>/g)) assert.doesNotMatch(tag, /trim\(\)|\.length|!form\./, `${name}: the save button says what is missing`)
+  }
+}
+
+// Sign-up and the Users page: +2 and Egypt's flag stand beside the number, outside the input, and are sent with it.
+{
+  assert.match(read('app/components/EgyptPhoneInput.vue'), /<EgyptFlag [^>]*\/>\{\{ EGYPT_CODE \}\}<\/span>\s*<input v-model="digits"/)
+  const [register, account] = [read('app/pages/register.vue'), read('app/components/UserAccountDialog.vue')]
+  for (const page of [register, account]) assert.match(page, /<EgyptPhoneInput /)
+  assert.match(account, /if \(form\.phone !== savedMobile\) patch\.phone = EGYPT_CODE \+ form\.phone/, 'an untouched number is never rewritten')
   assert.match(register, /phone: EGYPT_CODE \+ phone\.value/)
 }
 
@@ -1035,3 +1060,14 @@ console.log('Variant label checks passed.')
   assert.doesNotMatch(list, /\?\? products\.value\[0\]/)
 }
 console.log('Logo, icons and one-view inventory checks passed.')
+
+{
+  // Every main search that finds products has the small list with photos under it, fed by what the page itself finds.
+  for (const file of ['components/ProductCatalogList', 'pages/admin/products', 'pages/admin/stock-in', 'pages/admin/stock-out', 'pages/admin/receivedFromMerchants', 'pages/admin/withdrawals', 'pages/admin/merchants/dealers/[id]']) {
+    const page = read(`app/${file}.vue`)
+    assert.match(page, /<SearchSuggest v-slot="\{ field \}"[^>]* v-model:query="search" :items="suggestions"/, file)
+    assert.match(page, /<input v-model="search" v-bind="field"/, file)
+    assert.match(page, /const suggestions = computed<EntityAutocompleteItem\[\]>[\s\S]{0,400}? photo: /, file)
+  }
+}
+console.log('Search list checks passed.')

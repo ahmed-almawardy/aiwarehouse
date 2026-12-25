@@ -148,6 +148,7 @@ class ProductDetails(BaseModel):
 
 
 class ProductCreate(ProductDetails):
+    category_id: UUID | None = None  # wins over the name
     category: str = Field(default="Other", min_length=1, max_length=80)
     name: str = Field(min_length=1, max_length=255)
     brand: str | None = Field(default=None, max_length=160)
@@ -172,7 +173,9 @@ class ProductUpdate(ProductDetails):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     name_ar: str | None = Field(default=None, min_length=1, max_length=255)
     brand: str | None = Field(default=None, max_length=160)
-    category: str | None = Field(default=None, min_length=1, max_length=80)  # when sent, never blank
+    # The category: its id, or its name (added when it is new). When either is sent, never blank.
+    category_id: UUID | None = None
+    category: str | None = Field(default=None, min_length=1, max_length=80)
     fn_sku: str | None = Field(default=None, max_length=40)  # optional; empty or null clears it
     # The Arabic and English descriptions; one alone changes only that one.
     description_ar: str | None = Field(default=None, min_length=1, max_length=10000)
@@ -222,7 +225,9 @@ class InventoryProductIn(ProductDetails):
     name: str = Field(min_length=1, max_length=255)  # the English title
     name_ar: str = Field(min_length=1, max_length=255)
     brand: str | None = Field(default=None, max_length=160)  # optional
-    category: str = Field(min_length=1, max_length=80)  # required
+    # Required: the category's id, or its name when it is a new one.
+    category_id: UUID | None = None
+    category: str | None = Field(default=None, max_length=80)
     fn_sku: str | None = Field(default=None, max_length=40)  # optional: Amazon's fulfilment code
     description_ar: str = Field(min_length=1, max_length=10000)
     description_en: str = Field(min_length=1, max_length=10000)
@@ -235,8 +240,8 @@ class InventoryProductIn(ProductDetails):
         self.name, self.name_ar = self.name.strip(), self.name_ar.strip()
         self.description_ar, self.description_en = self.description_ar.strip(), self.description_en.strip()
         self.brand = (self.brand or "").strip() or None
-        self.category = " ".join(self.category.split())
-        if not self.category:
+        self.category = " ".join((self.category or "").split()) or None
+        if not (self.category_id or self.category):
             raise ValueError("Choose the product's category.")
         if not (self.name and self.name_ar and self.description_ar and self.description_en):
             raise ValueError("The Arabic and English titles and descriptions are required.")

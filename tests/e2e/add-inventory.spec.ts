@@ -5,7 +5,7 @@
  * "Amazon Egypt" and "Cairo Dealer" must exist as active dealers (the SKU picker lists dealers only).
  */
 import { expect, test, type Page } from '@playwright/test'
-import { LIVE, signIn, skipUnlessLive } from './helpers/live'
+import { LIVE, searchFor, signIn, skipUnlessLive } from './helpers/live'
 
 /** A variant's descriptions are folded: open them (once) to read or type them. */
 async function openDescriptions(page: Page) {
@@ -255,7 +255,7 @@ test('stock in adds stock to a variant and Received from merchants logs every st
 
   // Creating the product logged each variant's opening stock, from its first merchant.
   await page.goto('/admin/receivedFromMerchants')
-  await page.getByLabel(search).fill(productName)
+  await searchFor(page.getByLabel(search), productName)
   await expect(rows).toHaveCount(2)
   const openingBlack = rows.filter({ hasText: `E2E-${stamp}-BLK` })
   await expect(openingBlack).toContainText('Opening stock')
@@ -267,7 +267,7 @@ test('stock in adds stock to a variant and Received from merchants logs every st
   // Stock In: variants are read-only and have no Add stock button; a click on one opens its stocks pop-up, where stock is
   // added. Add stock keeps the colour, defaults price and quantity to the variant's.
   await page.goto('/admin/stock-in')
-  await page.getByLabel('Search by name, brand, product code, barcode or number').fill(productName)
+  await searchFor(page.getByLabel('Search by name, brand, product code, barcode or number'), productName)
   const productRow = page.locator('.so-product-row').filter({ hasText: productName })
   await productRow.click()
   await expect(page.locator('.so-product.open')).toHaveCount(1) // the open product is lifted (shadow and outline)
@@ -336,7 +336,7 @@ test('stock in adds stock to a variant and Received from merchants logs every st
 
   // A quantity correction made on Add inventory is logged too (signed).
   await page.goto('/admin/productInventory')
-  await page.getByLabel(/^Search by name/).fill(productName)
+  await searchFor(page.getByLabel(/^Search by name/), productName)
   await page.getByRole('button', { name: `View product details ${productName}`, exact: true }).click()
   await page.getByRole('button', { name: 'Edit product' }).click()
   const editor = page.getByRole('dialog')
@@ -368,7 +368,7 @@ test('stock in adds stock to a variant and Received from merchants logs every st
   await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
 
   await page.goto('/admin/receivedFromMerchants')
-  await page.getByLabel(search).fill(productName)
+  await searchFor(page.getByLabel(search), productName)
   await expect(rows).toHaveCount(6)
   const correction = rows.filter({ hasText: 'Correction' })
   await expect(correction.locator('.wd-strong')).toHaveText('-3')
@@ -400,7 +400,7 @@ test('stock in adds stock to a variant and Received from merchants logs every st
 test('product and variant photos open in the lightbox', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.goto('/admin/stock-in')
-  await page.getByLabel('Search by name, brand, product code, barcode or number').fill(productName)
+  await searchFor(page.getByLabel('Search by name, brand, product code, barcode or number'), productName)
   const row = page.locator('.so-product-row').filter({ hasText: productName })
   await row.locator('img').click()
   const viewer = page.getByRole('dialog', { name: 'Photo viewer' })
@@ -653,7 +653,7 @@ for (const locale of ['ar', 'en'] as const) {
 test('stock out withdraws from a stock row; a row withdrawn to 0 leaves Stock Out and Stock In', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.goto('/admin/stock-out')
-  await page.getByLabel('Search by name, brand, product code, barcode or number').fill(productName)
+  await searchFor(page.getByLabel('Search by name, brand, product code, barcode or number'), productName)
   await page.locator('.so-product-row').filter({ hasText: productName }).click()
   // Black: the opening +5 (the -3 correction took 3 of it), +7 (Amazon) and +3 (Jumia).
   const black = page.locator('.so-batch').filter({ hasText: 'أسود' })
@@ -717,7 +717,7 @@ test('stock out withdraws from a stock row; a row withdrawn to 0 leaves Stock Ou
 
   // Stock In no longer lists the emptied stock either (newest first: Jumia, then Amazon).
   await page.goto('/admin/stock-in')
-  await page.getByLabel('Search by name, brand, product code, barcode or number').fill(productName)
+  await searchFor(page.getByLabel('Search by name, brand, product code, barcode or number'), productName)
   await page.locator('.so-product-row').filter({ hasText: productName }).click()
   await page.locator('.si-variant').filter({ hasText: 'أسود' }).locator('.so-color').click()
   await expect(tabs).toHaveCount(2)
@@ -731,6 +731,10 @@ test('stock out withdraws from a stock row; a row withdrawn to 0 leaves Stock Ou
   await page.goto('/admin/withdrawals')
   const row = page.locator('.wd-row').filter({ hasText: destination }).first()
   await expect(page.locator('.wd-row').filter({ hasText: destination })).toHaveCount(2)
+  await page.locator('.suggest input').fill(productName)
+  await expect(page.locator('.suggest [role="option"]')).toHaveCount(1) // the product once, though it has several withdrawals
+  await page.locator('.suggest [role="option"]').click()
+  await expect(page.locator('.suggest input')).toHaveValue(productName)
   await row.locator('.wd-color').click()
   const info = page.getByRole('dialog', { name: 'Withdrawal details' })
   await expect(info).toContainText(destination)
@@ -742,7 +746,7 @@ test('stock out withdraws from a stock row; a row withdrawn to 0 leaves Stock Ou
 test('every stock of a variant gets its own tab, however many there are', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.goto('/admin/stock-in')
-  await page.getByLabel('Search by name, brand, product code, barcode or number').fill(productName)
+  await searchFor(page.getByLabel('Search by name, brand, product code, barcode or number'), productName)
   await page.locator('.so-product-row').filter({ hasText: productName }).click()
   const white = page.locator('.si-variant').filter({ hasText: 'أبيض' })
   await white.locator('.so-color').click()
@@ -781,7 +785,7 @@ test('every stock of a variant gets its own tab, however many there are', async 
 test('the product status is chosen in Edit product', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.goto('/admin/productInventory')
-  await page.getByLabel(/^Search by name/).fill(productName)
+  await searchFor(page.getByLabel(/^Search by name/), productName)
   await page.getByRole('button', { name: `View product details ${productName}`, exact: true }).click()
   await page.getByRole('button', { name: 'Edit product' }).click()
   const editor = page.getByRole('dialog')
@@ -861,16 +865,17 @@ test('the products page lists variants (one row each) and is view-only, even for
   await signIn(page, ADMIN)
   await page.goto('/admin/products')
   await expect(page.getByRole('heading', { name: 'Products' })).toBeVisible()
-  await page.getByLabel('Search by product, colour, SKU or barcode').fill(productName)
-  const rows = page.locator('.wd-row').filter({ hasNotText: `${productName} M` }) // not the "Mini" / "Max" products added later
+  await searchFor(page.getByLabel('Search by product, colour, SKU or barcode'), productName)
+  const product = page.locator('.vr-group').filter({ hasText: productName }).filter({ hasNotText: `${productName} M` }) // not the "Mini" / "Max" products added later
+  const rows = product.locator('.wd-row')
   await expect.poll(() => rows.count()).toBeGreaterThanOrEqual(2) // one row per variant (earlier tests add one), not one per stock row
   await expect(rows.filter({ hasText: 'أسود' })).toHaveCount(1)
   const black = rows.filter({ hasText: 'أسود' })
   await expect(black.locator('img')).toHaveCount(1) // the variant's avatar
-  await expect(black).toContainText(productName)    // variant name
+  await expect(product.locator('.vr-head')).toContainText(productName) // the heading its variants are under
   await expect(black).toContainText(/EGP\s?[\d,]+\.\d{2}/) // variant price (earlier tests change it, see Stock in)
   await expect(black.locator('.wd-strong')).toHaveText(/^\d+$/) // variant quantity
-  await expect(black.locator('.vr-category')).toHaveText(`Phones ${stamp}`)
+  await expect(product.locator('.vr-head .vr-category')).toHaveText(`Phones ${stamp}`)
   await expect(black.locator('.vr-barcode')).toHaveText(/^\S+$/)
   await expect(black.locator('.vr-availability')).toHaveText(/^(Available|Limited quantity|Unavailable)$/)
   await expect(black.locator('.vr-stock_status')).toHaveText(/^(In stock|Low stock|Out of stock)$/)
@@ -908,7 +913,8 @@ test('only Admin and Dev see Add inventory', async ({ page }) => {
     await expect(page.getByRole('heading', { name: 'Products' })).toBeVisible()
     await expect(page.getByRole('link', { name: 'Product inventory' })).toHaveCount(0)
     await page.goto('/admin/productInventory')
-    await expect(page.getByText('Access restricted').first()).toBeVisible()
+    if (email === MODERATOR) await expect(page.getByText('Access restricted').first()).toBeVisible()
+    else await expect(page).toHaveURL(/\/admin\/products$/) // read-only accounts have one page
   }
 })
 

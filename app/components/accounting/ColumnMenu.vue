@@ -1,10 +1,11 @@
 <script setup lang="ts">
 /** A column's settings (name, type, required/optional, nullable/not nullable, default, order, delete) under its
  *  header in the sheet; with no column it adds one (its type follows the name until a type is picked). */
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ArrowDown, ArrowUp, Check, LoaderCircle, Trash2, X } from '@lucide/vue'
 import type { AccountingColumn, ColumnPatch } from '~/composables/useAccountingApi'
 import { useAppPreferences } from '~/composables/useAppPreferences'
+import { useFieldErrors } from '~/composables/useFieldErrors'
 import { COLUMN_TYPES, DEFAULT_NOW, DEFAULT_TODAY, columnLetter, suggestColumn, type ColumnType } from '~/utils/accounting'
 
 const props = defineProps<{ column: AccountingColumn | null; index: number; count: number; anchor: DOMRect; busy?: boolean; error?: string }>()
@@ -16,7 +17,8 @@ const form = reactive({
 })
 const typeChosen = ref(Boolean(props.column))
 const confirmDelete = ref(false)
-const nameMissing = ref(false)
+const errors = useFieldErrors(() => ({ name: [form.name, t(form.name.trim() ? '' : 'acFieldRequired')] }))
+watch(() => props.error, text => { if (text) errors.fail(text, ...(text === t('acColumnRepeated') ? ['name'] : [])) })
 const menu = ref<HTMLElement | null>(null)
 /** Under the header, or above it when the space below is short; never taller than the room it has. */
 const style = computed(() => {
@@ -38,7 +40,6 @@ const kinds = computed<DefaultKind[]>(() => (form.data_type === 'date' ? ['none'
 const setKind = (value: DefaultKind) => { form.default_value = value === 'none' ? null : value === 'today' ? DEFAULT_TODAY : value === 'now' ? DEFAULT_NOW : '' }
 function onName(value: string) {
   form.name = value
-  nameMissing.value = false
   if (!typeChosen.value) Object.assign(form, suggestColumn(value))
 }
 function onType(value: ColumnType) {
@@ -48,7 +49,7 @@ function onType(value: ColumnType) {
 }
 
 function apply() {
-  if (!form.name.trim()) { nameMissing.value = true; menu.value?.querySelector('input')?.focus(); return }
+  if (!errors.check()) return
   const defaultValue = form.default_value === '' ? null : form.default_value
   emit('apply', { name: form.name.trim(), data_type: form.data_type, required: form.required, nullable: form.nullable,
     ...(defaultValue === null ? { clear_default: true, default_value: null } : { default_value: defaultValue }) })
@@ -78,10 +79,10 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', outside))
       <button type="button" class="ac-icon-btn" :aria-label="t('close')" @click="emit('close')"><X :size="15" /></button>
     </header>
     <form class="ac-colmenu-body" novalidate @submit.prevent="apply">
-      <label class="ac-field" :class="{ invalid: nameMissing }">
+      <label class="ac-field" :class="{ invalid: errors.wrong('name') }">
         <span>{{ t('acColumnName') }} *</span>
-        <input :value="form.name" maxlength="120" dir="auto" :aria-invalid="nameMissing" @input="onName(($event.target as HTMLInputElement).value)">
-        <small v-if="nameMissing" class="ac-error">{{ t('acFieldRequired') }}</small>
+        <input :value="form.name" maxlength="120" dir="auto" v-bind="errors.field('name')" @input="onName(($event.target as HTMLInputElement).value)">
+        <FieldError :errors="errors" name="name" />
       </label>
       <label class="ac-field">
         <span>{{ t('acType') }}</span>
@@ -111,7 +112,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', outside))
         <input v-if="kind === 'text'" v-model="form.default_value" maxlength="120" dir="auto" :aria-label="t('acDefaultText')">
         <small class="ac-hint">{{ t('acDefaultHint') }}</small>
       </label>
-      <p v-if="error" class="ac-alert" role="alert">{{ error }}</p>
+      <p v-if="errors.rest()" class="ac-alert" role="alert">{{ errors.rest() }}</p>
       <footer>
         <template v-if="column">
           <button type="button" class="ac-icon-btn" :disabled="busy || index === 0" :aria-label="t('acMoveBefore')" :title="t('acMoveBefore')" @click="emit('move', index - 1)"><ArrowUp :size="15" class="ac-turn" /></button>

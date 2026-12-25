@@ -2,6 +2,7 @@
 import { defineAsyncComponent, computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { canManageMerchants as canManageMerchantsFor, canViewDashboard } from '~/utils/access'
 import { useAutosave } from '~/composables/useAutosave'
+import { useFieldErrors } from '~/composables/useFieldErrors'
 import {
   ArrowUpRight, Boxes, CalendarDays, CircleCheck,
   Clock3, Package, PackageCheck, PackageX, RefreshCw, ShieldCheck,
@@ -41,6 +42,10 @@ const stockAnalyticsLoading = ref(false)
 const stockAnalyticsError = ref('')
 const analyticsStartDate = ref('')
 const analyticsEndDate = ref('')
+const dateErrors = useFieldErrors(() => ({
+  from: [analyticsStartDate.value, t(!analyticsStartDate.value ? 'invRequired' : analyticsEndDate.value && analyticsStartDate.value > analyticsEndDate.value ? 'dateOrder' : '')],
+  to: [analyticsEndDate.value, t(analyticsEndDate.value ? '' : 'invRequired')],
+}))
 const analyticsGroupBy = ref<'day' | 'week' | 'month'>('day')
 const analyticsMerchantFilter = ref('')
 const analyticsProductFilter = ref('')
@@ -318,11 +323,13 @@ onBeforeUnmount(() => {
         </div>
         <label class="analytics-field">
           <span>{{ t('fromDate') }}</span>
-          <input v-model="analyticsStartDate" type="date" lang="en-US" :max="analyticsEndDate || undefined">
+          <input v-model="analyticsStartDate" v-bind="dateErrors.field('from')" type="date" lang="en-US" :max="analyticsEndDate || undefined">
+          <FieldError :errors="dateErrors" name="from" />
         </label>
         <label class="analytics-field">
           <span>{{ t('toDate') }}</span>
-          <input v-model="analyticsEndDate" type="date" lang="en-US" :min="analyticsStartDate || undefined">
+          <input v-model="analyticsEndDate" v-bind="dateErrors.field('to')" type="date" lang="en-US" :min="analyticsStartDate || undefined">
+          <FieldError :errors="dateErrors" name="to" />
         </label>
         <label class="analytics-field analytics-field-compact">
           <span>{{ t('granularity') }}</span>
@@ -346,7 +353,7 @@ onBeforeUnmount(() => {
             <option v-for="product in productFilterOptions" :key="product.product_id" :value="product.product_id">{{ product.product_name }}</option>
           </select>
         </label>
-        <button class="analytics-apply" type="button" :disabled="stockAnalyticsLoading || refreshing || !analyticsStartDate || !analyticsEndDate || analyticsStartDate > analyticsEndDate" @click="loadDashboard">
+        <button class="analytics-apply" type="button" :disabled="stockAnalyticsLoading || refreshing" @click="dateErrors.check() && loadDashboard()">
           {{ stockAnalyticsLoading || refreshing ? t('analyticsLoading') : t('applyFilters') }}
         </button>
       </div>

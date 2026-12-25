@@ -16,6 +16,7 @@ import StoreImportForm from './StoreImportForm.vue'
 import { useAdminApi, type ImportedListing } from '~/composables/useAdminApi'
 import { useAppPreferences } from '~/composables/useAppPreferences'
 import { savedDraft } from '~/composables/useAutosave'
+import { useFieldErrors } from '~/composables/useFieldErrors'
 import { useConfirm } from '~/composables/useConfirm'
 import { useCurrentUser } from '~/composables/useCurrentUser'
 import type { ImportInfo } from '~/stores/productDraft'
@@ -66,6 +67,7 @@ function openProductPage() {
 }
 
 const store = computed(() => importStore(link.value))
+const errors = useFieldErrors(() => ({ link: [link.value, t(store.value ? '' : 'importInvalidLink')] }))
 const storeBusy = ref(false)
 const busy = computed(() => storeBusy.value || phase.value !== 'idle')
 
@@ -188,12 +190,7 @@ async function run() {
   error.value = ''
   errorDetail.value = ''
   linkInvalid.value = false
-  if (!store.value) {
-    error.value = t('importInvalidLink')
-    linkInvalid.value = true
-    input.value?.focus()
-    return
-  }
+  if (!errors.check()) return
   if (await addDraftInUse() && !await confirm({ title: t('importReplaceTitle'), message: t('importReplaceMessage'), confirmLabel: t('importReplace') })) return
   controller = new AbortController()
   const { signal } = controller
@@ -259,7 +256,7 @@ onBeforeUnmount(() => {
       </div>
 
       <StoreImportForm v-if="mode === 'store'" :dealer="initialDealer" @busy="storeBusy = $event" @cancel="emit('close')" @started="storeStarted" />
-      <form v-else class="pi-body" novalidate @submit.prevent="run">
+      <form v-else class="pi-body" novalidate @submit.prevent="run" @focusout="errors.leave">
         <p id="pi-intro" class="pi-intro">{{ t('importIntro') }}</p>
         <ul class="pi-stores" :aria-label="t('importStores')">
           <li v-for="item in IMPORT_STORES" :key="item.id" :class="{ active: store === item.id }">{{ item.label }}</li>
@@ -276,11 +273,13 @@ onBeforeUnmount(() => {
             spellcheck="false"
             placeholder="https://www.amazon.eg/dp/…"
             :disabled="busy"
-            :aria-invalid="linkInvalid"
-            aria-describedby="pi-error"
+            v-bind="errors.field('link')"
+            :aria-invalid="errors.wrong('link') || linkInvalid"
+            :aria-describedby="errors.wrong('link') ? errors.id('link') : 'pi-error'"
             @input="error = ''; errorDetail = ''; linkInvalid = false"
           >
         </label>
+        <FieldError :errors="errors" name="link" />
         <div v-if="error" id="pi-error" class="pi-error" role="alert">
           <TriangleAlert :size="16" aria-hidden="true" />
           <div>
@@ -321,7 +320,7 @@ onBeforeUnmount(() => {
 
         <footer class="pi-actions">
           <button type="button" class="pi-cancel" @click="cancel">{{ t('cancel') }}</button>
-          <button type="submit" class="pi-import" :disabled="busy || !link.trim()">
+          <button type="submit" class="pi-import" :disabled="busy">
             <LoaderCircle v-if="busy" :size="15" class="pi-spin" /><Link2 v-else :size="15" />{{ t('importAction') }}
           </button>
         </footer>
@@ -373,7 +372,6 @@ onBeforeUnmount(() => {
 .pi-field { display: grid; gap: 6px; font-size: 13px; font-weight: 700; }
 .pi-field input { height: 44px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--text); font: inherit; font-weight: 500; }
 .pi-field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
-html[data-theme] .pi-field input[aria-invalid="true"] { border-color: var(--danger) !important; box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent) !important; }
 .pi-error { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent); border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--danger); font-size: 13px; font-weight: 700; }
 .pi-error svg { flex: none; margin-top: 2px; }
 .pi-error > div { display: grid; gap: 3px; min-width: 0; }

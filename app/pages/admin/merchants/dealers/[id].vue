@@ -15,6 +15,8 @@ import { useImportBadges } from '../../../../composables/useImportBadges'
 import {
   importPreviewPath, useStoreImportApi, type Dealer, type DealerProduct, type StoreImport,
 } from '../../../../composables/useStoreImportApi'
+import SearchSuggest from '../../../../components/common/SearchSuggest.vue'
+import type { EntityAutocompleteItem } from '../../../../types/catalog'
 import { canManageMerchants } from '../../../../utils/access'
 
 useSeoMeta({ title: 'Dealer · AI Warehouse', description: "A dealer's products and store imports." })
@@ -51,6 +53,15 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
 /** A product opens in Product inventory (searched by its name, then opened). */
 const productLink = (product: DealerProduct) => ({ path: '/admin/productInventory', query: { search: product.name, product: product.id } })
 
+/** Under the search bar while typing; choosing one opens it, as its row does. */
+const suggestions = computed<EntityAutocompleteItem[]>(() => products.value.map(product => ({
+  id: product.id, label: nameOf(product), photo: product.cover_url ? apiUrl(product.cover_url) : null, description: [product.brand, product.category].filter(Boolean).join(' · '),
+})))
+function openSuggestion(item: EntityAutocompleteItem) {
+  const product = products.value.find(row => row.id === item.id)
+  if (product) void navigateTo(productLink(product))
+}
+
 async function loadDealer() {
   try {
     const answer = await api.dealer(dealerId.value)
@@ -60,17 +71,20 @@ async function loadDealer() {
     error.value = cause instanceof Error ? cause.message : t('tryAgain')
   }
 }
+let request = 0 // a slow answer never replaces the one asked for after it
 async function loadProducts() {
+  const ticket = ++request
   listLoading.value = true
   try {
     const answer = await api.dealerProducts(dealerId.value, { search: search.value.trim(), limit: PAGE, offset: page.value * PAGE })
+    if (ticket !== request) return
     products.value = answer.items
     total.value = answer.total
     void badges.load(answer.items.map(item => item.id))
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : t('tryAgain')
+    if (ticket === request) error.value = cause instanceof Error ? cause.message : t('tryAgain')
   } finally {
-    listLoading.value = false
+    if (ticket === request) listLoading.value = false
   }
 }
 watch(search, () => {
@@ -122,7 +136,9 @@ onMounted(async () => {
       </div>
 
       <section v-if="tab === 'products'" class="dd-panel" role="tabpanel" :aria-label="t('dealerProducts')">
-        <label class="dd-search"><Search :size="16" /><input v-model="search" type="search" :placeholder="t('siSearch')" :aria-label="t('siSearch')"></label>
+        <SearchSuggest v-slot="{ field }" v-model:query="search" :items="suggestions" :loading="listLoading" @pick="openSuggestion">
+          <label class="dd-search"><Search :size="16" /><input v-model="search" v-bind="field" type="search" :placeholder="t('siSearch')" :aria-label="t('siSearch')"></label>
+        </SearchSuggest>
         <AppLoader v-if="listLoading && !products.length" compact />
         <div v-else-if="!products.length" class="dd-state"><PackageSearch :size="24" />{{ search ? t('siNoMatch') : t('dealerNoProducts') }}</div>
         <ul v-else class="dd-products" :class="{ busy: listLoading }">
@@ -195,6 +211,8 @@ onMounted(async () => {
 .dd-panel { display: grid; gap: 12px; }
 .dd-search { display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel); color: var(--muted); }
 .dd-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font: inherit; outline: none; }
+.dd-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
+html[data-theme] .dd-search input:focus { outline: none !important; box-shadow: none !important; } /* the box around it has the focus ring */
 .dd-products, .dd-imports { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; transition: opacity var(--dur-fast); }
 .dd-products.busy { opacity: .6; }
 .dd-product, .dd-import { display: grid; align-items: center; gap: 14px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel); color: var(--text); text-decoration: none; transition: border-color var(--dur-fast), box-shadow var(--dur-fast); }

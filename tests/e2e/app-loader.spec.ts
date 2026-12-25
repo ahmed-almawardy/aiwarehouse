@@ -42,7 +42,7 @@ test('reduced motion keeps the logo still during navigation and denied access cl
   let changingPage = false
   await page.route('**/api/v1/auth/me', async route => {
     if (changingPage) await nav.pending
-    await route.fulfill({ json: changingPage ? { ...user, role: 'normal' } : user })
+    await route.fulfill({ json: changingPage ? { ...user, role: 'suspended' } : user })
   })
   await mockRealtime(page, () => ({ items: [] }))
   await page.goto('/assistant')

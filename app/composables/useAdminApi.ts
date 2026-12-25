@@ -189,14 +189,16 @@ export interface ProductDetailsPayload extends Dimensions, SavedFeatures {
   attributes: SavedAttribute[]
 }
 
-export interface DetailOption { id: string; name: string; category?: string }
+/** One of the names the product form suggests, kept in a table of its own: products save its id. */
+export interface DetailOption { id: string; name: string; photo_url?: string | null; category_id?: string; category?: string }
 
 export interface AdminProduct extends Partial<ProductDetailsPayload> {
   manufacturer_name?: string | null
   subcategory_name?: string | null
   id: string
   brand: string | null
-  /** Required; products from before categories existed are under "Other". */
+  /** Required (its id in the categories table, and its name); a product saved without one is under "Other". */
+  category_id?: string
   category?: string
   /** Optional: Amazon's fulfilment code of the product (a variant can have its own). */
   fn_sku?: string | null
@@ -445,7 +447,9 @@ export interface InventoryProductPayload extends ProductDetailsPayload {
   name: string
   name_ar: string
   brand: string | null
-  category: string
+  /** The category's id; its name only while it is a new one. */
+  category_id?: string
+  category?: string
   fn_sku: string | null
   description_ar: string
   description_en: string
@@ -465,6 +469,8 @@ export interface VariantRow {
   product_id: string
   product_name: string
   product_name_ar: string | null
+  /** Grouped lists only: how many variants the product has in all, found by the search or not. */
+  product_variants?: number
   brand: string | null
   category: string
   subcategory_name: string | null
@@ -492,6 +498,7 @@ export interface VariantRow {
   added_by: string | null
   merchant_skus?: MerchantSku[]
 }
+/** ``grouped``: a product's variants come together, and total, limit and offset count products. */
 export interface VariantsResponse { items: VariantRow[]; total: number | null; limit: number; offset: number; has_more: boolean }
 
 interface ErrorBody { detail?: string | Array<{ msg?: string; loc?: Array<string | number> }> | { message?: string; code?: string }; message?: string }
@@ -704,18 +711,18 @@ export function useAdminApi() {
     return request<{ status: string; product_id: string; notified: number }>(`/api/v1/products/${productId}/send-to-website`, { method: 'POST' })
   }
 
-  /** The categories in use, with their number of products ("Other" always included). */
+  /** The categories ("Other" always included) and the form's other lists, each name with its id. */
   function getProductCategories() {
-    return request<{ items: Array<{ name: string; products: number }>; manufacturers: DetailOption[]; subcategories: DetailOption[]; attributes: DetailOption[]; units: UnitOptions }>('/api/v1/products/categories')
+    return request<{ items: Array<DetailOption & { products: number }>; manufacturers: DetailOption[]; subcategories: DetailOption[]; attributes: DetailOption[]; units: UnitOptions }>('/api/v1/products/categories')
   }
 
-  function createDetailOption(kind: 'manufacturer' | 'subcategory' | 'attribute', name: string, category?: string) {
+  function createDetailOption(kind: 'category' | 'manufacturer' | 'subcategory' | 'attribute', name: string, category?: { category_id: string } | { category: string }) {
     return request<DetailOption>('/api/v1/products/detail-options', {
-      method: 'POST', body: JSON.stringify({ kind, name, category }),
+      method: 'POST', body: JSON.stringify({ kind, name, ...category }),
     })
   }
 
-  function updateProduct(productId: string, payload: Partial<ProductDetailsPayload> & { name?: string; name_ar?: string; brand?: string | null; category?: string; fn_sku?: string | null; description_ar?: string; description_en?: string; color_name?: string; color_hex?: string; price?: string; currency?: string; product_prop_id?: string; status?: string; merchant_id?: string | null; }) {
+  function updateProduct(productId: string, payload: Partial<ProductDetailsPayload> & { name?: string; name_ar?: string; brand?: string | null; category_id?: string; category?: string; fn_sku?: string | null; description_ar?: string; description_en?: string; color_name?: string; color_hex?: string; price?: string; currency?: string; product_prop_id?: string; status?: string; merchant_id?: string | null; }) {
     return realtimeRequest<{ product: AdminProduct }>('products.update', { product_id: productId, ...payload })
   }
 
@@ -849,10 +856,10 @@ export function useAdminApi() {
   }
 
   /** The Products page: variants, newest first unless a sort is given. */
-  function getVariants(params: { search?: string; stockStatus?: string; sort?: VariantSort | 'name_ar'; order?: SortOrder; limit?: number; offset?: number } = {}) {
+  function getVariants(params: { search?: string; stockStatus?: string; sort?: VariantSort | 'name_ar'; order?: SortOrder; grouped?: boolean; limit?: number; offset?: number } = {}) {
     return realtimeRequest<VariantsResponse>('products.variants', {
       search: params.search || '', stock_status: params.stockStatus || '', sort: params.sort || 'created', order: params.order || 'desc',
-      limit: params.limit ?? 25, offset: params.offset ?? 0,
+      grouped: params.grouped ?? false, limit: params.limit ?? 25, offset: params.offset ?? 0,
     })
   }
 

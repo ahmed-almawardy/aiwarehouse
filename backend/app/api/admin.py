@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, Response
+from pydantic import ValidationError
 from sqlalchemy import and_, func, or_, select, update, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -411,8 +412,10 @@ async def admin_list_products(
         term = f"%{search.strip()}%"
         conditions.append(or_(
             Product.name.ilike(term),
+            Product.name_ar.ilike(term),
             Product.brand.ilike(term),
             sku_search_condition(term),
+            Product.id.in_(select(ProductBarcode.product_id).where(ProductBarcode.value.ilike(term))),
             Product.description_ar.ilike(term),
             Product.description_en.ilike(term),
         ))
@@ -459,6 +462,7 @@ async def admin_list_variants(
     stock_status: str | None = Query(default=None, pattern="^(in_stock|sold_out)$"),
     sort: str = Query(default="created", pattern=f"^({'|'.join(SORTS)})$", description="The column to sort by, over every page"),
     order: str = Query(default="desc", pattern="^(asc|desc)$"),
+    grouped: bool = Query(default=False, description="A product's variants together; limit, offset and total count products"),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
@@ -468,7 +472,7 @@ async def admin_list_variants(
     read_only = actor.role == "normal"  # like the product list: no catalog totals and no staff e-mail addresses
     return await list_variants(
         db, search=search, stock_status=stock_status, sort=sort, order=order, limit=limit, offset=offset,
-        with_total=not read_only, show_actor=not read_only, with_skus=not read_only,
+        with_total=not read_only, show_actor=not read_only, with_skus=not read_only, grouped=grouped,
     )
 
 
@@ -877,11 +881,11 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
         await websocket.close(code=1013)
         return
 
-    async def send_command_error(command_id: str | None, message: str, detail: dict | None = None, status: int = 400) -> None:
+    async def send_command_error(command_id: str | None, message: str, detail: dict | list | None = None, status: int = 400) -> None:
         # ``status`` (as over HTTP) lets the browser pick a plain message for the person (utils/friendlyError.ts).
         await websocket.send_json({
             "type": "command_error", "command_id": command_id, "message": message, "status": status,
-            **({"code": detail.get("code"), "detail": detail} if detail else {}),
+            **({"code": detail.get("code")} if isinstance(detail, dict) and detail else {}), **({"detail": detail} if detail else {}),
         })
 
     async def execute_command(payload: dict) -> None:
@@ -975,7 +979,7 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                             search=str(payload.get("search") or "")[:160] or None,
                             stock_status=str(payload.get("stock_status") or "") or None,
                             sort=str(payload.get("sort") or "created"), order="asc" if payload.get("order") == "asc" else "desc",
-                            limit=max(1, min(int(payload.get("limit", 25)), 100)),
+                            grouped=payload.get("grouped") is True, limit=max(1, min(int(payload.get("limit", 25)), 100)),
                             offset=max(0, int(payload.get("offset", 0))), db=db, actor=actor,
                         )
                     elif command_type == "products.inventory":
@@ -1228,11 +1232,14 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
             else:
                 await send_command_error(command_id, str(exc.detail), status=exc.status_code)
         except (ValueError, TypeError) as exc:
+            # Accounts and merchants: which fields were refused, so the form can say it under them. Never what was typed.
+            fields = [{"loc": list(error["loc"]), "msg": "Invalid value"} for error in exc.errors()] \
+                if isinstance(exc, ValidationError) and command_type.startswith(("users.", "merchants.")) else None
             # Pydantic includes rejected inputs in exception strings, including passwords.
             if command_type.startswith("users."):
-                await send_command_error(command_id, "Invalid account details.", status=422)
+                await send_command_error(command_id, "Invalid account details.", fields, 422)
             else:
-                await send_command_error(command_id, f"Invalid command payload: {exc}", status=422)
+                await send_command_error(command_id, f"Invalid command payload: {exc}", fields, 422)
         except Exception:
             logger.exception("Realtime WebSocket command failed: %s", command_type)
             await send_command_error(command_id, "The realtime command could not be completed", status=500)

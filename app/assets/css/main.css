@@ -507,6 +507,7 @@ body { background:var(--panel-2); color:var(--text); }
 .report-quick-actions button:disabled { opacity:.5; cursor:wait; }
 @media(max-width:640px) { .report-quick-actions { padding-inline:12px; } .report-quick-actions>span { width:100%; } }
 
+.report-date-error { flex-basis:100%; }
 .report-date-picker { display:inline-flex; align-items:center; gap:6px; padding:4px 7px; border:1px solid var(--line); border-radius:999px; color:var(--muted); background:var(--panel); }
 .report-date-picker input { width:120px; border:0; outline:0; color:var(--muted); background:transparent; font:inherit; font-size:11px; }
 .report-date-submit { padding:6px 9px; border:1px solid var(--accent-border); border-radius:999px; color:var(--accent-contrast); background:color-mix(in srgb, var(--accent) 55%, var(--panel)); font-size:11px; font-weight:750; cursor:pointer; }
@@ -648,8 +649,19 @@ html[data-theme] .admin-content :is(p,small,label,td), html[data-theme] .product
 html[data-theme] .product-title-copy small, html[data-theme] .detail-meta-grid span,
 html[data-theme] .muted, html[data-theme] .metric-footnote, html[data-theme] .role-name { color:var(--muted) !important; }
 /* …but error messages stay red: the muted rule above would grey any <p>, <small>, <label> or <td> that is an error. */
-html[data-theme] .admin-content :is(p,small,label,td):is(.pi-error, .inv-error, .so-error, .wd-error, .ac-error, .ac-alert, .mp-error, .merchant-error, .users-error, .page-error, .call-error, .notification-error, .approval-error, .user-review-error, .internal-chat-error),
-html[data-theme] .admin-content :is(.pi-error, .inv-error, .so-error, .wd-error, .ac-error, .ac-alert, .mp-error, .merchant-error, .users-error, .page-error, .call-error, .notification-error, .approval-error, .user-review-error, .internal-chat-error) :is(p,small) { color:var(--danger) !important; }
+html[data-theme] .admin-content :is(p,small,label,td):is(.pi-error, .inv-error, .so-error, .wd-error, .ac-error, .ac-alert, .mp-error, .merchant-error, .users-error, .page-error, .call-error, .notification-error, .approval-error, .user-review-error, .internal-chat-error, .field-error, [role='alert']),
+html[data-theme] .admin-content :is(.pi-error, .inv-error, .so-error, .wd-error, .ac-error, .ac-alert, .mp-error, .merchant-error, .users-error, .page-error, .call-error, .notification-error, .approval-error, .user-review-error, .internal-chat-error, .field-error) :is(p,small) { color:var(--danger) !important; }
+/* A form's wrong field (useFieldErrors): red outline, light red tint, red focus ring, and what is wrong in red under it. The red
+   goes on the box around an input that has no border of its own ([data-field-box]). */
+html[data-theme] :is(input,select,textarea)[data-field][aria-invalid='true']:not([data-field-box] *), html[data-theme] [data-field-box]:has([aria-invalid='true']) {
+  border-color:var(--danger) !important; background:color-mix(in srgb,var(--danger-soft) 55%,var(--input-bg)) !important;
+}
+html[data-theme] :is(input,select,textarea)[data-field][aria-invalid='true']:not([data-field-box] *):focus, html[data-theme] [data-field-box]:has([aria-invalid='true']):focus-within {
+  box-shadow:0 0 0 4px color-mix(in srgb,var(--danger) 22%,transparent) !important; outline-color:var(--danger) !important;
+}
+html[data-theme] [data-field-box]:has([aria-invalid='true']) input { background:transparent !important; } /* one tint, the box's */
+html[data-theme] .field-error { display:flex; align-items:flex-start; gap:6px; min-width:0; margin:0; color:var(--danger) !important; font-size:12.5px; font-weight:650; line-height:1.5; text-align:start; overflow-wrap:anywhere; }
+.field-error::before { content:'!'; flex:none; display:grid; place-items:center; width:15px; height:15px; margin-top:2px; border-radius:50%; background:var(--danger); color:var(--panel); font-size:10.5px; font-weight:900; line-height:1; }
 html[data-theme] .chat-scroll-area, html[data-theme] .admin-content { background:transparent !important; }
 
 /* Premium workspace frame: the admin area now feels like one coherent product. */

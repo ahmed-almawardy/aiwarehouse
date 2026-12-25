@@ -16,7 +16,8 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import Product, ProductMedia, ProductMerchantStock, ProductProp, ProductPropsMerchantsSku, StockReceipt
+from app.models.entities import Product, ProductBarcode, ProductMedia, ProductMerchantStock, ProductProp, ProductPropsMerchantsSku, StockReceipt
+from app.services.barcodes import assign_variant_barcode
 from app.services.inventory import resolve_active_merchant
 from app.services.withdrawals import withdraw_batch
 
@@ -37,11 +38,12 @@ def variant_label(prop) -> str:
 
 
 async def plan_order(db: AsyncSession, product_id, items: list[dict], merchant_id=None, *, lock: bool = False,
-                     with_photos: bool = False) -> dict:
+                     for_file: bool = False) -> dict:
     """What each variant's quantity costs, stock row by stock row (oldest first).
 
     ``product_id``: every variant must belong to this product; None: the variants may come from several products.
-    ``with_photos``: each line also gets ``photo_path``, the variant's cover photo on disk (for the exported files only).
+    ``for_file`` (the exported files only): each line also gets ``photo_path``, the variant's cover photo on disk, and
+    ``barcode``, its own barcode's value; a variant from before every variant got one is given it now, and the caller commits.
     """
     only = _uuid(product_id, "product") if product_id is not None else None
     if only is not None and await db.scalar(select(Product.id).where(Product.id == only)) is None:
@@ -93,7 +95,13 @@ async def plan_order(db: AsyncSession, product_id, items: list[dict], merchant_i
         skus[sku.prop_id].append(sku)
 
     covers: dict[UUID, str] = {}
-    if with_photos:
+    barcodes: dict[UUID, str] = {}
+    if for_file:
+        barcodes = dict((await db.execute(select(ProductBarcode.product_prop_id, ProductBarcode.value)
+                                          .where(ProductBarcode.product_prop_id.in_(ids)))).all())
+        for prop_id in ids:
+            if prop_id not in barcodes:
+                barcodes[prop_id] = (await assign_variant_barcode(db, props[prop_id])).value
         for media in (await db.scalars(
             select(ProductMedia).where(ProductMedia.product_prop_id.in_(ids), ProductMedia.kind == "photo")
             .order_by(ProductMedia.position, ProductMedia.created_at)
@@ -131,7 +139,7 @@ async def plan_order(db: AsyncSession, product_id, items: list[dict], merchant_i
             "parts": [{**part, "unit_price": format(part["unit_price"], ".2f"),
                        "total": format(part["unit_price"] * part["quantity"], ".2f")} for part in parts],
             "split": len(parts) > 1, "total": format(total, ".2f"),
-            **({"photo_path": covers.get(prop_id) or prop.photo_path} if with_photos else {}),
+            **({"photo_path": covers.get(prop_id) or prop.photo_path, "barcode": barcodes[prop_id]} if for_file else {}),
         })
     single = next(iter(products.values())) if len(products) == 1 else None  # one product: its names head the order
     return {
@@ -164,15 +172,15 @@ async def stock_out_order(db: AsyncSession, product_id, *, merchant_id, items: l
 # ------------------------------------------------------------------------------------------------------------- files
 LABELS = {
     "en": {"title": "Stock-out order", "product": "Product", "products": "Products", "merchant": "Stock out to", "date": "Date",
-           "number": "#", "photo": "Photo", "variant": "Variant", "sku": "Merchant SKU", "fn_sku": "FN SKU", "quantity": "Quantity",
+           "number": "#", "photo": "Photo", "variant": "Variant", "barcode": "Barcode", "sku": "Merchant SKU", "fn_sku": "FN SKU", "quantity": "Quantity",
            "received": "Received on", "earlier": "Earlier stock", "continued": "(continued)", "grand": "Total",
            "split": "Some quantities come from more than one stock: the oldest stock first, then the next."},
     "ar": {"title": "تحرير الطلبية (للصرف)", "product": "المنتج", "products": "المنتجات", "merchant": "الصرف لـ", "date": "التاريخ",
-           "number": "#", "photo": "الصورة", "variant": "النوع", "sku": "كود التاجر", "fn_sku": "FN SKU", "quantity": "الكمية",
+           "number": "#", "photo": "الصورة", "variant": "النوع", "barcode": "الباركود", "sku": "كود التاجر", "fn_sku": "FN SKU", "quantity": "الكمية",
            "received": "تاريخ الاستلام", "earlier": "مخزون قديم", "continued": "(تكملة)", "grand": "الإجمالي",
            "split": "فيه كميات متقسمة على أكتر من مخزون: الأقدم الأول، وبعده اللي بعده."},
 }
-COLUMNS = 8  # #, photo, product, variant, merchant SKU, FN SKU, quantity, received on (no prices: the file is for packing)
+PHOTO, BARCODE = 1, 4  # the columns of a row of ``_rows`` that are drawn, not only written
 
 
 def _thumbnail(path: str | None) -> io.BytesIO | None:
@@ -195,6 +203,23 @@ def _thumbnail(path: str | None) -> io.BytesIO | None:
         return None
 
 
+def _drawable(value: str) -> bool:
+    """Whether CODE-128 has every letter of this barcode; of any other (an old one typed by hand) only the value is written."""
+    return value not in ("", "—") and value.isascii() and value.isprintable()
+
+
+def _barcode_picture(value: str) -> io.BytesIO:
+    """The bars of a barcode, for a sheet (its number is written under them)."""
+    from barcode import Code128
+    from barcode.writer import ImageWriter
+
+    stream = io.BytesIO()
+    Code128(value, writer=ImageWriter()).write(stream, options={
+        "module_width": 0.339, "module_height": 11, "quiet_zone": 3.4, "write_text": False, "dpi": 300})  # 4 dots a bar
+    stream.seek(0)
+    return stream
+
+
 def _name(item: dict, lang: str) -> str:
     """A product's name in the file's language (the English one when it has no Arabic one)."""
     return ((item.get("product_name_ar") if lang == "ar" else None) or item.get("product_name") or "").strip()
@@ -202,20 +227,22 @@ def _name(item: dict, lang: str) -> str:
 
 def _rows(plan: dict, lang: str) -> tuple[dict, list[list]]:
     """The table: one row per stock row a variant's units come from (a split variant takes two rows or more), then the
-    total quantity. Column 1 is the photo: the variant's ``photo_path`` on its first row, drawn by each file's renderer.
+    total quantity. Column PHOTO is the variant's ``photo_path`` and column BARCODE its barcode's value, on its first row: each
+    file's renderer draws them. No prices: the file is for packing.
     """
     text = LABELS[lang]
-    header = [text["number"], text["photo"], text["product"], text["variant"], text["sku"], text["fn_sku"], text["quantity"], text["received"]]
+    header = [text["number"], text["photo"], text["product"], text["variant"], text["barcode"], text["sku"], text["fn_sku"],
+              text["quantity"], text["received"]]
     body = []
     for number, line in enumerate(plan["lines"], 1):
         for index, part in enumerate(line["parts"]):
             first = index == 0
             received = part["received_at"][:10] if part["received_at"] else text["earlier"]
             body.append([number if first else "", (line.get("photo_path") or None) if first else None,
-                         _name(line, lang) if first else "", line["variant"] if first else text["continued"],
+                         _name(line, lang) if first else "", line["variant"] if first else text["continued"], (line.get("barcode") or "—") if first else "",
                          (line["sku"] or "—") if first else "", (line.get("fn_sku") or "—") if first else "",
                          part["quantity"], received])
-    footer = ["", None, text["grand"], "", "", "", sum(line["quantity"] for line in plan["lines"]), ""]
+    footer = ["", None, text["grand"], "", "", "", "", sum(line["quantity"] for line in plan["lines"]), ""]
     return text, [header, *body, footer]
 
 
@@ -236,13 +263,18 @@ def _facts(plan: dict, lang: str) -> list[tuple[str, str]]:
 def order_xlsx(plan: dict, lang: str = "en") -> bytes:
     from openpyxl import Workbook
     from openpyxl.drawing.image import Image as SheetImage
+    from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor
+    from openpyxl.drawing.xdr import XDRPositiveSize2D
     from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils.units import pixels_to_EMU
 
     text, table = _rows(plan, lang)
     book = Workbook()
     sheet = book.active
     sheet.title = text["title"][:31]
     sheet.sheet_view.rightToLeft = lang == "ar"
+    sheet.page_setup.orientation, sheet.page_setup.paperSize = "landscape", sheet.PAPERSIZE_A4
+    sheet.sheet_properties.pageSetUpPr.fitToPage, sheet.page_setup.fitToHeight = True, 0  # printed: every column on the page
     sheet.append([text["title"]])
     sheet["A1"].font = Font(bold=True, size=14)
     # One cell each ("Product: …"): the text runs over the empty cells beside it, column A stays narrow for "#".
@@ -251,7 +283,8 @@ def order_xlsx(plan: dict, lang: str = "en") -> bytes:
     start = sheet.max_row + 2  # a blank row, then the table (an appended empty row does not count)
     for offset, row in enumerate(table):
         number = start + offset
-        photo = _thumbnail(row[1]) if offset else None
+        photo = _thumbnail(row[PHOTO]) if offset else None
+        bars = _barcode_picture(row[BARCODE]) if offset and _drawable(row[BARCODE]) else None
         for column, cell in enumerate(row if not offset else [row[0], None, *row[2:]], 1):
             sheet.cell(row=number, column=column, value=cell)
         if photo:  # 56 px in a 48 pt row: small-medium, like a list thumbnail
@@ -259,17 +292,27 @@ def order_xlsx(plan: dict, lang: str = "en") -> bytes:
             scale = 56 / max(picture.width, picture.height)
             picture.width, picture.height = round(picture.width * scale), round(picture.height * scale)
             sheet.add_image(picture, f"B{number}")
+        if bars:  # over the number, centred in the 262 px wide column, with wide bars: printed, the sheet shrinks to the page
+            picture = SheetImage(bars)
+            picture.width, picture.height = min(round(picture.width * 96 / 300), 254), 38
+            left = max(0, (262 - picture.width) // 2)
+            picture.anchor = OneCellAnchor(
+                _from=AnchorMarker(col=BARCODE, colOff=pixels_to_EMU(left), row=number - 1, rowOff=pixels_to_EMU(4)),
+                ext=XDRPositiveSize2D(pixels_to_EMU(picture.width), pixels_to_EMU(picture.height)))
+            sheet.add_image(picture)
+        if photo or bars:
             sheet.row_dimensions[number].height = 48
     for cell in sheet[start]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="172A45")
     for cell in sheet[sheet.max_row]:  # the total
         cell.font = Font(bold=True)
-    for column, width in zip("ABCDEFGH", (5, 10, 30, 24, 20, 16, 11, 18)):
+    for column, width in zip("ABCDEFGHI", (5, 10, 30, 24, 36.7, 20, 16, 11, 18)):
         sheet.column_dimensions[column].width = width
     for row in sheet.iter_rows(min_row=start):
         for cell in row:
             cell.alignment = Alignment(horizontal="right" if lang == "ar" else "left", vertical="center")
+        row[BARCODE].alignment = Alignment(horizontal="center", vertical="bottom" if row[0].row > start else "center")
     if any(line["split"] for line in plan["lines"]):
         sheet.cell(row=sheet.max_row + 2, column=1, value=text["split"])
     stream = io.BytesIO()
@@ -280,11 +323,13 @@ def order_xlsx(plan: dict, lang: str = "en") -> bytes:
 def order_pdf(plan: dict, lang: str = "en") -> bytes:
     from xml.sax.saxutils import escape
 
+    from reportlab.graphics.barcode.code128 import Code128
     from reportlab.lib import colors
-    from reportlab.lib.enums import TA_LEFT, TA_RIGHT
-    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+    from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
+    from reportlab.lib.utils import simpleSplit
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
@@ -305,6 +350,7 @@ def order_pdf(plan: dict, lang: str = "en") -> bytes:
     body_style = ParagraphStyle("OrderBody", fontName=font, fontSize=9, leading=12, alignment=align, textColor=colors.HexColor("#28354A"))
     cell_style = ParagraphStyle("OrderCell", parent=body_style, fontSize=8.5, leading=11)
     head_style = ParagraphStyle("OrderHead", parent=cell_style, textColor=colors.white)
+    code_style = ParagraphStyle("OrderBarcode", parent=cell_style, fontSize=8, leading=10, alignment=TA_CENTER)
 
     text, table = _rows(plan, lang)
     data = []
@@ -317,12 +363,27 @@ def order_pdf(plan: dict, lang: str = "en") -> bytes:
         picture.drawWidth, picture.drawHeight = picture.imageWidth * scale, picture.imageHeight * scale
         return picture
 
+    def barcode(value: str):
+        """The bars with the number under them, as wide as the column holds (at most 0.33 mm a bar)."""
+        number = Paragraph(escape(say(value)), code_style)
+        if not _drawable(value):
+            return number
+        bar = min(0.33 * mm, 58 * mm / Code128(value, barWidth=1, quiet=True).width)
+        code = Code128(value, barWidth=bar, barHeight=9 * mm, quiet=True, barFillColor=colors.black, barStrokeColor=colors.black)
+        code.hAlign = "CENTER"
+        return [code, number]
+
+    def written(value, style, width):
+        """A cell's text. Its lines are broken before Arabic is shaped for drawing: afterwards the last words would come first."""
+        lines = simpleSplit(str(value if value is not None else ""), font, style.fontSize, width - 12)  # 6 pt of padding a side
+        return Paragraph("<br/>".join(escape(say(line)) for line in lines), style)
+
+    widths = [width * mm for width in (9, 17, 46, 34, 62, 31, 26, 18, 26)]  # 269 mm: the text width of A4 on its side
     for index, row in enumerate(table):
         style = head_style if index == 0 else cell_style
-        cells = [photo(cell) if index and column == 1 else Paragraph(escape(say(str(cell if cell is not None else ""))), style)
-                 for column, cell in enumerate(row)]
+        cells = [photo(cell) if index and column == PHOTO else barcode(cell) if index and column == BARCODE
+                 else written(cell, style, widths[column]) for column, cell in enumerate(row)]
         data.append(list(reversed(cells)) if rtl else cells)
-    widths = [8 * mm, 17 * mm, 34 * mm, 30 * mm, 27 * mm, 24 * mm, 17 * mm, 24 * mm]  # 181 mm: the A4 text width
     grid = Table(data, colWidths=list(reversed(widths)) if rtl else widths, repeatRows=1)
     footer_rows = 1
     grid.setStyle(TableStyle([
@@ -340,6 +401,6 @@ def order_pdf(plan: dict, lang: str = "en") -> bytes:
     if any(line["split"] for line in plan["lines"]):
         story += [Spacer(1, 4 * mm), Paragraph(escape(say(text["split"])), body_style)]
     stream = io.BytesIO()
-    SimpleDocTemplate(stream, pagesize=A4, leftMargin=14 * mm, rightMargin=14 * mm, topMargin=16 * mm, bottomMargin=16 * mm,
+    SimpleDocTemplate(stream, pagesize=landscape(A4), leftMargin=14 * mm, rightMargin=14 * mm, topMargin=16 * mm, bottomMargin=16 * mm,
                       title=_title(plan, lang) or text["title"]).build(story)
     return stream.getvalue()

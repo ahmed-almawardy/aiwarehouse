@@ -216,7 +216,7 @@ async def list_receipts(
     if search and search.strip():
         term = f"%{search.strip()}%"
         conditions.append(or_(
-            func.coalesce(Product.name, StockReceipt.product_name).ilike(term), Product.brand.ilike(term),
+            func.coalesce(Product.name, StockReceipt.product_name).ilike(term), Product.name_ar.ilike(term), Product.brand.ilike(term),
             StockReceipt.sku.ilike(term), func.coalesce(Merchant.name, StockReceipt.merchant_name).ilike(term),
             func.coalesce(ProductProp.color_name, StockReceipt.color_name).ilike(term),
         ))

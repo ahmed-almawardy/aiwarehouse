@@ -79,37 +79,16 @@ async function createMerchant(name: string): Promise<EntityAutocompleteItem> {
   return { id: String(merchant.id), label: merchant.name, description: t(MERCHANT_TYPE_KEYS[merchant.merchant_type] || 'otherMerchant') }
 }
 
-/* Category (required): suggestions from the categories in use; a new one is typed (or added from the list). The draft keeps
- * the saved name; the default "Other" shows as "أخرى" in Arabic, and either word means it. */
-const { units, inputs, load, loading, loadFailed, busy, failure, select, create, categoryKey } = useProductDetails(store.draft, props.product)
+/* Category (required): searched by its name, saved by its id; a new one is typed (or added from the list). The default "Other"
+ * shows as "أخرى" in Arabic, and either word means it. */
+const { units, inputs, load, loading, loadFailed, busy, failure, select, create, writeCategory, createCategory, categoryKey } = useProductDetails(store.draft, props.product)
 const errorForProduct = (key: string) => fieldError('product', key)
 const dimensionsInvalid = computed(() => dimensionKeys.some(errorForProduct))
-const categories = ref<string[]>([OTHER_CATEGORY])
-const categoryLabel = (name: string) => (name === OTHER_CATEGORY ? t('invCategoryOther') : name)
-const categoryItems = computed<EntityAutocompleteItem[]>(() => categories.value
-  .map(name => ({ id: name, label: categoryLabel(name) }))
-  .sort((a, b) => a.label.localeCompare(b.label, locale.value)))
 const categoryText = computed({
-  get: () => categoryLabel(store.draft.product.category ?? ''),
-  set: (value: string) => {
-    const previous = categoryKey.value
-    const typed = value.trim().toLowerCase()
-    store.draft.product.category = ['other', 'أخرى', 'اخرى', t('invCategoryOther').toLowerCase()].includes(typed) ? OTHER_CATEGORY : value
-    if (previous !== categoryKey.value) {
-      store.draft.product.subcategoryId = null
-      if (failure.value?.kind === 'subcategory') failure.value = null
-    }
-  },
+  get: () => (store.draft.product.category === OTHER_CATEGORY ? t('invCategoryOther') : store.draft.product.category ?? ''),
+  set: (value: string) => writeCategory(['other', 'أخرى', 'اخرى', t('invCategoryOther').toLowerCase()].includes(value.trim().toLowerCase()) ? OTHER_CATEGORY : value),
 })
-async function createCategory(name: string): Promise<EntityAutocompleteItem> {
-  const clean = name.split(/\s+/).filter(Boolean).join(' ')
-  if (!categories.value.includes(clean)) categories.value.push(clean)
-  return { id: clean, label: categoryLabel(clean) }
-}
-async function loadOptions() {
-  categories.value = [...new Set([...categories.value, ...await load()])]
-}
-onMounted(loadOptions)
+onMounted(load)
 
 const firstField = ref<HTMLInputElement | null>(null)
 const body = ref<HTMLElement | null>(null)
@@ -468,7 +447,7 @@ onBeforeUnmount(() => {
                 <span>{{ t('invCategory') }} *</span>
                 <EntityAutocomplete
                   v-model="categoryText"
-                  :items="categoryItems"
+                  :items="inputs.category"
                   allow-create
                   :create-option="createCategory"
                   :create-label="t('invCategoryCreate')"
@@ -495,7 +474,7 @@ onBeforeUnmount(() => {
             :open="foldOpen('product:optional', false)" @update:open="setFold('product:optional', $event)"
           >
             <p v-if="loadFailed" class="inv-alert" role="alert">
-              {{ t('invOptionsFailed') }} <button type="button" @click="loadOptions">{{ t('tryAgain') }}</button>
+              {{ t('invOptionsFailed') }} <button type="button" @click="load">{{ t('tryAgain') }}</button>
             </p>
             <div class="inv-grid">
               <ProductLookup id="manufacturerId" :title="t('invManufacturer')"

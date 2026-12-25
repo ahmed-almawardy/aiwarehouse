@@ -41,7 +41,7 @@ def test_migration_chain_has_one_head():
             parents.update(parent)
         elif parent:
             parents.add(parent)
-    assert revisions - parents == {"20261227_0036"}, "Unexpected migration head(s)"
+    assert revisions - parents == {"20261228_0037"}, "Unexpected migration head(s)"
 
 
 def test_legacy_revision_anchor_is_the_parent_of_the_current_baseline():
@@ -89,3 +89,15 @@ def test_features_migration_keeps_old_products_and_records_edits_in_the_audit():
     assert 'op.add_column("products", sa.Column(field, sa.String(100)))' in upgrade  # nullable: products from before have none
     assert 'sa.ForeignKey("products.id", ondelete="CASCADE")' in upgrade and "_audit(WITH_FEATURES)" in upgrade
     assert downgrade.index("_audit(") < downgrade.index("op.drop_table") < downgrade.index("op.drop_column")
+
+
+def test_categories_migration_moves_the_database_functions_before_the_old_column_goes():
+    """Two functions of the database read the name on the product: both must know the id before the name is dropped."""
+    revision = (MIGRATIONS / "20261228_0037_categories.py").read_text(encoding="utf-8")
+    upgrade, downgrade = revision.split("def upgrade()", 1)[1].split("def downgrade()", 1)
+    dropped = upgrade.index('op.drop_column("products", "category")')
+    assert upgrade.index("DROP TRIGGER product_category_options") < upgrade.index("CREATE OR REPLACE FUNCTION ensure_general_subcategory()") < dropped
+    assert upgrade.index("_audit((CHANGED, HISTORY))") < dropped
+    # Pointing the rows at their category is not an edit: no history, no notification.
+    assert upgrade.index("DISABLE TRIGGER USER") < upgrade.index("SET category_id = categories.id") < upgrade.index("ENABLE TRIGGER USER")
+    assert downgrade.index("_audit(") < downgrade.index('op.drop_column("products", "category_id")') < downgrade.index('op.drop_table("categories")')

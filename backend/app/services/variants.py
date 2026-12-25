@@ -1,4 +1,4 @@
-"""The Products page: one row per variant (not per stock row, unlike the withdrawals ledger).
+"""The Products page: one row per variant (not per stock row, unlike the withdrawals ledger), a product's variants together.
 
 Each row shows the variant's photo, its product and color, barcode, category, price (its newest stock row's unit price; 0 without one or
 when the quantity is 0), the units available, its availability and its stock status, and can be sorted by any of them. Its details
@@ -15,6 +15,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
 from app.models.entities import (
+    Category,
     Product,
     ProductBarcode,
     ProductMerchantStock,
@@ -48,12 +49,12 @@ def _available_units():
 #: What each column of the page sorts by, which is what it shows. ``name_ar``: the Arabic title, else the English one.
 SORTS = {
     "created": lambda: [ProductProp.created_at],
-    "photo": lambda: [func.coalesce(ProductProp.photo_path, "") != ""],  # the variants without a photo first
+    "photo": lambda: [case((func.coalesce(ProductProp.photo_path, "") != "", 1), else_=0)],  # the variants without a photo first
     "name": lambda: [func.lower(Product.name)],
     "name_ar": lambda: [func.lower(func.coalesce(func.nullif(Product.name_ar, ""), Product.name))],
     "barcode": lambda: [select(ProductBarcode.value).where(ProductBarcode.product_prop_id == ProductProp.id)
                         .correlate(ProductProp).scalar_subquery()],
-    "category": lambda: [func.lower(Product.category), func.lower(Subcategory.name)],
+    "category": lambda: [func.lower(Category.name), func.lower(Subcategory.name)],
     "price": lambda: [case((ProductProp.quantity > 0, func.coalesce(newest_stock_price_sql(), 0)), else_=0)],
     "quantity": lambda: [_available_units()],
     "availability": lambda: [_level_order(_available_units())],
@@ -81,37 +82,68 @@ def search_conditions(search: str | None, stock_status: str | None = None) -> li
 
 async def list_variants(
     db: AsyncSession, *, search: str | None = None, stock_status: str | None = None, sort: str = "created", order: str = "desc",
-    limit: int = 25, offset: int = 0, with_total: bool = True, show_actor: bool = True, with_skus: bool = False,
+    limit: int = 25, offset: int = 0, with_total: bool = True, show_actor: bool = True, with_skus: bool = False, grouped: bool = False,
 ) -> dict:
     """Variants, newest first unless ``sort`` (one of ``SORTS``) and ``order`` say otherwise; rows that tie stay newest first.
-    ``with_total=False`` fetches one extra row instead of counting (read-only accounts). ``with_skus``: each row also has its merchant SKUs."""
+    ``with_total=False`` fetches one extra row instead of counting (read-only accounts). ``with_skus``: each row also has its merchant SKUs.
+    ``grouped``: a product's variants come together, and ``limit``, ``offset`` and ``total`` count products, so no product is cut
+    by the end of a page. A product stands where the first of its variants would in that order; ``product_variants`` is how many
+    it has in all, found by the search or not. Its variants follow the same order, or the order they were added in for ``created``."""
     conditions = search_conditions(search, stock_status)
     options = [selectinload(ProductProp.barcodes), selectinload(ProductProp.merchant_stocks)]
     if with_skus:
         options.append(selectinload(ProductProp.sku_rel).selectinload(ProductPropsMerchantsSku.merchant))
-    base = select(ProductProp, Product, User.email, Subcategory.name).join(Product, Product.id == ProductProp.product_id).outerjoin(
+    base = select(ProductProp, Product, User.email, Category.name, Subcategory.name).join(Product, Product.id == ProductProp.product_id).join(
+        Category, Category.id == Product.category_id).outerjoin(
         User, User.id == ProductProp.created_by_user_id,
     ).outerjoin(Subcategory, Subcategory.id == Product.subcategory_id).options(*options).where(*conditions)
     columns = SORTS.get(sort, SORTS["created"])()
-    ordered = base.order_by(
-        *((column.asc() if order == "asc" else column.desc()).nulls_last() for column in columns),
-        ProductProp.created_at.desc(), ProductProp.id.desc(),
-    ).offset(offset)
+
+    def ranked(values):
+        return ((value.asc() if order == "asc" else value.desc()).nulls_last() for value in values)
+
+    ordered = base.order_by(*ranked(columns), ProductProp.created_at.desc(), ProductProp.id.desc())
     total: int | None = None
-    if with_total:
+    counts: dict = {}
+    if grouped:
+        keys = select(
+            ProductProp.product_id.label("product_id"), ProductProp.created_at.label("added"),
+            *(column.label(f"key_{index}") for index, column in enumerate(columns)),
+        ).join(Product, Product.id == ProductProp.product_id).join(Category, Category.id == Product.category_id).outerjoin(
+            Subcategory, Subcategory.id == Product.subcategory_id).where(*conditions).subquery()
+        first = func.min if order == "asc" else func.max
+        page = select(keys.c.product_id).group_by(keys.c.product_id).order_by(
+            *ranked(first(keys.c[f"key_{index}"]) for index in range(len(columns))), func.max(keys.c.added).desc(), keys.c.product_id.desc(),
+        ).offset(offset)
+        if with_total:
+            total = int(await db.scalar(select(func.count(keys.c.product_id.distinct()))) or 0)
+            products = list((await db.scalars(page.limit(limit))).all())
+            has_more = offset + len(products) < total
+        else:
+            products = list((await db.scalars(page.limit(limit + 1))).all())
+            has_more = len(products) > limit
+            products = products[:limit]
+        place = {product_id: index for index, product_id in enumerate(products)}
+        rows = (await db.execute(ordered.where(ProductProp.product_id.in_(products)))).all()
+        if sort == "created":  # newest or oldest products first; a product's own variants stay as they were added, its main one first
+            rows = sorted(rows, key=lambda row: (row[0].created_at, row[0].id))
+        rows = sorted(rows, key=lambda row: place[row[1].id])
+        counts = dict((await db.execute(select(ProductProp.product_id, func.count(ProductProp.id))
+                                        .where(ProductProp.product_id.in_(products)).group_by(ProductProp.product_id))).all())
+    elif with_total:
         total = int(await db.scalar(
             select(func.count(ProductProp.id)).join(Product, Product.id == ProductProp.product_id).where(*conditions)
         ) or 0)
-        rows = (await db.execute(ordered.limit(limit))).all()
+        rows = (await db.execute(ordered.offset(offset).limit(limit))).all()
         has_more = offset + len(rows) < total
     else:
-        rows = (await db.execute(ordered.limit(limit + 1))).all()
+        rows = (await db.execute(ordered.offset(offset).limit(limit + 1))).all()
         has_more = len(rows) > limit
         rows = rows[:limit]
     averages = await variant_averages(db, [prop.id for prop, *_ in rows])
     prices = await newest_stock_prices(db, [prop.id for prop, *_ in rows])
     items = []
-    for prop, product, email, subcategory in rows:
+    for prop, product, email, category, subcategory in rows:
         quantity = max(int(prop.quantity or 0), 0)
         # Same rule as the catalogue (services/catalog.py): a merchant never holds less than 0.
         available = max(quantity - sum(max(int(row.quantity or 0), 0) for row in prop.merchant_stocks), 0)
@@ -124,7 +156,7 @@ async def list_variants(
             "product_name": product.name,
             "product_name_ar": product.name_ar,
             "brand": product.brand,
-            "category": product.category,
+            "category": category,
             "subcategory_name": subcategory,
             "color_name": prop.color_name,
             "color_hex": prop.color_hex,
@@ -143,6 +175,7 @@ async def list_variants(
             "barcode_image": f"/api/v1/products/{product.id}/props/{prop.id}/barcode.svg" if barcode else None,
             "created_at": prop.created_at.isoformat() if prop.created_at else None,
             "added_by": email if show_actor else None,
+            **({"product_variants": counts.get(product.id, 1)} if grouped else {}),
             **({"merchant_skus": serialize_merchant_skus(prop.sku_rel)} if with_skus else {}),
         })
     return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": has_more}

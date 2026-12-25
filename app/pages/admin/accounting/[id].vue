@@ -26,6 +26,7 @@ import { useCurrentUser } from '../../../composables/useCurrentUser'
 import { canUseAccounting } from '../../../utils/access'
 import { useConfirm } from '../../../composables/useConfirm'
 import { useAutosave } from '../../../composables/useAutosave'
+import { useFieldErrors } from '../../../composables/useFieldErrors'
 import { ACCOUNTING_REASON_KEYS } from '../../../i18n/accounting'
 import { ApiError } from '../../../utils/apiError'
 import { FILE_TYPES, columnLetter, draftProblems, fillText, type CalcSettings, type MatchRule } from '../../../utils/accounting'
@@ -310,6 +311,9 @@ async function download(kind: 'export' | 'calc') {
 const closeDownloads = (event: MouseEvent) => { if (!(event.target as HTMLElement).closest('.sp-download')) downloadOpen.value = false }
 
 /* ---------------------------------------------------------------- settings */
+const nameErrors = useFieldErrors(() => ({ name: [settings.value?.name ?? '', t(settings.value?.name.trim() ? '' : 'acFieldRequired')] }))
+/** At the bottom: the save's failure, or that there is something red above, until it is fixed. */
+const settingsNote = computed(() => settingsError.value || (settingsShowErrors.value && Object.keys(settingsProblems.value).length ? t('acFixErrors') : ''))
 const settingsDialog = ref<HTMLElement | null>(null)
 let backToCalc = false // opened from the result: closing them shows it again
 function openSettings() {
@@ -323,6 +327,7 @@ function openSettings() {
   }
   settingsShowErrors.value = false
   settingsError.value = ''
+  nameErrors.reset()
 }
 
 function closeSettings() {
@@ -339,17 +344,18 @@ function escapeSettings(event: KeyboardEvent) {
 async function saveSettings() {
   if (!settings.value) return
   settingsShowErrors.value = true
-  if (!settings.value.name.trim()) { settingsError.value = t('acFieldRequired'); return }
-  if (Object.keys(settingsProblems.value).length) { settingsError.value = t('acFixErrors'); return }
-  settingsBusy.value = true
   settingsError.value = ''
+  if (!nameErrors.check() || Object.keys(settingsProblems.value).length) return
+  settingsBusy.value = true
   try {
     template.value = await api.updateTemplate(id.value, { name: settings.value.name.trim(), match_rules: settings.value.match_rules, calc_settings: settings.value.calc_settings })
     settings.value = null
     if (backToCalc) openCalc()
     else notice.value = t('acSettingsSaved')
   } catch (cause) {
-    settingsError.value = errorText(cause)
+    const text = errorText(cause)
+    if (text === t('acTemplateNameTaken')) nameErrors.fail(text, 'name')
+    else settingsError.value = text
   } finally {
     settingsBusy.value = false
   }
@@ -517,9 +523,10 @@ onBeforeUnmount(() => { document.removeEventListener('mousedown', closeDownloads
         </header>
         <div class="ac-modal-body">
           <div class="sp-settings-top">
-            <label class="ac-field" :class="{ invalid: settingsShowErrors && !settings.name.trim() }">
+            <label class="ac-field" :class="{ invalid: nameErrors.wrong('name') }">
               <span>{{ t('acTemplateName') }} *</span>
-              <input v-model="settings.name" maxlength="160" dir="auto" :aria-invalid="settingsShowErrors && !settings.name.trim()">
+              <input v-model="settings.name" maxlength="160" dir="auto" v-bind="nameErrors.field('name')">
+              <FieldError :errors="nameErrors" name="name" />
             </label>
             <div class="ac-field">
               <span>{{ t('acLinkedMerchant') }}</span>
@@ -529,7 +536,7 @@ onBeforeUnmount(() => { document.removeEventListener('mousedown', closeDownloads
             </div>
           </div>
           <AccountingRulesEditor v-model:rules="settings.match_rules" v-model:calc="settings.calc_settings" :columns="settingsColumns" :problems="settingsProblems" />
-          <p v-if="settingsError" class="ac-alert" role="alert">{{ settingsError }}</p>
+          <p v-if="settingsNote" class="ac-alert" role="alert">{{ settingsNote }}</p>
         </div>
         <footer>
           <button type="button" class="ac-btn danger sp-delete" @click="deleteTemplate"><Trash2 :size="15" />{{ t('acDeleteTemplate') }}</button>

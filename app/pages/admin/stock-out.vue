@@ -4,6 +4,7 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight, ImageOff, LoaderCircle, 
 import AdminShell from '../../components/AdminShell.vue'
 import AnimatedNumber from '../../components/AnimatedNumber.vue'
 import MiniPager from '../../components/common/MiniPager.vue'
+import SearchSuggest from '../../components/common/SearchSuggest.vue'
 import StockSearchResults from '../../components/StockSearchResults.vue'
 import VariantStocksModal from '../../components/VariantStocksModal.vue'
 import { prefetchOnIdle } from '../../utils/prefetchOnIdle'
@@ -16,6 +17,7 @@ import { useMerchantsStore } from '../../stores/merchants'
 import { useCurrentUser } from '../../composables/useCurrentUser'
 import { useAppPreferences } from '../../composables/useAppPreferences'
 import { useAutosave } from '../../composables/useAutosave'
+import { useFieldErrors } from '../../composables/useFieldErrors'
 import { descriptionBoth, descriptionFor } from '../../utils/descriptions'
 import { variantLabel } from '../../utils/variantLabel'
 
@@ -62,7 +64,6 @@ const stock = useStockRows()
 /** The stock rows matching the search, shown as standalone results (found without opening a product and its variant). */
 const hits = useStockSearch({ order: 'asc' })
 const form = ref({ merchantName: '', merchantId: null as string | null, quantity: '' })
-const formError = ref('')
 const saving = ref(false)
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -117,18 +118,21 @@ function formatDate(value?: string | null) {
 }
 
 /* ----------------------------------------------------------------- data */
+let request = 0 // a slow answer never replaces the one asked for after it
 async function loadProducts(quiet = false) {
+  const ticket = ++request
   if (!quiet) loading.value = true
   error.value = ''
   try {
     const result = await api.getProducts({ search: search.value.trim() || undefined, order: 'asc', limit: pageSize, offset: page.value * pageSize })
+    if (ticket !== request) return
     products.value = result.items
     total.value = result.total
     hasMore.value = result.has_more
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : t('tryAgain')
+    if (ticket === request) error.value = cause instanceof Error ? cause.message : t('tryAgain')
   } finally {
-    loading.value = false
+    if (ticket === request) loading.value = false
   }
 }
 
@@ -165,6 +169,12 @@ watch(search, () => {
   searchTimer = setTimeout(() => { page.value = 0; void loadProducts(); void hits.load(search.value) }, 300)
 })
 
+/** Under the search bar while typing; choosing one searches for it and opens it. */
+const suggestions = computed<EntityAutocompleteItem[]>(() => products.value.map(product => ({
+  id: product.id, label: product.name, photo: productImage(product) || null,
+  description: [product.brand, `${t('batchesCount')}: ${formatNumber(product.product_props.length)}`, `${t('quantity')}: ${formatNumber(product.product_props.reduce((sum, batch) => sum + batch.quantity, 0))}`].filter(Boolean).join(' · '),
+})))
+
 function goToPage(next: number) {
   if (next < 0 || next >= totalPages.value || next === page.value) return
   page.value = next
@@ -177,12 +187,20 @@ function toggleProduct(product: AdminProduct) {
 }
 
 /* ----------------------------------------------------------------- withdraw */
+const errors = useFieldErrors(() => {
+  const { merchantName, merchantId, quantity } = form.value
+  const units = Number(quantity)
+  return {
+    merchant_id: [merchantName, t(merchants.value.some(item => item.id === merchantId && item.is_active) ? '' : 'selectMerchantFirst')],
+    quantity: [quantity, t(target.value && Number.isSafeInteger(units) && units >= 1 && units <= withdrawable(target.value) ? '' : 'withdrawQuantityInvalid')],
+  }
+})
 function openWithdraw(product: AdminProduct, batch: ProductPropBatch, row: MerchantReceipt | null = null) {
   const next = { product, batch, row }
   if (!canWithdraw.value || withdrawable(next) === 0) return
   target.value = next
   form.value = { merchantName: '', merchantId: null, quantity: String(withdrawable(next)) }
-  formError.value = ''
+  errors.reset()
 }
 
 async function confirmWithdraw() {
@@ -190,11 +208,9 @@ async function confirmWithdraw() {
   const { product, batch } = target.value
   const merchant = merchants.value.find(item => item.id === form.value.merchantId && item.is_active)
   const quantity = Number(form.value.quantity)
-  if (!merchant) { formError.value = t('selectMerchantFirst'); return }
-  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > withdrawable(target.value)) { formError.value = t('withdrawQuantityInvalid'); return }
+  if (!errors.check() || !merchant) return
   const row = target.value.row
   saving.value = true
-  formError.value = ''
   try {
     const result = await api.withdrawBatch(product.id, batch.id, { merchant_id: merchant.id, quantity, receipt_id: row?.id })
     const index = products.value.findIndex(item => item.id === product.id)
@@ -204,7 +220,7 @@ async function confirmWithdraw() {
     // A stock withdrawn to 0 leaves the lists (and its tab in the variant's pop-up).
     await Promise.all([stocksOf.value?.batch.id === batch.id ? stocksModal.value?.reload() : null, hits.reload()])
   } catch (cause) {
-    formError.value = cause instanceof Error ? cause.message : t('withdrawFailed')
+    errors.refuse(cause, t('withdrawFailed'))
   } finally {
     saving.value = false
   }
@@ -252,10 +268,12 @@ onBeforeUnmount(() => {
 <template>
   <AdminShell active="stock-out" :title="t('stockOut')" :subtitle="t('stockOutSubtitle')">
     <section class="so-toolbar">
-      <label class="so-search">
-        <Search :size="16" />
-        <input v-model="search" type="search" :placeholder="t('searchProducts')" :aria-label="t('searchProducts')" maxlength="160">
-      </label>
+      <SearchSuggest v-slot="{ field }" class="so-search-list" v-model:query="search" :items="suggestions" :loading="loading" fill @pick="expandedId = $event.id">
+        <label class="so-search">
+          <Search :size="16" />
+          <input v-model="search" v-bind="field" type="search" :placeholder="t('searchProducts')" :aria-label="t('searchProducts')" maxlength="160">
+        </label>
+      </SearchSuggest>
       <button type="button" class="so-icon-button" :title="t('refresh')" :aria-label="t('refresh')" @click="loadProducts(); hits.reload()">
         <RefreshCw :size="16" />
       </button>
@@ -366,7 +384,7 @@ onBeforeUnmount(() => {
             <div><p>{{ target.product.name }}</p><h2 id="so-withdraw-title">{{ t('withdrawBatch') }}</h2></div>
             <button type="button" class="so-icon-button" :disabled="saving" :aria-label="t('cancel')" @click="closeWithdraw"><X :size="18" /></button>
           </header>
-          <form @submit.prevent="confirmWithdraw">
+          <form novalidate @submit.prevent="confirmWithdraw" @focusout="errors.leave">
             <p class="so-summary">
               <span class="so-color"><i :style="{ backgroundColor: target.batch.color_hex }" /><bdi>{{ variantLabel(target.batch) }}</bdi></span>
               <span>{{ formatMoney(unitPrice(target.batch), target.batch.currency) }}</span>
@@ -376,18 +394,18 @@ onBeforeUnmount(() => {
               {{ t('withdrawFromRow') }}: <time :datetime="target.row.received_at || undefined">{{ formatDate(target.row.received_at) }}</time>
               · <bdi>{{ target.row.merchant_name || '—' }}</bdi> · {{ t('rowLeft').replace('{count}', formatNumber(target.row.remaining_quantity)) }}
             </p>
-            <label class="so-field">
+            <div class="so-item"><label class="so-field">
               <span>{{ t('withdrawTo') }} *</span>
-              <LazyCommonEntityAutocomplete v-model="form.merchantName" v-model:selected-id="form.merchantId" :items="merchantOptions" :placeholder="t('selectMerchant')" :maxlength="160" allow-create :create-option="createMerchant" :create-label="t('invCreateMerchant')" />
-            </label>
-            <label class="so-field">
+              <LazyCommonEntityAutocomplete v-bind="errors.field('merchant_id')" v-model="form.merchantName" v-model:selected-id="form.merchantId" :items="merchantOptions" :placeholder="t('selectMerchant')" :maxlength="160" allow-create :create-option="createMerchant" :create-label="t('invCreateMerchant')" />
+            </label><FieldError :errors="errors" name="merchant_id" /></div>
+            <div class="so-item"><label class="so-field">
               <span>{{ t('withdrawQuantity') }} *</span>
-              <input v-model="form.quantity" type="number" dir="ltr" lang="en-US" min="1" :max="withdrawable(target)" step="1" required>
-            </label>
-            <p v-if="formError" class="so-error" role="alert">{{ formError }}</p>
+              <input v-model="form.quantity" v-bind="errors.field('quantity')" type="number" dir="ltr" lang="en-US" min="1" :max="withdrawable(target)" step="1" required>
+            </label><FieldError :errors="errors" name="quantity" /></div>
+            <p v-if="errors.rest()" class="so-error" role="alert">{{ errors.rest() }}</p>
             <footer>
               <button type="button" class="so-secondary" :disabled="saving" @click="closeWithdraw">{{ t('cancel') }}</button>
-              <button type="submit" class="so-primary" :disabled="saving || !form.merchantId">
+              <button type="submit" class="so-primary" :disabled="saving">
                 <LoaderCircle v-if="saving" class="spin" :size="15" /><Check v-else :size="15" />{{ t('confirmWithdraw') }}
               </button>
             </footer>

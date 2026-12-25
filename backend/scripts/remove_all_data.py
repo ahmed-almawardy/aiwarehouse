@@ -50,6 +50,8 @@ def truncate_all_tables(database_url: str, schema: str = "public", exclude: set[
     with SessionLocal() as session:
         with session.begin():
             session.execute(text(sql))
+            if "categories" in tables:  # the category of every product saved without one (OTHER_CATEGORY_ID)
+                session.execute(text("INSERT INTO categories (id, name) VALUES ('00000000-0000-4000-8000-000000000001', 'Other')"))
 
     print("\nAll target tables truncated and identity sequences reset.")
 

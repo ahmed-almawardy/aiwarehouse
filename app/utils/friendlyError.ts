@@ -6,6 +6,7 @@
  * Messages live in i18n/errors.ts.
  */
 import { messages } from '../i18n/messages'
+import { ApiError } from './apiError'
 
 const pageLanguage = (): 'ar' | 'en' =>
   (typeof document !== 'undefined' && document.documentElement.lang?.startsWith('ar') ? 'ar' : 'en')
@@ -77,4 +78,12 @@ export function friendlyError(status: number | undefined, technical = ''): strin
   if (status >= 500) return say('err_server')
   if (status >= 400) return say('err_checkInput')
   return say('err_unknown')
+}
+
+/** A failed `$fetch` (the sign-in and sign-up pages, before there is a session) as the same error every other request gives. */
+export function fetchError(cause: unknown): ApiError {
+  const { statusCode, data } = cause as { statusCode?: number; data?: { detail?: unknown } }
+  const detail = data?.detail
+  const technical = !statusCode ? String(cause) : typeof detail === 'string' ? detail : JSON.stringify(detail ?? '')
+  return new ApiError(friendlyError(statusCode, technical), { status: statusCode, detail })
 }

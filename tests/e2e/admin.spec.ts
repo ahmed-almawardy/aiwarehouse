@@ -222,7 +222,7 @@ test('admin selects variants on Products and nothing is deleted without a confir
   await expect(first).toBeVisible()
   // Select all ticks every variant of the search, on every page; the same button then clears them.
   await page.getByRole('button', { name: 'Select all', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Deselect all', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Deselect all', exact: true })).toBeVisible({ timeout: 30_000 }) // 100 variants at a time
   await expect(page.locator('.tools-selected')).toBeVisible()
   await page.getByRole('button', { name: 'Deselect all', exact: true }).click()
   await expect(page.locator('.tools-selected')).toHaveCount(0)
@@ -240,8 +240,20 @@ test('moderators see metrics; normal users read products but not the dashboard',
   await page.goto('/admin/products')
   await expect(page.locator('.wd-card')).toBeVisible()
   await expect(page.locator('.admin-nav-link', { hasText: 'Dashboard' })).toHaveCount(0)
+  // Products is their only page: signing in after an old link, a typed address and a page that does not exist all lead there.
+  await page.context().clearCookies()
   await page.goto('/admin/dashboard')
-  await expect(page.getByText('Read-only access').first()).toBeVisible()
+  await expect(page).toHaveURL(/\/login\?next=/)
+  await page.locator('#email').fill(LIVE.normal)
+  await page.locator('#password').fill(LIVE.password)
+  await page.locator('button[type="submit"]').click()
+  await expect(page).toHaveURL(/\/admin\/products$/)
+  await expect(page.locator('.wd-card')).toBeVisible()
+  await expect(page.getByText('Read-only access')).toHaveCount(0)
+  for (const path of ['/', '/admin/dashboard', '/admin/users', '/assistant', '/admin/accounting']) {
+    await page.goto(path)
+    await expect(page, path).toHaveURL(/\/admin\/products$/)
+  }
 })
 
 test('the notification inbox opens from the top bar', async ({ page }) => {

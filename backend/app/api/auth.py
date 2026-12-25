@@ -14,6 +14,7 @@ from app.core.account_sessions import get_or_create_account_token
 from app.db.session import get_db
 from app.models.entities import AccountSession, AdminNotification, User
 from app.schemas import (Credentials, SignUpRequest, UserView)
+from app.services.user_management import check_phone
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
 
@@ -34,10 +35,7 @@ async def register(data: SignUpRequest, db: AsyncSession = Depends(get_db)):
     existing_email = await db.scalar(select(User).where(User.email == email))
     if existing_email:
         raise HTTPException(status_code=409, detail="An account with this email already exists")
-    # Accounts from before the fixed +2 may have the same number as 010…, 2010… or 002010….
-    existing_phone = await db.scalar(select(User).where(User.phone.in_([phone, phone[1:], phone[2:], f"00{phone[1:]}"])).limit(1))
-    if existing_phone:
-        raise HTTPException(status_code=409, detail="An account with this phone number already exists")
+    await check_phone(db, phone)
 
     # Public registration never creates a session. A superadmin must review and
     # activate the account before it can authenticate or call protected APIs.

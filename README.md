@@ -39,6 +39,10 @@ Revision `20261226_0035` adds the description bullets to products (none on the p
 product history. Downgrading it deletes the bullets only.
 Revision `20261227_0036` adds the features and attributes (empty on the products you have) and records their edits in the product
 history. Downgrading it deletes the features, the attributes and the list of their names only.
+Revision `20261228_0037` gives categories a table of their own. Every category in use becomes one row (spellings that differ only in capitals
+become the one most products use), and products and subcategories keep its id instead of its name. Products keep their category and
+subcategory, and nothing is added to their history. **Back up the database first**, and restart the backend right after: the older backend
+cannot read the new tables. Downgrading writes the names back.
 
 ## Verification
 
@@ -183,6 +187,9 @@ columns. The API no longer returns or accepts `description` for products and var
 downgrade rebuilds the combined text, but only from what the two columns hold.
 
 HTTPS with nginx on the instance: see `deploy/nginx/host/README.md`.
+
+**Stock-out order files.** No migration. The PDF (A4 on its side) and the Excel file have each variant's own barcode, drawn so that it scans from
+paper, with its number under it. A variant from before every variant got a barcode is given one when it is first exported.
 
 **Products page (sortable columns).** No migration. `LOW_STOCK_QUANTITY` (default 5) in `backend/.env` is the number of units at or
 below which a variant shows as "Limited quantity" and "Low stock"; 0 turns that level off.
@@ -339,6 +346,6 @@ The update accepts changed fields only. New and changed passwords are never retu
 Run `python -m pytest -q tests/test_user_management.py` from `backend/` with `TEST_DATABASE_URL` pointing
 to a disposable PostgreSQL database using the asyncpg driver. These tests use a separate temporary schema.
 
-## Sign-up phone numbers
+## Phone numbers of accounts
 
-The sign-up page is for Egyptian mobiles. Egypt's flag and `+2` are fixed beside the field; the person writes the 11 digits (`010…`, `011…`, `012…` or `015…`) and the page sends `+2010…`. The server refuses a public sign-up without that `+2`. No migration: existing numbers stay as they are, and signing up with a number that is already saved without `+2` is still refused as a duplicate. The Users page accepts other numbers as before.
+The sign-up page and the Users page take Egyptian mobiles. Egypt's flag and `+2` are fixed beside the field; the person writes the 11 digits (`010…`, `011…`, `012…` or `015…`) and the page sends `+2010…`. The server refuses a number without that `+2`. No migration: existing numbers stay as they are until someone writes a new one (a saved number that is not an Egyptian mobile is shown under the field), and a number that is already saved without `+2` is still refused as a duplicate.

@@ -50,6 +50,7 @@ import type { WebSocketRpcEvent } from '../utils/websocket-rpc'
 import { canManageAccounts, canUseAssistant, canViewDashboard, landingPathFor } from '../utils/access'
 import { latinDigits } from '../utils/digits'
 import { clearUserDrafts, useAutosave } from '../composables/useAutosave'
+import { useFieldErrors } from '../composables/useFieldErrors'
 import { useCurrentUser } from '../composables/useCurrentUser'
 
 useSeoMeta({
@@ -133,6 +134,7 @@ const canEditChatMessages = computed(() => ['admin', 'dev'].includes(userRole.va
 const canGenerateReports = computed(() => ['admin', 'dev'].includes(userRole.value))
 const customReportDate = ref('')
 const reportDateMax = computed(() => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date()))
+const dateErrors = useFieldErrors(() => ({ day: [customReportDate.value, t(!customReportDate.value ? 'chooseReportDay' : customReportDate.value > reportDateMax.value ? 'dateFuture' : '')] }))
 const databaseAccessSummary = computed(() => {
   if (userRole.value === 'normal') return t('readOnlyCatalogAccess')
   if (canManageUsers.value) return t('manageProductsAndRoles')
@@ -635,7 +637,7 @@ async function sendQuickReport(period: 'today' | 'week' | 'month' | 'year') {
 
 async function sendCustomDayReport() {
   const requestedDate = customReportDate.value.trim()
-  if (!canGenerateReports.value || isSubmitting.value || !requestedDate || requestedDate > reportDateMax.value) return
+  if (!canGenerateReports.value || isSubmitting.value || !dateErrors.check()) return
   mode.value = 'database'
   note.value = `Generate a product activity report for ${requestedDate} in PDF, Excel and chart formats.`
   await nextTick()
@@ -1198,17 +1200,18 @@ onMounted(async () => {
             </button>
           </div>
 
-          <div v-if="canGenerateReports" class="report-quick-actions" :aria-label="t('reports')">
+          <div v-if="canGenerateReports" class="report-quick-actions" @focusout="dateErrors.leave" :aria-label="t('reports')">
             <span><ChartColumn :size="13" /> {{ t('reports') }}</span>
             <button type="button" :disabled="isSubmitting" @click="sendQuickReport('today')">{{ t('today') }}</button>
             <button type="button" :disabled="isSubmitting" @click="sendQuickReport('week')">{{ t('thisWeek') }}</button>
             <button type="button" :disabled="isSubmitting" @click="sendQuickReport('month')">{{ t('thisMonth') }}</button>
             <button type="button" :disabled="isSubmitting" @click="sendQuickReport('year')">{{ t('thisYear') }}</button>
-            <label class="report-date-picker">
+            <label class="report-date-picker" data-field-box>
               <CalendarDays :size="13" />
-              <input v-model="customReportDate" type="date" lang="en-US" :max="reportDateMax" :aria-label="t('chooseReportDay')">
+              <input v-model="customReportDate" v-bind="dateErrors.field('day')" type="date" lang="en-US" :max="reportDateMax" :aria-label="t('chooseReportDay')">
             </label>
-            <button type="button" class="report-date-submit" :disabled="isSubmitting || !customReportDate || customReportDate > reportDateMax" @click="sendCustomDayReport">{{ t('generateDay') }}</button>
+            <button type="button" class="report-date-submit" :disabled="isSubmitting" @click="sendCustomDayReport">{{ t('generateDay') }}</button>
+            <FieldError class="report-date-error" :errors="dateErrors" name="day" />
           </div>
 
           <div v-if="mode === 'barcode'" class="barcode-input-row">

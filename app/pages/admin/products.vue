@@ -1,7 +1,9 @@
 <script setup lang="ts">
 /**
- * Products: every variant, one row each (not one row per stock like Withdrawals), newest first, in the columns of the owner's
- * catalogue sheet: number, photo, name (with the variant's colour), barcode, category, price, quantity, availability and stock
+ * Products: every variant, one row each (not one row per stock like Withdrawals), a product's variants together: they hang like
+ * beads, each in its colour, on a thread under a heading with what they add up to (a stack of their photos, their price range,
+ * units and stock). A product folds into its heading, one by one or all at once; a single variant is one plain row. A page holds
+ * whole products (the API groups them), newest first, in the columns of the owner's catalogue sheet: number, photo, name (with the variant's colour), barcode, category, price, quantity, availability and stock
  * status. Each column sorts the whole list, not only the page on the screen; where there is no room for the columns every row
  * is a card, and a "Sort by" list does the same. The row's details window has the rest: when it was added and by whom, the
  * average price and every merchant's SKU. View only for every role except the delete below; read-only accounts do not see who
@@ -13,10 +15,11 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown, CircleCheck, CircleX, ImageOff, ListChecks, LoaderCircle, PackageSearch,
+  ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleCheck, CircleX, ImageOff, ListChecks, LoaderCircle, PackageSearch,
   RefreshCw, Search, Trash2, TriangleAlert,
 } from '@lucide/vue'
 import AdminShell from '~/components/AdminShell.vue'
+import SearchSuggest from '~/components/common/SearchSuggest.vue'
 import LedgerDetailModal, { type LedgerFact } from '~/components/LedgerDetailModal.vue'
 import ImportBadge from '../../components/ImportBadge.vue'
 import { useImportBadges } from '../../composables/useImportBadges'
@@ -30,6 +33,7 @@ import { useConfirm } from '~/composables/useConfirm'
 import { useCurrentUser } from '~/composables/useCurrentUser'
 import { canManageInventory } from '~/utils/access'
 import { OTHER_CATEGORY } from '~/utils/inventoryDraft'
+import type { EntityAutocompleteItem } from '~/types/catalog'
 import { variantLabel } from '~/utils/variantLabel'
 
 useSeoMeta({
@@ -73,6 +77,54 @@ const variantTitle = (item: VariantRow) => item.product_name_ar && locale.value 
 const categoryText = (item: VariantRow) => (item.category === OTHER_CATEGORY ? t('invCategoryOther') : item.category)
 /** "8 held by merchants": why fewer units can go out than are in stock. Merchants rarely hold any. */
 const heldText = (item: VariantRow) => (item.quantity > item.unassigned_quantity ? `${formatNumber(item.quantity - item.unassigned_quantity)} ${t('heldByMerchants')}` : '')
+
+/* -------------------------------------------------------------------- a product's variants, together */
+const LEVELS = ['in_stock', 'low_stock', 'out_of_stock'] as const
+interface Group { id: string; items: VariantRow[]; photos: string[]; units: number; prices: string; levels: Array<{ level: typeof LEVELS[number]; count: number }> }
+/** "EGP 100.00 – EGP 250.00", for each currency; variants with none left have no price (0) and are left out. */
+function priceRange(rows: VariantRow[]) {
+  const stocked = rows.filter(item => item.quantity > 0)
+  const byCurrency = new Map<string, number[]>()
+  for (const item of stocked.length ? stocked : rows) byCurrency.set(item.currency, [...byCurrency.get(item.currency) ?? [], Number(item.price)])
+  return [...byCurrency].map(([currency, prices]) => [...new Set([Math.min(...prices), Math.max(...prices)])].map(price => formatMoney(price, currency)).join(' – ')).join('\n')
+}
+const groups = computed<Group[]>(() => {
+  const byProduct = new Map<string, VariantRow[]>()
+  for (const item of items.value) byProduct.set(item.product_id, [...byProduct.get(item.product_id) ?? [], item])
+  return [...byProduct].map(([id, rows]) => ({
+    id, items: rows, photos: [...new Set(rows.flatMap(item => item.photo_url ?? []))].slice(0, 3),
+    units: rows.reduce((sum, item) => sum + item.unassigned_quantity, 0), prices: priceRange(rows),
+    levels: LEVELS.map(level => ({ level, count: rows.filter(item => item.availability === level).length })).filter(({ count }) => count),
+  }))
+})
+const variantCount = (group: Group) => {
+  const all = group.items[0]!.product_variants ?? group.items.length
+  return t(all > group.items.length ? 'groupVariantsOf' : 'groupVariants').replace('{count}', formatNumber(group.items.length)).replace('{all}', formatNumber(all))
+}
+/** Under the search bar while typing; choosing one searches for it. */
+const suggestions = computed<EntityAutocompleteItem[]>(() => groups.value.map(group => ({
+  id: group.id, label: variantTitle(group.items[0]!), photo: group.photos[0] ? api.apiUrl(group.photos[0]) : null,
+  description: [group.items.length > 1 ? variantCount(group) : variantLabel(group.items[0]!), group.prices.replaceAll('\n', ' · ')].filter(Boolean).join(' · '),
+})))
+const compact = ref(false) // every product folded into its heading
+const turned = ref(new Set<string>()) // the products that are the other way round
+const isOpen = (group: Group) => group.items.length === 1 || compact.value === turned.value.has(group.id)
+const lastTurned = ref('') // only the variants just opened slide in, not the whole page
+function turn(group: Group) {
+  const next = new Set(turned.value)
+  if (!next.delete(group.id)) next.add(group.id)
+  turned.value = next
+  lastTurned.value = group.id
+}
+function foldAll() {
+  compact.value = !compact.value
+  turned.value = new Set()
+}
+/** A product's box: all of its variants on the page ticked, some (a dash) or none. */
+const ticked = (rows: VariantRow[]) => {
+  const count = rows.filter(item => selection.value.has(item.id)).length
+  return !count ? 'none' : count === rows.length ? 'all' : 'some'
+}
 
 function variantFacts(item: VariantRow): LedgerFact[] {
   return [
@@ -129,10 +181,7 @@ function tick(rows: VariantRow[], on: boolean) {
   selection.value = next
 }
 /** The header box: all of this page's rows ticked, some (a dash) or none. */
-const pageTicked = computed(() => {
-  const count = items.value.filter(item => selection.value.has(item.id)).length
-  return !count ? 'none' : count === items.value.length ? 'all' : 'some'
-})
+const pageTicked = computed(() => ticked(items.value))
 /** A reload brings fresh rows: the ticked ones follow (their quantities may have changed). */
 watch(items, rows => {
   if (!selection.value.size) return
@@ -263,7 +312,7 @@ async function load(quiet = false) {
   try {
     const found = await api.getVariants({
       search: search.value.trim(), sort: sort.value === 'name' && locale.value === 'ar' ? 'name_ar' : sort.value, order: order.value,
-      limit: pageSize, offset: page.value * pageSize,
+      grouped: true, limit: pageSize, offset: page.value * pageSize,
     })
     if (ticket !== request) return
     data.value = found
@@ -277,8 +326,9 @@ async function load(quiet = false) {
 
 // The search and the sorting survive a page refresh (auto-save); the first load waits for them.
 let draftReady = false
-const filtersDraft = useAutosave('products.variants.filters', () => ({ search: search.value, sort: sort.value, order: order.value }), saved => {
+const filtersDraft = useAutosave('products.variants.filters', () => ({ search: search.value, sort: sort.value, order: order.value, compact: compact.value }), saved => {
   search.value = typeof saved.search === 'string' ? saved.search : ''
+  compact.value = saved.compact === true
   if (COLUMNS.includes(saved.sort)) {
     sort.value = saved.sort
     order.value = saved.order === 'asc' ? 'asc' : 'desc'
@@ -317,11 +367,16 @@ onBeforeUnmount(() => {
 <template>
   <AdminShell active="products" :title="t('products')" :subtitle="t('productsVariantsSubtitle')">
     <section class="wd-toolbar">
-      <label class="wd-search">
-        <Search :size="16" />
-        <input v-model="search" type="search" :placeholder="t('searchVariants')" :aria-label="t('searchVariants')" maxlength="160">
-      </label>
+      <SearchSuggest v-slot="{ field }" class="wd-search-list" v-model:query="search" :items="suggestions" :loading="loading" fill>
+        <label class="wd-search">
+          <Search :size="16" />
+          <input v-model="search" v-bind="field" type="search" :placeholder="t('searchVariants')" :aria-label="t('searchVariants')" maxlength="160">
+        </label>
+      </SearchSuggest>
       <button type="button" class="wd-icon-button" :title="t('refresh')" :aria-label="t('refresh')" @click="load()"><RefreshCw :size="16" /></button>
+      <button type="button" class="vr-tool" :title="t(compact ? 'unfoldHint' : 'foldHint')" @click="foldAll">
+        <component :is="compact ? ChevronsUpDown : ChevronsDownUp" :size="15" />{{ t(compact ? 'unfoldVariants' : 'foldVariants') }}
+      </button>
       <button
         v-if="canManage" type="button" class="vr-tool" :disabled="loading || selectingAll || deleting || (!items.length && allSelectedFor === null)"
         :title="t('selectAllHint')" :aria-pressed="allSelectedFor !== null" @click="selectAllVariants"
@@ -381,9 +436,48 @@ onBeforeUnmount(() => {
             </th>
           </tr>
         </thead>
-        <tbody v-if="!loading && items.length" role="rowgroup" :class="{ waiting: sorting }">
+        <template v-if="!loading">
+        <tbody v-for="(group, index) in groups" :key="group.id" role="rowgroup" :class="['vr-group', { waiting: sorting, turned: lastTurned === group.id }]">
+          <tr v-if="group.items.length > 1" role="row" :class="['vr-head', 'wd-clickable', { open: isOpen(group) }]" @click="turn(group)">
+            <td v-if="canManage" role="cell" class="vr-tick" @click.stop>
+              <label>
+                <input
+                  type="checkbox" class="vr-check" :checked="ticked(group.items) === 'all'" :indeterminate.prop="ticked(group.items) === 'some'"
+                  :aria-label="`${t('selectProductVariants')}: ${variantTitle(group.items[0]!)}`" @change="tick(group.items, ticked(group.items) !== 'all')"
+                >
+              </label>
+            </td>
+            <td role="cell" class="vr-created">{{ formatNumber(data!.offset + index + 1) }}</td>
+            <td role="cell" class="vr-photo">
+              <span class="vr-stack" aria-hidden="true">
+                <span v-for="photo in group.photos" :key="photo" class="wd-thumb"><img :src="api.apiUrl(photo)" alt="" loading="lazy"></span>
+                <span v-if="!group.photos.length" class="wd-thumb"><ImageOff :size="18" /></span>
+              </span>
+            </td>
+            <td role="cell" class="vr-name" colspan="2">
+              <button type="button" class="vr-open" :aria-expanded="isOpen(group)" :title="variantTitle(group.items[0]!)" @click.stop="turn(group)">
+                <ChevronDown :size="16" class="vr-arrow" aria-hidden="true" /><span><bdi>{{ variantTitle(group.items[0]!) }}</bdi></span>
+              </button>
+              <small class="vr-color">
+                {{ variantCount(group) }}
+                <span class="vr-colors" aria-hidden="true"><i v-for="item in group.items.slice(0, 8)" :key="item.id" :style="{ backgroundColor: item.color_hex || 'var(--muted-2)' }" /></span>
+                <ImportBadge v-if="!isOpen(group)" :kind="importBadges.productBadge(group.id)" />
+              </small>
+            </td>
+            <td role="cell" class="vr-category" :data-label="t('variantCol_category')">
+              <bdi>{{ categoryText(group.items[0]!) }}</bdi><small v-if="group.items[0]!.subcategory_name"><bdi>{{ group.items[0]!.subcategory_name }}</bdi></small>
+            </td>
+            <td role="cell" class="vr-price" :data-label="t('variantCol_price')"><bdi>{{ group.prices }}</bdi></td>
+            <td role="cell" class="vr-quantity" :data-label="t('variantCol_quantity')"><b class="wd-strong">{{ formatNumber(group.units) }}</b></td>
+            <td role="cell" class="vr-levels" colspan="2" :data-label="t('variantCol_availability')">
+              <span class="vr-bar-stock" aria-hidden="true"><i v-for="{ level, count } in group.levels" :key="level" :class="level" :style="{ flexGrow: count }" /></span>
+              <small><span v-for="{ level, count } in group.levels" :key="level" :class="level">{{ t(`availability_${level}`) }}: {{ formatNumber(count) }}</span></small>
+            </td>
+          </tr>
+          <template v-if="isOpen(group)">
           <tr
-            v-for="(item, index) in items" :key="item.id" role="row" :class="['wd-row', 'wd-clickable', { 'vr-ticked': selection.has(item.id) }]"
+            v-for="(item, bead) in group.items" :key="item.id" role="row" :style="{ '--bead': Math.min(bead, 8) }"
+            :class="['wd-row', 'wd-clickable', { 'vr-ticked': selection.has(item.id), 'vr-variant': group.items.length > 1 }]"
             :title="t('rowDetailsHint')" @click="detail = item"
           >
             <!-- Ticking a row (for Reports & tools) does not open its info window. -->
@@ -396,7 +490,10 @@ onBeforeUnmount(() => {
                 >
               </label>
             </td>
-            <td role="cell" class="vr-created">{{ formatNumber(data!.offset + index + 1) }}</td>
+            <td role="cell" class="vr-created">
+              <i v-if="group.items.length > 1" class="vr-bead" :style="{ backgroundColor: item.color_hex || 'var(--muted-2)' }" />
+              <template v-else>{{ formatNumber(data!.offset + index + 1) }}</template>
+            </td>
             <td role="cell" class="vr-photo">
               <span class="wd-thumb">
                 <img v-if="item.photo_url" v-lightbox :title="t('lightboxHint')" :src="api.apiUrl(item.photo_url)" :alt="`${variantTitle(item)} ${item.color_name}`" loading="lazy">
@@ -405,12 +502,13 @@ onBeforeUnmount(() => {
             </td>
             <td role="cell" class="vr-name">
               <button type="button" class="vr-open" :aria-label="`${t('variantDetails')}: ${variantTitle(item)} ${variantLabel(item)}`" :title="variantTitle(item)" @click.stop="detail = item">
-                <span><bdi>{{ variantTitle(item) }}</bdi></span>
+                <span><bdi>{{ group.items.length > 1 ? variantLabel(item) || '—' : variantTitle(item) }}</bdi></span>
               </button>
-              <small class="vr-color"><i :style="{ backgroundColor: item.color_hex || 'var(--muted-2)' }" /><bdi>{{ variantLabel(item) || '—' }}</bdi><ImportBadge :kind="importBadges.variantBadge(item.product_id, item.id) ?? (importBadges.productBadge(item.product_id) === 'new' ? 'new' : null)" /></small>
+              <small class="vr-color"><template v-if="group.items.length === 1"><i :style="{ backgroundColor: item.color_hex || 'var(--muted-2)' }" /><bdi>{{ variantLabel(item) || '—' }}</bdi></template><ImportBadge :kind="importBadges.variantBadge(item.product_id, item.id) ?? (importBadges.productBadge(item.product_id) === 'new' ? 'new' : null)" /></small>
             </td>
             <td role="cell" class="vr-barcode" :data-label="t('variantCol_barcode')"><bdi dir="ltr">{{ item.barcode || '—' }}</bdi></td>
-            <td role="cell" class="vr-category" :data-label="t('variantCol_category')">
+            <td v-if="group.items.length > 1" role="cell" class="vr-category" />
+            <td v-else role="cell" class="vr-category" :data-label="t('variantCol_category')">
               <bdi>{{ categoryText(item) }}</bdi><small v-if="item.subcategory_name"><bdi>{{ item.subcategory_name }}</bdi></small>
             </td>
             <td role="cell" class="vr-price" :data-label="t('variantCol_price')"><bdi>{{ formatMoney(item.price, item.currency) }}</bdi></td>
@@ -424,14 +522,16 @@ onBeforeUnmount(() => {
             </td>
             <td role="cell" :class="['vr-stock_status', item.stock_status]" :data-label="t('variantCol_stock_status')"><span>{{ t(`stock_${item.stock_status}`) }}</span></td>
           </tr>
+          </template>
         </tbody>
+        </template>
       </table>
       <AppLoader v-if="loading" />
       <div v-else-if="!items.length" class="wd-state"><PackageSearch :size="26" /><strong>{{ t('noVariants') }}</strong></div>
 
       <footer v-if="!loading && items.length" class="wd-pager">
-        <span v-if="total !== null">{{ t('showing') }} {{ formatNumber(page * pageSize + 1) }}–{{ formatNumber(page * pageSize + items.length) }} {{ t('of') }} {{ formatNumber(total) }}</span>
-        <span v-else>{{ t('showing') }} {{ formatNumber(page * pageSize + 1) }}–{{ formatNumber(page * pageSize + items.length) }}</span>
+        <span v-if="total !== null">{{ t('showing') }} {{ formatNumber(page * pageSize + 1) }}–{{ formatNumber(page * pageSize + groups.length) }} {{ t('of') }} {{ t('pagerProducts').replace('{count}', formatNumber(total)) }}</span>
+        <span v-else>{{ t('showing') }} {{ formatNumber(page * pageSize + 1) }}–{{ formatNumber(page * pageSize + groups.length) }}</span>
         <div>
           <button type="button" class="wd-icon-button" :disabled="page === 0" :aria-label="t('previousPage')" @click="goToPage(page - 1)"><ChevronLeft class="flip-rtl" :size="16" /></button>
           <button type="button" class="wd-icon-button" :disabled="!hasNext" :aria-label="t('nextPage')" @click="goToPage(page + 1)"><ChevronRight class="flip-rtl" :size="16" /></button>
@@ -460,7 +560,7 @@ onBeforeUnmount(() => {
 .vr-bar { display: none; }
 .vr-table { width: 100%; table-layout: fixed; }
 .vr-table :is(th, td) { padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: center; vertical-align: middle; }
-.vr-table tbody tr:last-child td { border-bottom: 0; }
+.vr-table tbody:last-child tr:last-child td { border-bottom: 0; }
 html[data-theme] .vr-table td { color: var(--text) !important; font-size: 13.5px; overflow-wrap: anywhere; } /* not the muted grey of the theme's cells */
 .vr-table small { display: block; font-size: 12px; line-height: 1.4; }
 .vr-table th { padding-block: 0; background: var(--panel-2); font-size: 12.5px; letter-spacing: 0; text-transform: none; }
@@ -500,6 +600,42 @@ html[data-theme] .vr-table th button:focus-visible { outline-offset: -3px !impor
 .vr-color i { width: 10px; height: 10px; flex: none; border-radius: 50%; border: 1px solid var(--line-strong); }
 .vr-price { font-weight: 650; }
 
+/* A product's heading: a stack of its variants' photos that fans out under the pointer, then what they add up to. */
+.vr-head { background: color-mix(in srgb, var(--accent-soft) 45%, var(--panel)); }
+.vr-head:hover { background: color-mix(in srgb, var(--accent-soft) 80%, var(--panel)); }
+.vr-head .vr-open { display: inline-flex; align-items: flex-start; gap: 6px; font-weight: 750; }
+.vr-arrow { flex: none; margin-top: 2px; color: var(--accent-text); transition: transform var(--dur-base) var(--ease-out); }
+.vr-head:not(.open) .vr-arrow { transform: rotate(-90deg); }
+[dir='rtl'] .vr-head:not(.open) .vr-arrow { transform: rotate(90deg); }
+.vr-stack { position: relative; display: grid; place-items: center; width: 48px; height: 48px; margin-inline: auto; }
+.vr-stack .wd-thumb { grid-area: 1 / 1; width: 40px; height: 40px; box-shadow: 0 1px 4px rgb(0 0 0 / .22); transition: transform var(--dur-base) var(--ease-out); }
+.vr-stack .wd-thumb:nth-child(1) { z-index: 2; }
+.vr-stack .wd-thumb:nth-child(2) { z-index: 1; transform: translateX(5px) rotate(9deg); }
+.vr-stack .wd-thumb:nth-child(3) { transform: translateX(-5px) rotate(-9deg); }
+.vr-head:hover .vr-stack .wd-thumb:nth-child(2) { transform: translateX(11px) rotate(15deg); }
+.vr-head:hover .vr-stack .wd-thumb:nth-child(3) { transform: translateX(-11px) rotate(-15deg); }
+.vr-colors { display: inline-flex; padding-inline-start: 4px; }
+.vr-table .vr-colors i { margin-inline-start: -4px; width: 13px; height: 13px; border: 2px solid var(--panel); box-shadow: 0 0 0 1px var(--line-strong); }
+.vr-head .vr-price { white-space: pre-line; }
+.vr-bar-stock { display: flex; gap: 2px; height: 7px; margin: 0 6px 5px; overflow: hidden; border-radius: 99px; }
+.vr-bar-stock i { flex: 1 1 0; min-width: 7px; background: var(--tone); }
+.vr-levels small { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 10px; }
+.vr-levels small span { color: color-mix(in srgb, var(--tone) 70%, var(--text)); font-weight: 700; white-space: nowrap; }
+
+/* Its variants: beads in their own colours on a thread that starts at the heading and ends at the last one. */
+.vr-head .vr-created, .vr-variant .vr-created { position: relative; }
+.vr-head.open .vr-created::after, .vr-variant .vr-created::before {
+  content: ''; position: absolute; inset-block: 0 -1px; inset-inline-start: calc(50% - 1px); width: 2px; background: var(--accent-border);
+}
+.vr-head.open .vr-created::after { top: calc(50% + 14px); }
+.vr-variant:last-child .vr-created::before { bottom: 50%; }
+.vr-bead { position: relative; display: block; width: 16px; height: 16px; margin-inline: auto; border: 2px solid var(--panel); border-radius: 50%; box-shadow: 0 0 0 1.5px var(--accent-border); }
+.vr-variant .vr-open { font-weight: 600; }
+.vr-table .vr-variant .vr-color:empty { display: none; }
+.vr-group.turned .vr-variant { animation: vr-unfold var(--dur-base) var(--ease-out) calc(var(--bead) * 30ms) backwards; }
+@keyframes vr-unfold { from { opacity: 0; transform: translateY(-8px); } }
+@media (prefers-reduced-motion: reduce) { .vr-group.turned .vr-variant { animation: none; } .vr-arrow, .vr-stack .wd-thumb { transition: none; } }
+
 /* Green, amber, red: the status colour, darkened towards the text so that small letters stay readable on its tint. */
 .in_stock { --tone: var(--success); --tint: var(--success-soft); }
 .low_stock { --tone: var(--warning); --tint: var(--warning-soft); }
@@ -528,6 +664,18 @@ td.vr-stock_status { background: var(--tint); }
   .vr-table td[data-label] { flex: 0 0 calc((100% - 60px) / 6); display: grid; gap: 3px; align-self: start; justify-items: start; }
   .vr-table td[data-label]::before { content: attr(data-label); color: var(--muted); font-size: 12px; font-weight: 600; }
   .vr-stock_status span { padding: 4px 10px; border-radius: 99px; background: var(--tint); }
+  .vr-table td:empty { display: none; }
+  .vr-head { border-bottom: 1px solid var(--line); }
+  .vr-table .vr-head .vr-levels { flex: 1 1 200px; justify-items: stretch; }
+  .vr-bar-stock { margin: 4px 0 2px; }
+  .vr-levels small { justify-content: flex-start; }
+  .vr-table .vr-ticked td:first-child { box-shadow: none; }
+  .vr-ticked { box-shadow: inset 3px 0 0 var(--accent); }
+  [dir='rtl'] .vr-ticked { box-shadow: inset -3px 0 0 var(--accent); }
+  /* The thread runs along the cards' starting edge. */
+  .vr-table .vr-variant { position: relative; margin-inline-start: 24px; border-inline-start: 2px solid var(--accent-border); }
+  .vr-table .vr-variant .vr-created { position: absolute; inset-inline-start: -9px; top: 30px; }
+  .vr-head.open .vr-created::after, .vr-variant .vr-created::before { content: none; }
 }
 @container variants (max-width: 719px) {
   .vr-table td[data-label] { flex-basis: calc((100% - 24px) / 3); }
@@ -536,7 +684,7 @@ td.vr-stock_status { background: var(--tint); }
   .vr-table td[data-label] { flex-basis: calc((100% - 12px) / 2); }
 }
 .wd-toolbar { flex-wrap: wrap; }
-.wd-search { flex-basis: 220px; } /* on a phone the buttons go under it instead of squeezing it away */
+.wd-search-list { flex: 1 1 220px; } /* on a phone the buttons go under it instead of squeezing it away */
 .vr-tool {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 40px; padding: 0 13px; border: 1px solid var(--accent-border);
   border-radius: var(--radius-sm); background: var(--panel-2); color: var(--accent-text); font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; white-space: nowrap;

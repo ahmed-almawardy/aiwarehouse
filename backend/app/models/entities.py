@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID as PyUUID, uuid4
 
-from sqlalchemy import Enum, Boolean, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, Numeric, String, Text, JSON, UniqueConstraint, func, text
+from sqlalchemy import DDL, Enum, Boolean, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, Numeric, String, Text, JSON, UniqueConstraint, event, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -194,15 +194,34 @@ class Manufacturer(Base):
     )
 
 
+#: "Other": the category of a product without one, in every database.
+OTHER_CATEGORY_ID = PyUUID("00000000-0000-4000-8000-000000000001")
+
+
+class Category(Base):
+    """A product category. Products and subcategories keep its id; its name is written once, whatever its capitals."""
+    __tablename__ = "categories"
+    id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(80))
+    __table_args__ = (
+        CheckConstraint("trim(name) <> ''", name="ck_categories_name"),
+        Index("uq_categories_name", func.lower(name), unique=True),
+    )
+
+
+# A schema built from these models has "Other" from the start, as the migration gives it.
+event.listen(Category.__table__, "after_create", DDL(f"INSERT INTO categories (id, name) VALUES ('{OTHER_CATEGORY_ID}', 'Other')"))
+
+
 class Subcategory(Base):
     __tablename__ = "subcategories"
     id: Mapped[PyUUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
-    category: Mapped[str] = mapped_column(String(80))
+    category_id: Mapped[PyUUID] = mapped_column(ForeignKey("categories.id", name="fk_subcategories_category"))
     name: Mapped[str] = mapped_column(String(160))
     __table_args__ = (
-        CheckConstraint("trim(name) <> '' AND trim(category) <> ''", name="ck_subcategories_names"),
-        UniqueConstraint("id", "category", name="uq_subcategories_id_category"),
-        Index("uq_subcategories_name", category, func.lower(name), unique=True),
+        CheckConstraint("trim(name) <> ''", name="ck_subcategories_name"),
+        UniqueConstraint("id", "category_id", name="uq_subcategories_id_category"),
+        Index("uq_subcategories_name", category_id, func.lower(name), unique=True),
     )
 
 
@@ -238,7 +257,7 @@ class MeasurementUnit(Base):
 class Product(Base):
     __tablename__ = "products"
     __table_args__ = (
-        ForeignKeyConstraint(["subcategory_id", "category"], ["subcategories.id", "subcategories.category"],
+        ForeignKeyConstraint(["subcategory_id", "category_id"], ["subcategories.id", "subcategories.category_id"],
                              name="fk_products_subcategory"),
         # trim(): the same as PostgreSQL's btrim() here, and known to every database the tests build the schema in.
         *(CheckConstraint(f"({k} IS NULL AND {k}_unit IS NULL) OR ({k} > 0 AND {k} IS NOT NULL AND {k}_unit IS NOT NULL AND trim({k}_unit) <> '')", name=f"ck_{k}_pair")
@@ -261,10 +280,10 @@ class Product(Base):
     # Set by hand in Edit product: draft | in_stock | out_of_stock (PRODUCT_STATUSES). New products start
     # as in_stock / out_of_stock from their quantity (initial_product_status).
     status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
-    # Required, never blank (a check constraint); products from before categories existed are under "Other".
-    category: Mapped[str] = mapped_column(
-        String(80), CheckConstraint("trim(category) <> ''", name="ck_products_category_not_blank"),
-        nullable=False, default="Other", server_default="Other", index=True,
+    # Required; a product saved without one is under "Other". Its subcategory is always one of this category's.
+    category_id: Mapped[PyUUID] = mapped_column(
+        ForeignKey("categories.id", name="fk_products_category"),
+        nullable=False, default=OTHER_CATEGORY_ID, server_default=text(f"'{OTHER_CATEGORY_ID}'"), index=True,
     )
     manufacturer_id: Mapped[PyUUID | None] = mapped_column(ForeignKey("manufacturers.id", name="fk_products_manufacturer"), index=True)
     subcategory_id: Mapped[PyUUID | None] = mapped_column(PGUUID(as_uuid=True), index=True)
@@ -298,6 +317,7 @@ class Product(Base):
     attributes: Mapped[list[ProductAttribute]] = relationship(cascade="all, delete-orphan", order_by=ProductAttribute.position)
     manufacturer: Mapped[Manufacturer | None] = relationship(viewonly=True)
     subcategory: Mapped[Subcategory | None] = relationship(viewonly=True)
+    category_row: Mapped[Category] = relationship(foreign_keys=[category_id], lazy="selectin")
     # Optional: Amazon's fulfilment code (FN SKU) of the product; each variant can have its own too.
     fn_sku: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -312,6 +332,7 @@ class Product(Base):
     product_props: Mapped[list["ProductProp"]] = relationship(
         back_populates="product", cascade="all, delete-orphan", order_by="ProductProp.created_at"
     )
+
     sku_rel: Mapped[list["ProductPropsMerchantsSku"]] = relationship(
         back_populates="product", cascade="all, delete-orphan", order_by="ProductPropsMerchantsSku.created_at"
     )
@@ -325,6 +346,12 @@ class Product(Base):
     merchant_from: Mapped["Merchant | None"] = relationship(
         back_populates="source_products"
     )
+
+    @property
+    def category(self) -> str:
+        """The category's name (to read; ``category_row`` changes it)."""
+        return self.category_row.name
+
 
 class ProductProp(Base):
     """A dated commercial/inventory batch for one barcode-level product.

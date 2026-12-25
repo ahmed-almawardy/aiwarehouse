@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, ImageOff, RefreshCw, ScrollText, Search } from '@lucide/vue'
 import AdminShell from '../../components/AdminShell.vue'
+import SearchSuggest from '../../components/common/SearchSuggest.vue'
+import type { EntityAutocompleteItem } from '../../types/catalog'
 import LedgerDetailModal, { type LedgerFact } from '../../components/LedgerDetailModal.vue'
 import { useAdminApi, type AdminCurrentUser, type AdminMerchant, type BatchWithdrawal, type BatchWithdrawalsResponse } from '../../composables/useAdminApi'
 import { useCurrentUser } from '../../composables/useCurrentUser'
@@ -29,6 +31,10 @@ let searchTimer: ReturnType<typeof setTimeout> | undefined
 const canView = computed(() => ['admin', 'dev', 'moderator'].includes(user.value?.role || ''))
 const items = computed(() => data.value?.items || [])
 const detail = ref<BatchWithdrawal | null>(null) // the row whose info window is open
+/** Under the search bar while typing: each product found, once; choosing one searches for it. */
+const suggestions = computed<EntityAutocompleteItem[]>(() => [...new Map(items.value.map(item => [item.product_id ?? item.product_name, item])).entries()].map(([id, item]) => ({
+  id, label: item.product_name, photo: item.photo_url ? api.apiUrl(item.photo_url) : null, description: [item.color_name, item.product_sku].filter(Boolean).join(' · '),
+})))
 const totalPages = computed(() => Math.max(1, Math.ceil((data.value?.total || 0) / pageSize)))
 
 const formatNumber = (value: number) => value.toLocaleString(intlLocale.value)
@@ -63,15 +69,19 @@ function formatDate(value?: string | null) {
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(intlLocale.value, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
 }
 
+let request = 0 // a slow answer never replaces the one asked for after it
 async function load(quiet = false) {
+  const ticket = ++request
   if (!quiet) loading.value = true
   error.value = ''
   try {
-    data.value = await api.getWithdrawals({ search: search.value.trim(), merchantId: merchantId.value, limit: pageSize, offset: page.value * pageSize })
+    const result = await api.getWithdrawals({ search: search.value.trim(), merchantId: merchantId.value, limit: pageSize, offset: page.value * pageSize })
+    if (ticket !== request) return
+    data.value = result
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : t('withdrawalsLoadFailed')
+    if (ticket === request) error.value = cause instanceof Error ? cause.message : t('withdrawalsLoadFailed')
   } finally {
-    loading.value = false
+    if (ticket === request) loading.value = false
   }
 }
 
@@ -116,10 +126,12 @@ onBeforeUnmount(() => {
 <template>
   <AdminShell active="withdrawals" :title="t('withdrawals')" :subtitle="t('withdrawalsSubtitle')">
     <section class="wd-toolbar">
-      <label class="wd-search">
-        <Search :size="16" />
-        <input v-model="search" type="search" :placeholder="t('searchWithdrawals')" :aria-label="t('searchWithdrawals')" maxlength="160">
-      </label>
+      <SearchSuggest v-slot="{ field }" class="wd-search-list" v-model:query="search" :items="suggestions" :loading="loading" fill>
+        <label class="wd-search">
+          <Search :size="16" />
+          <input v-model="search" v-bind="field" type="search" :placeholder="t('searchWithdrawals')" :aria-label="t('searchWithdrawals')" maxlength="160">
+        </label>
+      </SearchSuggest>
       <select v-if="merchants.length" v-model="merchantId" class="wd-select" :aria-label="t('merchant')">
         <option value="">{{ t('allMerchants') }}</option>
         <option v-for="merchant in merchants" :key="merchant.id" :value="merchant.id">{{ merchant.name }}</option>

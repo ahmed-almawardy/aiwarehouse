@@ -13,7 +13,7 @@ import { useAdminApi, type AdminProduct } from '~/composables/useAdminApi'
 import { ApiError } from '~/utils/apiError'
 import { arabicColorName } from '~/utils/arabicColors'
 import {
-  MAX_PHOTOS, MAX_VARIANTS, MAX_VIDEOS, categoryOf, detailsPayload, productDetails, cloneDraft, createPayload, emptyPending, fieldValue, initialDraft, isDraft, markCreated, mediaFiles,
+  MAX_PHOTOS, MAX_VARIANTS, MAX_VIDEOS, categoryPayload, detailsPayload, productDetails, cloneDraft, createPayload, emptyPending, fieldValue, initialDraft, isDraft, markCreated, mediaFiles,
   newVariant, normalizeSku, photoProblem, placeServerErrors, productErrors, savedMedia, setProductDescription, skuProblem, variantChanges,
   optionalText, variantErrors, variantPayload, variantValues, videoProblem,
   type DescriptionField, type Draft, type FieldErrors, type MediaKind, type MediaOwner, type SaveProblem, type SavedMedia, type Scope,
@@ -381,7 +381,7 @@ export const useProductDraftStore = defineStore('productDraft', () => {
     job.step = 'product'
     let latest = (await api.updateProduct(productId, {
       name: draft.product.name.trim(), name_ar: draft.product.nameAr.trim(), brand: draft.product.brand.trim(),
-      ...detailsPayload(draft.product), category: categoryOf(draft.product), fn_sku: optionalText(draft.product.fnSku) || null,
+      ...detailsPayload(draft.product), ...categoryPayload(draft.product), fn_sku: optionalText(draft.product.fnSku) || null,
       description_ar: draft.product.descriptionAr.trim(), description_en: draft.product.descriptionEn.trim(),
       ...(draft.product.status ? { status: draft.product.status } : {}),
     })).product

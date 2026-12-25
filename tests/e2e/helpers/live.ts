@@ -3,7 +3,7 @@
  * middleware checks the session during SSR. Seed an Admin, a Moderator and a Normal account with one password and
  * run with E2E_ADMIN_EMAIL, E2E_MODERATOR_EMAIL, E2E_NORMAL_EMAIL and E2E_PASSWORD set; otherwise they are skipped.
  */
-import { test, type Page } from '@playwright/test'
+import { test, type Locator, type Page } from '@playwright/test'
 
 export const LIVE = {
   password: process.env.E2E_PASSWORD || '',
@@ -22,4 +22,10 @@ export async function signIn(page: Page, email: string, locale: 'en' | 'ar' = 'e
   await page.locator('#password').fill(LIVE.password)
   await page.locator('button[type="submit"]').click()
   await page.waitForURL(url => !url.pathname.startsWith('/login'))
+}
+
+/** Types in a page's search bar, then Enter closes the small list under it: it lies over the first results of the page. */
+export async function searchFor(bar: Locator, text: string) {
+  await bar.fill(text)
+  await bar.press('Enter')
 }

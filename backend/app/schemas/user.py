@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from .auth import RegistrationRequest
+from .auth import SignUpRequest
 
 from pydantic import BaseModel, EmailStr, ConfigDict, Field, StrictBool, field_validator, model_validator
 
@@ -46,7 +46,7 @@ class UserRoleUpdate(BaseModel):
 AccountRole = Literal["normal", "moderator", "admin", "dev"]
 
 
-class ManagedUserCreate(RegistrationRequest):
+class ManagedUserCreate(SignUpRequest):
     role: AccountRole = "normal"
     is_active: StrictBool = True
     is_superadmin: StrictBool = False
@@ -65,7 +65,7 @@ class ManagedUserPatch(BaseModel):
     @field_validator("phone")
     @classmethod
     def normalize_phone(cls, value: str | None) -> str | None:
-        return RegistrationRequest.validate_and_normalize_phone(value) if value is not None else None
+        return SignUpRequest.egyptian_mobile(SignUpRequest.validate_and_normalize_phone(value)) if value is not None else None
 
     @model_validator(mode="after")
     def validate_fields(self):

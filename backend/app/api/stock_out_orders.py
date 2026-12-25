@@ -47,9 +47,9 @@ def _download(content: bytes, media_type: str, filename: str, fallback: str) -> 
         "Content-Disposition": f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename)}"})
 
 
-async def _plan(db: AsyncSession, product_id: UUID | None, payload: OrderRequest, *, with_photos: bool = False) -> dict:
+async def _plan(db: AsyncSession, product_id: UUID | None, payload: OrderRequest, *, for_file: bool = False) -> dict:
     try:
-        return await plan_order(db, product_id, _items(payload), payload.merchant_id, with_photos=with_photos)
+        return await plan_order(db, product_id, _items(payload), payload.merchant_id, for_file=for_file)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -73,7 +73,8 @@ async def export_stock_out_order(product_id: UUID, payload: OrderRequest, format
 
 async def _export(db: AsyncSession, product_id: UUID | None, payload: OrderRequest, format: str, lang: str) -> Response:
     """The file is named after the product, or "Stock-out order 2026-12-19" when the variants come from several."""
-    plan = await _plan(db, product_id, payload, with_photos=True)  # each variant's photo, shrunk, in the file
+    plan = await _plan(db, product_id, payload, for_file=True)  # each variant's photo, shrunk, and its barcode in the file
+    await db.commit()  # a variant that never had a barcode was given one
     media_type, render = FILES[format]
     name = ((plan["product_name_ar"] if lang == "ar" and plan["product_name_ar"] else plan["product_name"]) or "").strip()
     if not name:

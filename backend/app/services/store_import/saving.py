@@ -83,9 +83,9 @@ async def save_item(db: AsyncSession, store_import: StoreImport, item: StoreImpo
             value = data["product"][field]
             if field == "category":
                 category = await resolve_category(db, value)
-                if product.category != category:
+                if product.category_id != category.id:
                     product.subcategory_id = None
-                product.category = category
+                product.category_row = category
             else:
                 setattr(product, field, _text(value))
         for variant in included(data):
@@ -96,7 +96,7 @@ async def save_item(db: AsyncSession, store_import: StoreImport, item: StoreImpo
     else:
         product = Product(
             name=_text(data["product"]["name"]), name_ar=_text(data["product"]["name_ar"]), brand=_text(data["product"]["brand"]),
-            category=await resolve_category(db, data["product"]["category"]), fn_sku=_text(data["product"]["fn_sku"]),
+            category_row=await resolve_category(db, data["product"]["category"]), fn_sku=_text(data["product"]["fn_sku"]),
             description_en=_text(data["product"]["description_en"]), description_ar=_text(data["product"]["description_ar"]),
             merchant_id=store_import.merchant_id,
             status=initial_product_status(sum(int(variant.get("quantity") or 0) for variant in included(data))),

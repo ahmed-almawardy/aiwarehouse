@@ -152,6 +152,7 @@ def serialize_product(product: Product, confidence: float | None = None) -> dict
         "name": product.name,
         "name_ar": product.name_ar,
         "brand": product.brand,
+        "category_id": str(product.category_id),
         "category": product.category,
         "manufacturer_id": str(product.manufacturer_id) if product.manufacturer_id else None,
         "manufacturer_name": getattr(product.__dict__.get("manufacturer"), "name", None),

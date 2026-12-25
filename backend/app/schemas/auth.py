@@ -26,7 +26,7 @@ class RegistrationRequest(BaseModel):
 
 
 class SignUpRequest(RegistrationRequest):
-    """The public sign-up page: Egyptian mobiles only, always with the +2 the page fixes before the number."""
+    """Sign-up and the Users page: Egyptian mobiles only, always with the +2 the pages fix before the number."""
 
     @field_validator("phone")
     @classmethod

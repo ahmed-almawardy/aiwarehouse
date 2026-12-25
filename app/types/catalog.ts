@@ -195,4 +195,6 @@ export interface EntityAutocompleteItem {
   id: string
   label: string
   description?: string
+  /** Its photo's address, when it has one: shown beside its name in the list, and in the field once it is chosen. */
+  photo?: string | null
 }

@@ -1,12 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useAppPreferences } from '../../composables/useAppPreferences'
-
-export interface EntityAutocompleteItem {
-  id: string
-  label: string
-  description?: string
-}
+import type { EntityAutocompleteItem } from '../../types/catalog'
+import OptionPhoto from './OptionPhoto.vue'
 
 type CreateOptionHandler = (
   name: string
@@ -120,6 +116,10 @@ const menuItems = computed(() =>
   }))
 )
 
+/** Photos show once any of the items has one: the others then get a picture sign, so the names stay in line. */
+const withPhotos = computed(() => props.items.some(item => item.photo))
+const chosenPhoto = computed(() => props.items.find(item => normalize(item.label) === normalize(model.value))?.photo)
+
 /**
  * Keep the input value as a string and enforce maxlength.
  */
@@ -193,6 +193,7 @@ async function handleCreate(value: string) {
   <div :class="['entity-autocomplete', $attrs.class]" @mousedown="($event.target as Element).closest('button') && $event.preventDefault()">
     <UInputMenu
       v-bind="{ ...$attrs, class: 'w-full' }"
+      :ui="withPhotos ? { item: 'items-center', ...(chosenPhoto ? { base: 'ps-12', leading: 'ps-1.5' } : {}) } : undefined"
       v-model="inputValue"
       v-model:open="open"
       :items="menuItems"
@@ -211,6 +212,8 @@ async function handleCreate(value: string) {
       @blur="onBlur"
       @create="handleCreate"
     >
+      <template v-if="chosenPhoto" #leading><OptionPhoto :src="chosenPhoto" /></template>
+      <template v-if="withPhotos" #item-leading="{ item }"><OptionPhoto :src="item.photo" /></template>
       <template #empty="{ searchTerm }">
         {{ searchTerm ? t('autocompleteNoMatches') : t('autocompleteEmpty') }}
       </template>

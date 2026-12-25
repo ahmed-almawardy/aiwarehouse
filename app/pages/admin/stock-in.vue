@@ -4,6 +4,7 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight, ImageOff, LoaderCircle, 
 import AdminShell from '../../components/AdminShell.vue'
 import AnimatedNumber from '../../components/AnimatedNumber.vue'
 import MiniPager from '../../components/common/MiniPager.vue'
+import SearchSuggest from '../../components/common/SearchSuggest.vue'
 import StockSearchResults from '../../components/StockSearchResults.vue'
 import VariantStocksModal from '../../components/VariantStocksModal.vue'
 import { useAdminApi, type AdminCurrentUser, type AdminProduct, type MerchantReceipt, type MerchantSku, type ProductPropBatch } from '../../composables/useAdminApi'
@@ -13,6 +14,8 @@ import { useStockSearch } from '../../composables/useStockSearch'
 import { useCurrentUser } from '../../composables/useCurrentUser'
 import { useAppPreferences } from '../../composables/useAppPreferences'
 import { useAutosave } from '../../composables/useAutosave'
+import { useFieldErrors } from '../../composables/useFieldErrors'
+import type { EntityAutocompleteItem } from '../../types/catalog'
 import { descriptionBoth, descriptionFor } from '../../utils/descriptions'
 import { variantLabel } from '../../utils/variantLabel'
 
@@ -40,7 +43,6 @@ const expandedId = ref<string | null>(null)
 const activeMerchantIds = ref<Set<string> | null>(null) // null: not loaded, the server still validates
 const target = ref<VariantRef | null>(null)
 const form = ref({ merchantId: '', quantity: '', price: '', note: '' })
-const formError = ref('')
 const saving = ref(false)
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 /** The product's variants, paged. A variant's stock rows are in its pop-up (clicking the variant). */
@@ -100,6 +102,15 @@ function variantMerchants(batch: ProductPropBatch): MerchantSku[] {
     return true
   })
 }
+const errors = useFieldErrors(() => {
+  const { merchantId, quantity, price } = form.value
+  const merchants = target.value ? variantMerchants(target.value.batch) : []
+  return {
+    merchant_id: [merchantId, t(!merchants.length ? 'stockInNoMerchants' : merchants.some(item => item.merchant_id === merchantId) ? '' : 'stockInSelectMerchant')],
+    quantity: [quantity, t(Number.isSafeInteger(Number(quantity)) && Number(quantity) >= 1 ? '' : 'stockInQuantityInvalid')],
+    unit_price: [price, t(/^-?\d{1,10}(\.\d{1,2})?$/.test(String(price).trim()) ? '' : 'stockInPriceInvalid')], // may be negative (a credit)
+  }
+})
 /** The variant's price: the unit price of its newest stock row, 0 while it has no stock row. */
 const unitPrice = (batch: ProductPropBatch) => batch.stock_price ?? '0.00'
 /** A search result opens its variant's pop-up on that stock (stock is added there). */
@@ -119,18 +130,21 @@ function formatMoney(value: string | number, currency = 'EGP') {
 }
 
 /* ----------------------------------------------------------------- data */
+let request = 0 // a slow answer never replaces the one asked for after it
 async function loadProducts(quiet = false) {
+  const ticket = ++request
   if (!quiet) loading.value = true
   error.value = ''
   try {
     const result = await api.getProducts({ search: search.value.trim() || undefined, limit: pageSize, offset: page.value * pageSize })
+    if (ticket !== request) return
     products.value = result.items
     total.value = result.total
     hasMore.value = result.has_more
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : t('tryAgain')
+    if (ticket === request) error.value = cause instanceof Error ? cause.message : t('tryAgain')
   } finally {
-    loading.value = false
+    if (ticket === request) loading.value = false
   }
 }
 
@@ -167,6 +181,12 @@ function toggleProduct(product: AdminProduct) {
   expandedId.value = expandedId.value === product.id ? null : product.id
 }
 
+/** Under the search bar while typing; choosing one searches for it and opens it. */
+const suggestions = computed<EntityAutocompleteItem[]>(() => products.value.map(product => ({
+  id: product.id, label: product.name, photo: productImage(product) || null,
+  description: [product.brand, `${t('variants')}: ${formatNumber(product.product_props.length)}`, `${t('quantity')}: ${formatNumber(product.product_props.reduce((sum, batch) => sum + batch.quantity, 0))}`].filter(Boolean).join(' · '),
+})))
+
 function goToPage(next: number) {
   if (next < 0 || next >= totalPages.value || next === page.value) return
   page.value = next
@@ -181,7 +201,8 @@ function openStockIn(product: AdminProduct, batch: ProductPropBatch) {
   target.value = { product, batch }
   // Defaults: the variant's price (its newest stock row) and quantity (both can be changed); its colour is fixed.
   form.value = { merchantId: merchants.length === 1 ? merchants[0]!.merchant_id : '', quantity: String(batch.quantity || ''), price: unitPrice(batch), note: '' }
-  formError.value = merchants.length ? '' : t('stockInNoMerchants')
+  errors.reset()
+  if (!merchants.length) errors.check(['merchant_id'])
 }
 
 async function confirmStockIn() {
@@ -190,11 +211,8 @@ async function confirmStockIn() {
   const merchant = variantMerchants(batch).find(item => item.merchant_id === form.value.merchantId)
   const quantity = Number(form.value.quantity)
   const price = String(form.value.price).trim()
-  if (!merchant) { formError.value = t('stockInSelectMerchant'); return }
-  if (!Number.isSafeInteger(quantity) || quantity < 1) { formError.value = t('stockInQuantityInvalid'); return }
-  if (!/^-?\d{1,10}(\.\d{1,2})?$/.test(price)) { formError.value = t('stockInPriceInvalid'); return } // may be negative (a credit)
+  if (!errors.check() || !merchant) return
   saving.value = true
-  formError.value = ''
   try {
     const result = await api.stockInVariant(product.id, batch.id, {
       merchant_id: merchant.merchant_id, quantity, unit_price: price, note: form.value.note.trim() || undefined,
@@ -207,7 +225,7 @@ async function confirmStockIn() {
     // The variant's pop-up (if open) shows its new stock: the first tab (newest first).
     await Promise.all([stocksOf.value?.batch.id === batch.id ? stocksModal.value?.reload(result.receipt.id) : null, hits.reload()])
   } catch (cause) {
-    formError.value = cause instanceof Error ? cause.message : t('stockInFailed')
+    errors.refuse(cause, t('stockInFailed'))
   } finally {
     saving.value = false
   }
@@ -252,10 +270,12 @@ onBeforeUnmount(() => {
 <template>
   <AdminShell active="stock-in" :title="t('stockIn')" :subtitle="t('stockInSubtitle')">
     <section class="so-toolbar">
-      <label class="so-search">
-        <Search :size="16" />
-        <input v-model="search" type="search" :placeholder="t('searchProducts')" :aria-label="t('searchProducts')" maxlength="160">
-      </label>
+      <SearchSuggest v-slot="{ field }" class="so-search-list" v-model:query="search" :items="suggestions" :loading="loading" fill @pick="expandedId = $event.id">
+        <label class="so-search">
+          <Search :size="16" />
+          <input v-model="search" v-bind="field" type="search" :placeholder="t('searchProducts')" :aria-label="t('searchProducts')" maxlength="160">
+        </label>
+      </SearchSuggest>
       <button type="button" class="so-icon-button" :title="t('refresh')" :aria-label="t('refresh')" @click="loadProducts(); hits.reload()">
         <RefreshCw :size="16" />
       </button>
@@ -367,38 +387,38 @@ onBeforeUnmount(() => {
             <div><p dir="auto">{{ target.product.name }}</p><h2 id="si-title">{{ t('addStockTitle') }}</h2></div>
             <button type="button" class="so-icon-button" :disabled="saving" :aria-label="t('cancel')" @click="closeStockIn"><X :size="18" /></button>
           </header>
-          <form novalidate @submit.prevent="confirmStockIn">
+          <form novalidate @submit.prevent="confirmStockIn" @focusout="errors.leave">
             <div class="si-locked">
               <span class="so-color"><i :style="{ backgroundColor: target.batch.color_hex }" /><bdi>{{ variantLabel(target.batch) }}</bdi><code>{{ target.batch.color_hex }}</code></span>
               <small><Lock :size="12" />{{ t('stockInColorLocked') }}</small>
               <span class="so-muted">{{ t('currentQuantity') }}: <b>{{ formatNumber(target.batch.quantity) }}</b> · {{ formatMoney(unitPrice(target.batch), target.batch.currency) }}</span>
             </div>
-            <label class="so-field">
+            <div class="so-item"><label class="so-field">
               <span>{{ t('stockInFrom') }} * <small class="si-hint">{{ t('stockInMerchantHint') }}</small></span>
-              <select v-model="form.merchantId" :disabled="!variantMerchants(target.batch).length" required>
+              <select v-model="form.merchantId" v-bind="errors.field('merchant_id')" :disabled="!variantMerchants(target.batch).length" required>
                 <option value="" disabled>{{ t('stockInSelectMerchant') }}</option>
                 <option v-for="entry in variantMerchants(target.batch)" :key="entry.merchant_id" :value="entry.merchant_id">{{ entry.merchant_name }} · {{ entry.sku }}</option>
               </select>
-            </label>
+            </label><FieldError :errors="errors" name="merchant_id" /></div>
             <div class="si-row">
-              <label class="so-field">
+              <div class="so-item"><label class="so-field">
                 <span>{{ t('stockInQuantity') }} *</span>
-                <input v-model="form.quantity" type="number" dir="ltr" lang="en-US" min="1" step="1" inputmode="numeric" required>
-              </label>
-              <label class="so-field">
+                <input v-model="form.quantity" v-bind="errors.field('quantity')" type="number" dir="ltr" lang="en-US" min="1" step="1" inputmode="numeric" required>
+              </label><FieldError :errors="errors" name="quantity" /></div>
+              <div class="so-item"><label class="so-field">
                 <span>{{ t('stockInPrice') }} ({{ target.batch.currency }}) *</span>
-                <input v-model="form.price" type="text" inputmode="decimal" dir="ltr" required>
-              </label>
+                <input v-model="form.price" v-bind="errors.field('unit_price')" type="text" inputmode="decimal" dir="ltr" required>
+              </label><FieldError :errors="errors" name="unit_price" /></div>
             </div>
             <p class="si-hint">{{ t('stockInPriceHint') }}</p>
             <label class="so-field">
               <span>{{ t('stockInNote') }}</span>
               <input v-model="form.note" type="text" maxlength="1000">
             </label>
-            <p v-if="formError" class="so-error" role="alert">{{ formError }}</p>
+            <p v-if="errors.rest()" class="so-error" role="alert">{{ errors.rest() }}</p>
             <footer>
               <button type="button" class="so-secondary" :disabled="saving" @click="closeStockIn">{{ t('cancel') }}</button>
-              <button type="submit" class="so-primary" :disabled="saving || !form.merchantId">
+              <button type="submit" class="so-primary" :disabled="saving">
                 <LoaderCircle v-if="saving" class="spin" :size="15" /><Check v-else :size="15" />{{ t('addStock') }}
               </button>
             </footer>

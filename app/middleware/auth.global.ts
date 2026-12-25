@@ -1,4 +1,4 @@
-import { ASSISTANT_PATH, canUseAssistant, landingPathFor } from '../utils/access'
+import { ASSISTANT_PATH, PRODUCTS_PATH, canUseAssistant, landingPathFor, onlySeesProducts } from '../utils/access'
 
 export default defineNuxtRouteMiddleware(async (to) => {
   if (to.path === '/login' || to.path === '/register') return
@@ -23,6 +23,8 @@ export default defineNuxtRouteMiddleware(async (to) => {
   } catch {
     return navigateTo({ path: '/login', query: { next: to.fullPath } })
   }
+
+  if (onlySeesProducts(me?.role)) return to.path.replace(/\/$/, '') === PRODUCTS_PATH ? undefined : navigateTo(PRODUCTS_PATH, { replace: true })
 
   // "/" is the landing page: the dashboard (or the catalog for read-only roles).
   // Old assistant links ("/?conversation_id=…") keep working for roles that can use it.

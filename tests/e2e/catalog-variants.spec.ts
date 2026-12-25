@@ -3,7 +3,7 @@
  * unit price may be negative (a credit).
  */
 import { expect, test, type Page } from '@playwright/test'
-import { LIVE, signIn, skipUnlessLive } from './helpers/live'
+import { LIVE, searchFor, signIn, skipUnlessLive } from './helpers/live'
 
 test.describe.configure({ mode: 'serial' })
 skipUnlessLive()
@@ -66,7 +66,7 @@ test('the product photo is its first variant\'s first photo; all variants are vi
   await signIn(page, LIVE.admin)
   await createProduct(page)
   await page.goto('/admin/productInventory')
-  await page.getByLabel('Search by name, brand, product code, barcode or number').fill(name)
+  await searchFor(page.getByLabel('Search by name, brand, product code, barcode or number'), name)
   const row = page.locator('.product-thumb img').first()
   await expect(row).toHaveAttribute('src', new RegExp(`${firstPhoto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`))
   // One view at a time and no tabs: the products, then the one opened from them.
@@ -156,7 +156,7 @@ test('the products fade out before the opened one fades in, and come back where 
   await page.setViewportSize({ width: 1280, height: 330 }) // low enough to scroll past the page heading
   await signIn(page, LIVE.admin)
   await page.goto('/admin/productInventory')
-  await page.getByLabel('Search by name, brand, product code, barcode or number').fill(name)
+  await searchFor(page.getByLabel('Search by name, brand, product code, barcode or number'), name)
   const rows = page.locator('.item')
   await expect(rows).toHaveCount(1)
   await page.evaluate(() => {
@@ -198,7 +198,7 @@ test('the products fade out before the opened one fades in, and come back where 
 test('a stock-in may have a negative unit price (a credit)', async ({ page }) => {
   await signIn(page, LIVE.admin)
   await page.goto('/admin/stock-in')
-  await page.getByLabel('Search by name, brand, product code, barcode or number').fill(name)
+  await searchFor(page.getByLabel('Search by name, brand, product code, barcode or number'), name)
   await page.locator('.so-product-row').filter({ hasText: name }).click()
   const red = page.locator('.si-variant').filter({ hasText: 'Red' })
   await red.locator('.so-color').click() // stock is added from the variant's pop-up

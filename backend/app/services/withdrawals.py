@@ -161,7 +161,8 @@ async def list_withdrawals(
     if search and search.strip():
         term = f"%{search.strip()}%"
         conditions.append(or_(MerchantStockMovement.product_name.ilike(term), MerchantStockMovement.product_sku.ilike(term),
-                              MerchantStockMovement.color_name.ilike(term), Merchant.name.ilike(term)))
+                              MerchantStockMovement.color_name.ilike(term), Merchant.name.ilike(term),
+                              MerchantStockMovement.product_id.in_(select(Product.id).where(Product.name_ar.ilike(term)))))
     if merchant_id:
         conditions.append(MerchantStockMovement.merchant_id == _uuid(merchant_id, "merchant"))
 
