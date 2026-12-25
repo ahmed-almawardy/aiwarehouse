@@ -1071,3 +1071,15 @@ console.log('Logo, icons and one-view inventory checks passed.')
   }
 }
 console.log('Search list checks passed.')
+
+{
+  // Nuxt imports these folders by name: a name exported by two files is a warning, and one of the two is ignored.
+  const seen = new Map()
+  for (const folder of ['app/composables', 'app/utils']) for (const file of fs.readdirSync(path.join(projectRoot, folder)).filter(name => name.endsWith('.ts'))) {
+    for (const [, name] of read(`${folder}/${file}`).matchAll(/^export (?:async )?(?:const|let|function|class|enum|type|interface) (\w+)/gm)) {
+      assert.ok([undefined, file].includes(seen.get(name)), `${name} is exported by ${seen.get(name)} and ${file}`)
+      seen.set(name, file)
+    }
+  }
+}
+console.log('One name, one export check passed.')

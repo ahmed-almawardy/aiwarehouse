@@ -12,7 +12,7 @@ from openpyxl import load_workbook
 from PIL import Image
 from sqlalchemy import delete, select
 
-from app.models.entities import ProductBarcode
+from app.models.entities import ProductBarcode, ProductPropsMerchantsSku
 from app.services.stock_out_orders import order_pdf, order_xlsx
 from tests.test_add_inventory import _jpeg, _payload, _post, _variant, needs_db, world  # noqa: F401  (fixture)
 from tests.test_stock_rows import _rows, _stock_in
@@ -95,7 +95,7 @@ async def test_the_order_exports_as_excel_and_pdf_named_after_the_product(world)
     rows = [row for row in book.iter_rows(values_only=True)]
     assert rows[0][0] == "تحرير الطلبية (للصرف)"
     header = next(row for row in rows if row and row[0] == "#")
-    assert list(header) == ["#", "الصورة", "المنتج", "النوع", "الباركود", "كود التاجر", "FN SKU", "الكمية", "تاريخ الاستلام"]  # no prices
+    assert list(header) == ["#", "الصورة", "المنتج", "النوع", "الباركود", "كود التاجر", "SKUs", "الكمية", "تاريخ الاستلام"]  # no prices
     table = [row for row in rows if row and row[7] in (3, 2) and row[0] != "#"]
     assert [row[7] for row in table] == [3, 2] and table[0][2] == "جالاكسي S26" and table[1][3] == "(تكملة)"
     assert not any(isinstance(cell, float) for row in rows for cell in row)  # no unit price or total anywhere
@@ -131,15 +131,18 @@ async def test_variants_of_several_products_make_one_order_and_one_stock_out(wor
     plan = (await world.client.post("/api/v1/stock-out-orders/plan", json=body)).json()
     assert plan["product_count"] == 2 and plan["product_name"] is None
     assert [line["product_name"] for line in plan["lines"]] == [f"Order {tag}", f"Other {tag}"]
-    assert plan["lines"][1]["variant"] == "أسود · Slim · XL" and plan["lines"][1]["fn_sku"] == f"X00{tag}"
-    assert plan["lines"][0]["fn_sku"] is None  # neither the variant nor its product has one
+    assert plan["lines"][1]["variant"] == "أسود · Slim · XL"
+    assert not {"skus", "fn_sku"} & set(plan["lines"][0])  # the list of every merchant's SKU is for the files
 
     sheet = await world.client.post("/api/v1/stock-out-orders/export", params={"format": "xlsx", "lang": "en"}, json=body)
     assert sheet.status_code == 200, sheet.text
     assert unquote(sheet.headers["content-disposition"].split("''")[-1]).startswith("Stock-out order ")
     rows = [row for row in load_workbook(io.BytesIO(sheet.content)).active.iter_rows(values_only=True)]
     assert ("Products: 2",) == rows[1][:1]
-    assert [(row[2], row[6], row[7]) for row in rows if row and row[0] in (1, 2)] == [(f"Order {tag}", "—", 2), (f"Other {tag}", f"X00{tag}", 4)]
+    assert [(row[2], row[6], row[7]) for row in rows if row and row[0] in (1, 2)] == [
+        (f"Order {tag}", f"• NOON-B-{tag} - Noon\n• AMZ-B-{tag} - Amazon Egypt", 2),  # every merchant's code, whichever merchant it goes to
+        (f"Other {tag}", f"• ORD-C-{tag} - Noon", 4),
+    ]
     pdf = await world.client.post("/api/v1/stock-out-orders/export", params={"format": "pdf", "lang": "ar"}, json=body)
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
 
@@ -231,6 +234,35 @@ async def test_an_exported_variant_from_before_barcodes_is_given_one_and_keeps_i
         written.append(next(row[4] for row in load_workbook(io.BytesIO(sheet.content)).active.iter_rows(values_only=True) if row[0] == 1))
     async with world.factory() as db:
         assert written == [await db.scalar(select(ProductBarcode.value).where(ProductBarcode.product_prop_id == UUID(first)))] * 2
+
+
+@needs_db
+async def test_a_variant_without_merchant_skus_exports_a_dash(world):
+    _product_id, (first, _second), _tag = await _product(world)
+    async with world.factory() as db:
+        await db.execute(delete(ProductPropsMerchantsSku).where(ProductPropsMerchantsSku.prop_id == UUID(first)))
+        await db.commit()
+    for file_format in ("xlsx", "pdf"):
+        done = await world.client.post("/api/v1/stock-out-orders/export", params={"format": file_format, "lang": "en"},
+                                       json={"items": [{"product_prop_id": first, "quantity": 1}]})
+        assert done.status_code == 200, done.text
+        if file_format == "xlsx":
+            row = next(row for row in load_workbook(io.BytesIO(done.content)).active.iter_rows(values_only=True) if row[0] == 1)
+            assert (row[5], row[6]) == ("—", "—")
+
+
+def test_a_long_list_of_skus_stays_whole_in_both_files():
+    """As many merchants' codes as a variant can have, each as long as it can be: more than a page of the PDF holds."""
+    skus = [f"{index:02d}-{'9' * 97} - متجر البيت السعيد للأدوات المنزلية" for index in range(50)]
+    line = {"product_name": "Box", "product_name_ar": "صندوق", "variant": "Red", "sku": "00", "skus": skus, "photo_path": None, "barcode": "622300",
+            "quantity": 1, "parts": [{"received_at": None, "quantity": 1}], "split": False}
+    plan = {"product_name": "Box", "product_name_ar": "صندوق", "merchant_name": None, "lines": [line]}
+    for lang in ("en", "ar"):
+        sheet = load_workbook(io.BytesIO(order_xlsx(plan, lang))).active
+        row = next(row for row in sheet.iter_rows() if row[0].value == 1)
+        assert row[6].value.split("\n") == [f"• {sku}" for sku in skus]
+        assert row[6].alignment.wrap_text and sheet.row_dimensions[row[0].row].height == 409  # Excel's tallest row
+        assert order_pdf(plan, lang).startswith(b"%PDF")
 
 
 def test_a_barcode_code_128_cannot_hold_is_written_not_drawn_wrong():

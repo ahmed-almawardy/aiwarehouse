@@ -357,7 +357,7 @@ export interface StockOutPlanLine {
   product_id: string; product_name: string; product_name_ar: string | null
   product_prop_id: string; color_name: string; color_hex: string; style: string | null; size: string | null; label?: string | null
   /** "Black · Classic · XL": the colour, then the style and size when the variant has them. */
-  variant: string; fn_sku: string | null; sku: string | null; quantity: number; available: number
+  variant: string; sku: string | null; quantity: number; available: number
   currency: string; parts: StockOutPart[]; split: boolean; total: string
 }
 /** product_id / product_name: the product when every variant is from one product, else null (product_count says how many). */

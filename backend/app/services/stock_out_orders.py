@@ -16,13 +16,15 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import Product, ProductBarcode, ProductMedia, ProductMerchantStock, ProductProp, ProductPropsMerchantsSku, StockReceipt
+from app.models.entities import Product, ProductBarcode, ProductMedia, ProductMerchantStock, ProductProp, StockReceipt
 from app.services.barcodes import assign_variant_barcode
 from app.services.inventory import resolve_active_merchant
+from app.services.product_aggregates import variant_merchant_skus
 from app.services.withdrawals import withdraw_batch
 
 MAX_LINES = 100
 PHOTO_PIXELS = 160  # thumbnails in the files: small-medium, sharp at the printed size
+SKUS_WIDTH = 32  # the Excel column of every merchant's SKU, in letters
 
 
 def _uuid(value, label: str) -> UUID:
@@ -42,8 +44,9 @@ async def plan_order(db: AsyncSession, product_id, items: list[dict], merchant_i
     """What each variant's quantity costs, stock row by stock row (oldest first).
 
     ``product_id``: every variant must belong to this product; None: the variants may come from several products.
-    ``for_file`` (the exported files only): each line also gets ``photo_path``, the variant's cover photo on disk, and
-    ``barcode``, its own barcode's value; a variant from before every variant got one is given it now, and the caller commits.
+    ``for_file`` (the exported files only): each line also gets ``skus``, every merchant's code for the variant ("code - merchant"),
+    ``photo_path``, its cover photo on disk, and ``barcode``, its own barcode's value; a variant from before every variant got one
+    is given it now, and the caller commits.
     """
     only = _uuid(product_id, "product") if product_id is not None else None
     if only is not None and await db.scalar(select(Product.id).where(Product.id == only)) is None:
@@ -87,12 +90,7 @@ async def plan_order(db: AsyncSession, product_id, items: list[dict], merchant_i
         .order_by(StockReceipt.created_at, StockReceipt.id)
     )).all():
         rows[row.product_prop_id].append(row)
-    skus: dict[UUID, list[ProductPropsMerchantsSku]] = defaultdict(list)
-    for sku in (await db.scalars(
-        select(ProductPropsMerchantsSku).where(ProductPropsMerchantsSku.prop_id.in_(ids))
-        .order_by(ProductPropsMerchantsSku.created_at, ProductPropsMerchantsSku.id)
-    )).all():
-        skus[sku.prop_id].append(sku)
+    skus = await variant_merchant_skus(db, ids)
 
     covers: dict[UUID, str] = {}
     barcodes: dict[UUID, str] = {}
@@ -124,8 +122,8 @@ async def plan_order(db: AsyncSession, product_id, items: list[dict], merchant_i
             left -= taken
         if left > 0:  # units from before the stock rows were kept
             parts.append({"receipt_id": None, "received_at": None, "quantity": left, "unit_price": Decimal(prop.price or 0)})
-        own = next((item for item in skus[prop_id] if merchant and item.merchant_id == merchant.id), None)
-        sku = own or (skus[prop_id][0] if skus[prop_id] else None)
+        codes = skus.get(prop_id, [])
+        own = next((item for item in codes if merchant and item["merchant_id"] == str(merchant.id)), codes[0] if codes else None)
         total = sum((part["quantity"] * part["unit_price"] for part in parts), Decimal(0))
         totals[prop.currency][0] += quantity
         totals[prop.currency][1] += total
@@ -134,12 +132,12 @@ async def plan_order(db: AsyncSession, product_id, items: list[dict], merchant_i
             "product_id": str(product.id), "product_name": product.name, "product_name_ar": product.name_ar,
             "product_prop_id": str(prop_id), "color_name": prop.color_name, "color_hex": prop.color_hex,
             "style": prop.style, "size": prop.size, "label": prop.label, "variant": variant_label(prop),
-            "fn_sku": prop.fn_sku or product.fn_sku,  # the variant's own FN SKU, else the product's
-            "sku": sku.sku if sku else None, "quantity": quantity, "available": available, "currency": prop.currency,
+            "sku": own["sku"] if own else None, "quantity": quantity, "available": available, "currency": prop.currency,
             "parts": [{**part, "unit_price": format(part["unit_price"], ".2f"),
                        "total": format(part["unit_price"] * part["quantity"], ".2f")} for part in parts],
             "split": len(parts) > 1, "total": format(total, ".2f"),
-            **({"photo_path": covers.get(prop_id) or prop.photo_path, "barcode": barcodes[prop_id]} if for_file else {}),
+            **({"photo_path": covers.get(prop_id) or prop.photo_path, "barcode": barcodes[prop_id],
+                "skus": [f"{item['sku']} - {item['merchant_name']}" for item in codes]} if for_file else {}),
         })
     single = next(iter(products.values())) if len(products) == 1 else None  # one product: its names head the order
     return {
@@ -172,15 +170,15 @@ async def stock_out_order(db: AsyncSession, product_id, *, merchant_id, items: l
 # ------------------------------------------------------------------------------------------------------------- files
 LABELS = {
     "en": {"title": "Stock-out order", "product": "Product", "products": "Products", "merchant": "Stock out to", "date": "Date",
-           "number": "#", "photo": "Photo", "variant": "Variant", "barcode": "Barcode", "sku": "Merchant SKU", "fn_sku": "FN SKU", "quantity": "Quantity",
+           "number": "#", "photo": "Photo", "variant": "Variant", "barcode": "Barcode", "sku": "Merchant SKU", "skus": "SKUs", "quantity": "Quantity",
            "received": "Received on", "earlier": "Earlier stock", "continued": "(continued)", "grand": "Total",
            "split": "Some quantities come from more than one stock: the oldest stock first, then the next."},
     "ar": {"title": "تحرير الطلبية (للصرف)", "product": "المنتج", "products": "المنتجات", "merchant": "الصرف لـ", "date": "التاريخ",
-           "number": "#", "photo": "الصورة", "variant": "النوع", "barcode": "الباركود", "sku": "كود التاجر", "fn_sku": "FN SKU", "quantity": "الكمية",
+           "number": "#", "photo": "الصورة", "variant": "النوع", "barcode": "الباركود", "sku": "كود التاجر", "skus": "SKUs", "quantity": "الكمية",
            "received": "تاريخ الاستلام", "earlier": "مخزون قديم", "continued": "(تكملة)", "grand": "الإجمالي",
            "split": "فيه كميات متقسمة على أكتر من مخزون: الأقدم الأول، وبعده اللي بعده."},
 }
-PHOTO, BARCODE = 1, 4  # the columns of a row of ``_rows`` that are drawn, not only written
+PHOTO, BARCODE, SKUS = 1, 4, 6  # the columns of a row of ``_rows`` that are drawn or listed, not only written
 
 
 def _thumbnail(path: str | None) -> io.BytesIO | None:
@@ -228,10 +226,10 @@ def _name(item: dict, lang: str) -> str:
 def _rows(plan: dict, lang: str) -> tuple[dict, list[list]]:
     """The table: one row per stock row a variant's units come from (a split variant takes two rows or more), then the
     total quantity. Column PHOTO is the variant's ``photo_path`` and column BARCODE its barcode's value, on its first row: each
-    file's renderer draws them. No prices: the file is for packing.
+    file's renderer draws them. Column SKUS is a list there: every merchant's code for the variant, one under the other. No prices: the file is for packing.
     """
     text = LABELS[lang]
-    header = [text["number"], text["photo"], text["product"], text["variant"], text["barcode"], text["sku"], text["fn_sku"],
+    header = [text["number"], text["photo"], text["product"], text["variant"], text["barcode"], text["sku"], text["skus"],
               text["quantity"], text["received"]]
     body = []
     for number, line in enumerate(plan["lines"], 1):
@@ -240,7 +238,7 @@ def _rows(plan: dict, lang: str) -> tuple[dict, list[list]]:
             received = part["received_at"][:10] if part["received_at"] else text["earlier"]
             body.append([number if first else "", (line.get("photo_path") or None) if first else None,
                          _name(line, lang) if first else "", line["variant"] if first else text["continued"], (line.get("barcode") or "—") if first else "",
-                         (line["sku"] or "—") if first else "", (line.get("fn_sku") or "—") if first else "",
+                         (line["sku"] or "—") if first else "", (line.get("skus") or "—") if first else "",
                          part["quantity"], received])
     footer = ["", None, text["grand"], "", "", "", "", sum(line["quantity"] for line in plan["lines"]), ""]
     return text, [header, *body, footer]
@@ -285,34 +283,43 @@ def order_xlsx(plan: dict, lang: str = "en") -> bytes:
         number = start + offset
         photo = _thumbnail(row[PHOTO]) if offset else None
         bars = _barcode_picture(row[BARCODE]) if offset and _drawable(row[BARCODE]) else None
-        for column, cell in enumerate(row if not offset else [row[0], None, *row[2:]], 1):
-            sheet.cell(row=number, column=column, value=cell)
+        listed = row[SKUS] if isinstance(row[SKUS], list) else []
+        for column, cell in enumerate(row):
+            sheet.cell(row=number, column=column + 1, value=None if offset and column == PHOTO else
+                       "\n".join(f"• {item}" for item in cell) if column == SKUS and listed else cell)
+        lines = sum(-(-(len(item) + 2) // SKUS_WIDTH) for item in listed)  # a long one takes two lines
+        height = max(48 if photo or bars else 0, min(15 * lines + 4, 409) if lines > 1 else 0)  # in points; 409 is Excel's limit
+        if height:
+            sheet.row_dimensions[number].height = height
+        spare = round(height * 96 / 72) - 64  # pixels a long list of SKUs adds to the row
+
+        def place(picture, column: int, left: int, top: int) -> None:
+            picture.anchor = OneCellAnchor(
+                _from=AnchorMarker(col=column, colOff=pixels_to_EMU(left), row=number - 1, rowOff=pixels_to_EMU(top)),
+                ext=XDRPositiveSize2D(pixels_to_EMU(picture.width), pixels_to_EMU(picture.height)))
+            sheet.add_image(picture)
+
         if photo:  # 56 px in a 48 pt row: small-medium, like a list thumbnail
             picture = SheetImage(photo)
             scale = 56 / max(picture.width, picture.height)
             picture.width, picture.height = round(picture.width * scale), round(picture.height * scale)
-            sheet.add_image(picture, f"B{number}")
+            place(picture, PHOTO, 4, 4 + spare // 2)
         if bars:  # over the number, centred in the 262 px wide column, with wide bars: printed, the sheet shrinks to the page
             picture = SheetImage(bars)
             picture.width, picture.height = min(round(picture.width * 96 / 300), 254), 38
-            left = max(0, (262 - picture.width) // 2)
-            picture.anchor = OneCellAnchor(
-                _from=AnchorMarker(col=BARCODE, colOff=pixels_to_EMU(left), row=number - 1, rowOff=pixels_to_EMU(4)),
-                ext=XDRPositiveSize2D(pixels_to_EMU(picture.width), pixels_to_EMU(picture.height)))
-            sheet.add_image(picture)
-        if photo or bars:
-            sheet.row_dimensions[number].height = 48
+            place(picture, BARCODE, max(0, (262 - picture.width) // 2), 4 + spare)
     for cell in sheet[start]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="172A45")
     for cell in sheet[sheet.max_row]:  # the total
         cell.font = Font(bold=True)
-    for column, width in zip("ABCDEFGHI", (5, 10, 30, 24, 36.7, 20, 16, 11, 18)):
+    for column, width in zip("ABCDEFGHI", (5, 10, 30, 24, 36.7, 20, SKUS_WIDTH, 11, 18)):
         sheet.column_dimensions[column].width = width
     for row in sheet.iter_rows(min_row=start):
         for cell in row:
             cell.alignment = Alignment(horizontal="right" if lang == "ar" else "left", vertical="center")
         row[BARCODE].alignment = Alignment(horizontal="center", vertical="bottom" if row[0].row > start else "center")
+        row[SKUS].alignment = Alignment(horizontal="left", vertical="center", wrap_text=True, readingOrder=1, indent=1)  # codes read left to right
     if any(line["split"] for line in plan["lines"]):
         sheet.cell(row=sheet.max_row + 2, column=1, value=text["split"])
     stream = io.BytesIO()
@@ -350,6 +357,7 @@ def order_pdf(plan: dict, lang: str = "en") -> bytes:
     body_style = ParagraphStyle("OrderBody", fontName=font, fontSize=9, leading=12, alignment=align, textColor=colors.HexColor("#28354A"))
     cell_style = ParagraphStyle("OrderCell", parent=body_style, fontSize=8.5, leading=11)
     head_style = ParagraphStyle("OrderHead", parent=cell_style, textColor=colors.white)
+    list_style = ParagraphStyle("OrderList", parent=cell_style, alignment=TA_LEFT, leftIndent=10, bulletFontName=font, bulletFontSize=8.5)
     code_style = ParagraphStyle("OrderBarcode", parent=cell_style, fontSize=8, leading=10, alignment=TA_CENTER)
 
     text, table = _rows(plan, lang)
@@ -378,12 +386,29 @@ def order_pdf(plan: dict, lang: str = "en") -> bytes:
         lines = simpleSplit(str(value if value is not None else ""), font, style.fontSize, width - 12)  # 6 pt of padding a side
         return Paragraph("<br/>".join(escape(say(line)) for line in lines), style)
 
-    widths = [width * mm for width in (9, 17, 46, 34, 62, 31, 26, 18, 26)]  # 269 mm: the text width of A4 on its side
+    def listed(items: list[str]) -> list[list]:
+        """One under the other, each with its bullet, in parts that fit a page (a table row cannot go on over the page).
+        A code reads left to right in both languages, whatever its merchant's name is."""
+        room = widths[SKUS] - 12
+        parts, height = [[]], 0
+        for item in items:
+            lines = simpleSplit(item, font, list_style.fontSize, room - list_style.leftIndent)
+            entry = Paragraph("<br/>".join(escape(say(f"\u200e{line}").replace("\u200e", "")) for line in lines), list_style, bulletText="•")
+            height += entry.wrap(room, 1000)[1]
+            if height > 380 and parts[-1]:
+                parts.append([])
+                height = entry.height
+            parts[-1].append(entry)
+        return parts
+
+    widths = [width * mm for width in (9, 17, 37, 28, 62, 26, 48, 18, 24)]  # 269 mm: the text width of A4 on its side
     for index, row in enumerate(table):
         style = head_style if index == 0 else cell_style
+        parts = listed(row[SKUS]) if isinstance(row[SKUS], list) else [written(row[SKUS], ParagraphStyle("OrderCodes", parent=style, alignment=TA_LEFT), widths[SKUS])]
         cells = [photo(cell) if index and column == PHOTO else barcode(cell) if index and column == BARCODE
-                 else written(cell, style, widths[column]) for column, cell in enumerate(row)]
-        data.append(list(reversed(cells)) if rtl else cells)
+                 else parts[0] if column == SKUS else written(cell, style, widths[column]) for column, cell in enumerate(row)]
+        for more in [cells, *([""] * SKUS + [part] + [""] * (len(row) - SKUS - 1) for part in parts[1:])]:
+            data.append(list(reversed(more)) if rtl else more)
     grid = Table(data, colWidths=list(reversed(widths)) if rtl else widths, repeatRows=1)
     footer_rows = 1
     grid.setStyle(TableStyle([

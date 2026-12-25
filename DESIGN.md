@@ -124,8 +124,9 @@ Page-specific styles go in the component's `<style scoped>`.
     - Prices come from `POST /api/v1/stock-out-orders/plan`: each variant's oldest stock row first (`created_at`), at that
       row's price; when it is not enough the rest comes from the next row, and the dialog lists each part ("3 at 100, then
       2 at 120"). Units older than the stock rows are priced at the variant's price ("earlier stock").
-    - **Export** (PDF / Excel, in the page's language) lists #, photo, product, variant (colour · style · size), its barcode (CODE-128, with the number under it), merchant SKU,
-      FN SKU (the variant's, else the product's), quantity and received-on, and the total quantity: **no prices** (it is for
+    - **Export** (PDF / Excel, in the page's language) lists #, photo, product, variant (colour · style · size), its barcode (CODE-128, with the number under it), merchant SKU
+      (the chosen merchant's, else the first), SKUs (every merchant's code for the variant, one under the other: "• 12314564654 - Amazon", left
+      to right in both languages, "—" when it has none), quantity and received-on, and the total quantity: **no prices** (it is for
       packing). Named after the product, or "Stock-out order 2026-12-19" when the variants come from several. The photo is
       a small-medium thumbnail (13 mm in the PDF, 56 px in Excel) on a variant's first row only.
     - **Stock out** (to the merchant chosen in "Stock out to"): every product in one transaction (products locked in id
