@@ -864,6 +864,13 @@ assert.doesNotMatch(read('app/components/AnimatedNumber.vue'), /aria-label/)
   for (const page of ['app/pages/login.vue', 'app/pages/register.vue']) assert.doesNotMatch(read(page), /error\.value = '[A-Z]/, `${page}: messages come from the translations`)
 }
 
+// Sign-up: +2 and Egypt's flag stand beside the number, outside the input, and are sent with it.
+{
+  const register = read('app/pages/register.vue')
+  assert.match(register, /<EgyptFlag [^>]*\/>\{\{ EGYPT_CODE \}\}<\/span>\s*<input id="phone"/)
+  assert.match(register, /phone: EGYPT_CODE \+ phone\.value/)
+}
+
 // Import from your browser ("Send to AI Warehouse"): the bookmark reads only the store's own product pages, without the
 // person's store cookies first, and talks only to AI Warehouse; AI Warehouse listens only to the three stores.
 {

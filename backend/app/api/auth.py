@@ -13,7 +13,7 @@ from app.core.security import SESSION_TTL, decode_access_claims, hash_password_a
 from app.core.account_sessions import get_or_create_account_token
 from app.db.session import get_db
 from app.models.entities import AccountSession, AdminNotification, User
-from app.schemas import (Credentials, RegistrationRequest, UserView)
+from app.schemas import (Credentials, SignUpRequest, UserView)
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
 
@@ -28,13 +28,14 @@ def _user_view(user: User) -> UserView:
 
 
 @router.post("/register", response_model=UserView, status_code=201)
-async def register(data: RegistrationRequest, db: AsyncSession = Depends(get_db)):
+async def register(data: SignUpRequest, db: AsyncSession = Depends(get_db)):
     email = str(data.email).strip().lower()
     phone = data.phone
     existing_email = await db.scalar(select(User).where(User.email == email))
     if existing_email:
         raise HTTPException(status_code=409, detail="An account with this email already exists")
-    existing_phone = await db.scalar(select(User).where(User.phone == phone))
+    # Accounts from before the fixed +2 may have the same number as 010…, 2010… or 002010….
+    existing_phone = await db.scalar(select(User).where(User.phone.in_([phone, phone[1:], phone[2:], f"00{phone[1:]}"])).limit(1))
     if existing_phone:
         raise HTTPException(status_code=409, detail="An account with this phone number already exists")
 

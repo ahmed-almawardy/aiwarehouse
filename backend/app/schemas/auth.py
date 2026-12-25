@@ -23,3 +23,15 @@ class RegistrationRequest(BaseModel):
         if not re.fullmatch(r"\+?[0-9]{7,20}", normalized):
             raise ValueError("Enter a valid phone number with 7 to 20 digits.")
         return normalized
+
+
+class SignUpRequest(RegistrationRequest):
+    """The public sign-up page: Egyptian mobiles only, always with the +2 the page fixes before the number."""
+
+    @field_validator("phone")
+    @classmethod
+    def egyptian_mobile(cls, value: str) -> str:
+        import re
+        if not re.fullmatch(r"\+201[0125][0-9]{8}", value):
+            raise ValueError("Enter an Egyptian mobile number: +2, then 11 digits.")
+        return value

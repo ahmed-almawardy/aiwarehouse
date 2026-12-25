@@ -1,5 +1,5 @@
 from .chat import (ConversationCreate, MemorySettingsPatch)
-from .auth import (Credentials, RegistrationRequest)
+from .auth import (Credentials, RegistrationRequest, SignUpRequest)
 from .merchant import (MerchantCreate, MerchantUpdate)
 from .prop import (
     ProductPropReadBase, ProductPropCreate, ProductPropReadFull,
@@ -28,6 +28,7 @@ __all__ = [
     "ProductReadInlined",
     "Credentials",
     "RegistrationRequest",
+    "SignUpRequest",
     "MemorySettingsPatch",
     "ConversationCreate",
     "BatchCopyItem",

@@ -170,3 +170,18 @@ async def test_concurrent_deletions_keep_one_superadmin(accounts):
         assert sorted(r.status_code for r in results) == [204, 409]
         async with factory() as db:
             assert len((await db.scalars(select(User).where(User.is_superadmin, User.is_active))).all()) == 1
+
+
+@pytest.mark.parametrize("saved", ["+201001234567", "201001234567", "01001234567", "00201001234567"])
+async def test_sign_up_knows_the_same_mobile_saved_without_the_fixed_plus_two(accounts, saved):
+    client, _users, factory = accounts
+    async with factory() as db:
+        db.add(User(email="earlier@example.com", phone=saved, password_hash="x", role="normal", is_active=True))
+        await db.commit()
+    body = {"email": "again@example.com", "password": PASSWORD, "phone": "+201001234567"}
+    async with client() as api:
+        refused = await api.post("/api/v1/auth/register", json=body)
+        assert refused.status_code == 409 and "phone number already exists" in refused.json()["detail"]
+        assert (await api.post("/api/v1/auth/register", json={**body, "phone": "01001234568"})).status_code == 422  # never without it
+        created = await api.post("/api/v1/auth/register", json={**body, "phone": "+201001234568"})
+        assert created.status_code == 201 and created.json()["phone"] == "+201001234568"

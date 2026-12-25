@@ -338,3 +338,7 @@ The update accepts changed fields only. New and changed passwords are never retu
 
 Run `python -m pytest -q tests/test_user_management.py` from `backend/` with `TEST_DATABASE_URL` pointing
 to a disposable PostgreSQL database using the asyncpg driver. These tests use a separate temporary schema.
+
+## Sign-up phone numbers
+
+The sign-up page is for Egyptian mobiles. Egypt's flag and `+2` are fixed beside the field; the person writes the 11 digits (`010…`, `011…`, `012…` or `015…`) and the page sends `+2010…`. The server refuses a public sign-up without that `+2`. No migration: existing numbers stay as they are, and signing up with a number that is already saved without `+2` is still refused as a duplicate. The Users page accepts other numbers as before.
