@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     cookie_samesite: str = "lax"
     preferred_language: str = "ar"
     product_currency: str = "EGP"
+    # Products page: a variant with this many units or fewer is "Limited quantity" / "Low stock"; 0 turns that level off.
+    low_stock_quantity: int = Field(default=5, ge=0)
     report_timezone: str = "Africa/Cairo"
     report_artifact_ttl_days: int = Field(default=7, ge=1, le=90)
     # Voice/video call rooms (WebRTC). JSON list of RTCIceServer objects, e.g.

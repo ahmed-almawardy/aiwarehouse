@@ -4,6 +4,7 @@
 .wd-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; height: 42px; padding-inline: 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--input-bg); color: var(--muted); }
 .wd-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; box-shadow: none !important; }
 .wd-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
+html[data-theme] .wd-search input:focus { outline: none !important; box-shadow: none !important; } /* the box around it has the focus ring */
 .wd-select { height: 42px; min-width: 180px; padding-inline: 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--input-bg); color: var(--text); font: inherit; }
 .wd-icon-button { display: inline-grid; place-items: center; width: 38px; height: 38px; flex: none; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--muted); cursor: pointer; }
 .wd-icon-button:hover:not(:disabled) { color: var(--text); border-color: var(--line-strong); }

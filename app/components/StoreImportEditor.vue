@@ -18,7 +18,7 @@ import { fieldState, variantProblems } from '~/utils/storeImport'
 const props = defineProps<{ item: StoreImportItem; editable: boolean; saving: boolean; retrying: boolean }>()
 /** ``patch`` names its product: an edit still waiting when another product is opened goes to the right one. */
 const emit = defineEmits<{ patch: [itemId: string, patch: ItemPatch]; photo: [key: string, file: File]; retry: [] }>()
-const { t, locale } = useAppPreferences()
+const { t, locale, arrow } = useAppPreferences()
 /** A photo kept with the import is on the API's server (like every media file); a store's photo is a full address. */
 const { apiUrl } = useAdminApi()
 const src = (value: string | null) => (value ? (value.startsWith('/') ? apiUrl(value) : value) : '')
@@ -283,7 +283,7 @@ const productError = computed(() => props.item.check.errors['product.variants'] 
                     <input type="checkbox" :checked="field === 'price' ? variant.apply_price : variant.apply_quantity" @change="setVariant(variant, field === 'price' ? 'apply_price' : 'apply_quantity', ($event.target as HTMLInputElement).checked, true)">
                     <span>
                       {{ field === 'price' ? t('siApplyPrice') : t('siApplyQuantity') }}
-                      <small>{{ t('siNow') }}: <bdi dir="ltr">{{ variantNow(variant, field) || '—' }}</bdi><template v-if="differs(variant, field)"> → <bdi dir="ltr">{{ variant[field] }}</bdi></template></small>
+                      <small>{{ t('siNow') }}: <bdi dir="ltr">{{ variantNow(variant, field) || '—' }}</bdi><template v-if="differs(variant, field)"> {{ arrow }} <bdi dir="ltr">{{ variant[field] }}</bdi></template></small>
                     </span>
                   </label>
                 </div>

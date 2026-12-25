@@ -1,4 +1,4 @@
-/** Product inventory's Reports & tools (التقارير والأدوات), the variant style/size/FN SKU fields and the folded
+/** The Products page's columns and its Reports & tools (التقارير والأدوات), the variant style/size/FN SKU fields and the folded
  *  descriptions; merged into messages.ts. Arabic follows the app's Egyptian Arabic. */
 export const catalogToolsMessages: Record<'ar' | 'en', Record<string, string>> = {
   ar: {
@@ -61,6 +61,12 @@ export const catalogToolsMessages: Record<'ar' | 'en', Record<string, string>> =
     invDescriptions: 'الوصف بالعربي والإنجليزي',
     invAddBullet: 'اضف نقطة', invBullet: 'نقطة', invBullets: 'نقاط الوصف', invBulletPlaceholder: 'اكتب النقطة',
     invConfirmBullet: 'احفظ النقطة', invEditBullet: 'عدّل النقطة', invRemoveBullet: 'امسح النقطة',
+    variantCol_created: 'م', variantCol_photo: 'الصورة', variantCol_name: 'اسم المنتج', variantCol_barcode: 'الباركود',
+    variantCol_category: 'النوع / التصنيف', variantCol_price: 'السعر', variantCol_quantity: 'الكمية المتاحة',
+    variantCol_availability: 'التوفر', variantCol_stock_status: 'حالة المخزون',
+    availability_in_stock: 'متوفر', availability_low_stock: 'كمية محدودة', availability_out_of_stock: 'غير متوفر',
+    stock_in_stock: 'متوفر', stock_low_stock: 'كمية قليلة', stock_out_of_stock: 'نفد المخزون',
+    sortOrder: 'الترتيب', sortByColumn: 'رتّب حسب {column}', sortReverse: 'اعكس الترتيب', sortAscending: 'تصاعدي', sortDescending: 'تنازلي',
     featTitle: 'المميزات والخصائص', featFeatures: 'المميزات', featAttributes: 'الخصائص', featClear: 'امسح الاختيار',
     feat_recommended_use: 'الاستخدام الموصى به للمنتج', featEx_recommended_use: 'مثلاً للمطبخ والاستخدام اليومي',
     feat_special_features: 'مميزات خاصة', featEx_special_features: 'مثلاً خفيف ومقاوم للحرارة',
@@ -149,6 +155,12 @@ export const catalogToolsMessages: Record<'ar' | 'en', Record<string, string>> =
     invDescriptions: 'Descriptions (Arabic and English)',
     invAddBullet: 'Add a bullet', invBullet: 'Bullet', invBullets: 'Bullets', invBulletPlaceholder: 'Write the bullet',
     invConfirmBullet: 'Save bullet', invEditBullet: 'Edit bullet', invRemoveBullet: 'Remove bullet',
+    variantCol_created: '#', variantCol_photo: 'Photo', variantCol_name: 'Product name', variantCol_barcode: 'Barcode',
+    variantCol_category: 'Category', variantCol_price: 'Price', variantCol_quantity: 'Quantity',
+    variantCol_availability: 'Availability', variantCol_stock_status: 'Stock status',
+    availability_in_stock: 'Available', availability_low_stock: 'Limited quantity', availability_out_of_stock: 'Unavailable',
+    stock_in_stock: 'In stock', stock_low_stock: 'Low stock', stock_out_of_stock: 'Out of stock',
+    sortOrder: 'Sort order', sortByColumn: 'Sort by {column}', sortReverse: 'Reverse the order', sortAscending: 'Ascending', sortDescending: 'Descending',
     featTitle: 'Features & Attributes', featFeatures: 'Features', featAttributes: 'Attributes', featClear: 'Clear',
     feat_recommended_use: 'Recommended Use for the Product', featEx_recommended_use: 'e.g. Everyday use in the kitchen',
     feat_special_features: 'Special Features', featEx_special_features: 'e.g. Light and heat resistant',

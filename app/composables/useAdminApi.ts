@@ -245,6 +245,8 @@ export interface BatchWithdrawal {
   product_prop_id: string | null
   product_name: string
   product_sku?: string | null
+  /** Every merchant's SKU of the variant, now (null once the variant is deleted). */
+  merchant_skus?: MerchantSku[] | null
   merchant_id: string
   merchant_name: string | null
   movement_type: string
@@ -300,6 +302,8 @@ export interface MerchantReceipt {
   merchant_id: string | null
   merchant_name: string | null
   sku: string | null
+  /** The Received from merchants ledger: every merchant's SKU of the variant, now (null once the variant is deleted). */
+  merchant_skus?: MerchantSku[] | null
   /** Signed: a correction can be negative. */
   quantity: number
   unit_price: string
@@ -446,12 +450,19 @@ export interface InventoryProductPayload extends ProductDetailsPayload {
 }
 
 /** One row of the Products page: a variant with its photo, price, quantity, date added and who added it. */
+/** A quantity as a level: enough, a few (the API's LOW_STOCK_QUANTITY or fewer) or none. */
+export type StockLevel = 'in_stock' | 'low_stock' | 'out_of_stock'
+/** The columns of the Products page; the API sorts by any of them ("name" in the language of the page). */
+export type VariantSort = 'created' | 'photo' | 'name' | 'barcode' | 'category' | 'price' | 'quantity' | 'availability' | 'stock_status'
+export type SortOrder = 'asc' | 'desc'
 export interface VariantRow {
   id: string
   product_id: string
   product_name: string
   product_name_ar: string | null
   brand: string | null
+  category: string
+  subcategory_name: string | null
   color_name: string
   color_hex: string
   /** The variant's style and size (beside its colour), when it has them. */
@@ -463,14 +474,17 @@ export interface VariantRow {
   avg_price: string | null
   currency: string
   quantity: number
+  /** Units no merchant holds: the ones that can go out now. */
+  unassigned_quantity: number
+  /** Can it go out now (from `unassigned_quantity`)? And is it in stock at all (from `quantity`)? */
+  availability: StockLevel
+  stock_status: StockLevel
   photo_url: string | null
   barcode: string | null
   barcode_image: string | null
   created_at: string | null
-  /** The e-mail of the user who added it (hidden from read-only accounts). */
+  /** The e-mail of the user who added it (hidden from read-only accounts, like the merchants' SKUs). */
   added_by: string | null
-  /** Admin / Dev only (Reports & tools): units not held by a merchant, and the variant's merchant SKUs. */
-  unassigned_quantity?: number
   merchant_skus?: MerchantSku[]
 }
 export interface VariantsResponse { items: VariantRow[]; total: number | null; limit: number; offset: number; has_more: boolean }
@@ -817,10 +831,11 @@ export function useAdminApi() {
     return request<Record<string, never>>(`${productPath(productId)}/media/${encodeURIComponent(mediaId)}`, { method: 'DELETE' })
   }
 
-  /** The Products page: variants, newest first. */
-  function getVariants(params: { search?: string; stockStatus?: string; limit?: number; offset?: number } = {}) {
+  /** The Products page: variants, newest first unless a sort is given. */
+  function getVariants(params: { search?: string; stockStatus?: string; sort?: VariantSort | 'name_ar'; order?: SortOrder; limit?: number; offset?: number } = {}) {
     return realtimeRequest<VariantsResponse>('products.variants', {
-      search: params.search || '', stock_status: params.stockStatus || '', limit: params.limit ?? 25, offset: params.offset ?? 0,
+      search: params.search || '', stock_status: params.stockStatus || '', sort: params.sort || 'created', order: params.order || 'desc',
+      limit: params.limit ?? 25, offset: params.offset ?? 0,
     })
   }
 

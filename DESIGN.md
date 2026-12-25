@@ -11,7 +11,7 @@ same change rather than working around it.
 | Product name | **AI Warehouse** (written `<span>AI</span> Warehouse`, the "AI" in the accent colour). Never "AIWarehouse" or "WarehouseAI" on screen. |
 | Logo | `BrandMark.vue`: a warehouse drawn as a barcode (five bars under a gable roof; the middle one reads "i") on an accent tile, so it follows the theme. 40px in the two sidebars, 48px beside the name on Sign in and Create account. `public/` holds the same shape in the default theme's gold: `favicon.svg`, `favicon.ico` (16, 32 and 48px) and `apple-touch-icon.png`; change them together. `Sparkles` stands for AI features only. |
 | Name | **AI Warehouse**, tagline "Powered by AI" / "مدعوم بالذكاء الاصطناعي" (a warehouse powered by AI, not a catalog). In code: `aiwarehouse` / `AIWarehouse` / `AIWAREHOUSE_`. |
-| Areas | **Dashboard** (landing page; one filter on top drives every number, default: previous month → today) · **Products** and **Product inventory** are two plain menu items (not grouped) · menu groups: **Add stock** (Stock in, Received from merchants) · **Stock out** (Stock out, Withdrawals); the menu folds to an icon strip · **Products** (one row per variant: photo, name, price, quantity, date added, who added it; Admin/Dev can tick rows, Select all and Delete) · **Product inventory** (`/admin/productInventory`, Admin/Dev; a missing merchant can be created from a variant SKU row; **Import from link** fills Add product from an Amazon, Noon or Jumia page) · **Stock in** (Admin/Dev: add stock to a variant) · **Stock out** · **Received from merchants** (stock-in ledger) · **Withdrawals** (stock-out ledger) · **Merchants** · **Users** · **Internal chat** · **Product assistant** (`/assistant`). |
+| Areas | **Dashboard** (landing page; one filter on top drives every number, default: previous month → today) · **Products** and **Product inventory** are two plain menu items (not grouped) · menu groups: **Add stock** (Stock in, Received from merchants) · **Stock out** (Stock out, Withdrawals); the menu folds to an icon strip · **Products** (one row per variant in sortable columns: #, photo, name, barcode, category, price, quantity, availability, stock status; Admin/Dev can tick rows, Select all and Delete) · **Product inventory** (`/admin/productInventory`, Admin/Dev; a missing merchant can be created from a variant SKU row; **Import from link** fills Add product from an Amazon, Noon or Jumia page) · **Stock in** (Admin/Dev: add stock to a variant) · **Stock out** · **Received from merchants** (stock-in ledger) · **Withdrawals** (stock-out ledger) · **Merchants** · **Users** · **Internal chat** · **Product assistant** (`/assistant`). |
 | Page titles | `<Page> — AI Warehouse` (for example `Dashboard — AI Warehouse`). |
 | Personality | Calm, precise, premium. Quiet surfaces; colour is reserved for actions, status and data. |
 | Voice (EN) | Short, plain and active: "Save changes", "Could not load the chat." No exclamation marks in system messages. |
@@ -79,6 +79,20 @@ Page-specific styles go in the component's `<style scoped>`.
   - It saves the product exactly like **Add product** (dialog closes at once, saved in the background); the page then calls
     `POST /api/v1/products/{id}/send-to-website`, which stores a `product.sent_to_website` notification for every active Admin/Dev
     (the bell in `AdminShell`). That endpoint is where a real website publish call goes once one exists.
+- **Products page columns** (the owner's catalogue sheet): م / #, الصورة, اسم المنتج, الباركود, النوع / التصنيف (with the subcategory
+  under it), السعر, الكمية المتاحة, التوفر, حالة المخزون. A real `<table>` while the list is 900px wide or more, cards below that
+  (a container query, so folding the menu counts).
+  - Every heading sorts the **whole list** on the server (`sort` and `order` of `GET /api/v1/admin/variants`, `SORTS` in
+    `services/variants.py`), not only the page on the screen; the same heading again turns the order around, `aria-sort` and the
+    arrow say which. Ties stay newest first. "#" is the order they were added in (newest first, the default); "Photo" puts the
+    variants without one first. Cards have a sort list and a direction button instead. The sorting is auto-saved with the search.
+  - **Quantity** is what can go out now: the units no merchant holds ("8 held by merchants" is added when some are).
+    **Availability** follows it (Available, Limited quantity, Unavailable). **Stock status** follows every unit in stock (In stock,
+    Low stock, Out of stock). "Limited" and "low" mean `LOW_STOCK_QUANTITY` units or fewer (default 5, 0 turns them off). The
+    product's status set by hand in Edit product is not used here: it does not follow the stock.
+- **Details window** (`LedgerDetailModal.vue`: Products, Received from merchants, Withdrawals): photo, label/value facts and every
+  merchant's SKU as a label (not for read-only accounts). A value starts on the side its label does, whatever its own direction:
+  text goes in a `<bdi>`, never `dir` on the box. "Before → after" uses `arrow` from `useAppPreferences()`: ← in Arabic.
 - **Reports & tools** (التقارير والأدوات, `ReportsToolsMenu.vue`, on the **Products** page, Admin/Dev only): variants are
   ticked on their rows (a box at the start of each row, which does not open the row's details; the one in the header ticks
   every variant on the page, a dash when some are ticked; **Select all** in the toolbar ticks every variant of the current
@@ -86,9 +100,8 @@ Page-specific styles go in the component's `<style scoped>`.
   and paging ("3 selected" with ✕ to clear it). The menu sits beside the search.
   **Delete** (red, with the number ticked) appears beside it once something is ticked. The API has no variant delete, so it
   deletes each ticked variant's whole product, once, with all of its variants. It always asks first (`ConfirmDialog`: Cancel is
-  focused, Escape or a click outside deletes nothing), stops at the first failure and ends with the 5-second toast. For Admin/Dev the variants list
-  (`GET /api/v1/admin/variants`) also returns each variant's merchant codes and the units not held by merchants, which the
-  order needs; other roles get neither box, menu nor those fields. The menu holds:
+  focused, Escape or a click outside deletes nothing), stops at the first failure and ends with the 5-second toast. Other roles get neither
+  box nor menu; read-only accounts also do not get the merchants' codes. The menu holds:
   - **Send to website** (ابعت للموقع): every ticked variant, with its product (`POST /api/v1/products/send-to-website`
     `{variant_ids}`). Like Add product's Send to website, it notifies every active Admin and Dev, once for the whole
     batch (`products.sent_to_website`; one product: `product.sent_to_website`), and the toast says how many were sent.
@@ -558,6 +571,9 @@ Page-specific styles go in the component's `<style scoped>`.
 | Fees / commission / tax | الرسوم / العمولة / الضريبة |
 | Profit / loss | الربح / الخسارة |
 | Link (a SKU to a product) | اربط |
+| Sort by | رتّب حسب |
+| Available / limited quantity / unavailable | متوفر / كمية محدودة / غير متوفر |
+| In stock / low stock / out of stock (Products page) | متوفر / كمية قليلة / نفد المخزون |
 
 - Don't translate backend parsing keyword lists (colour, merchant and command aliases). They aren't UI text.
 

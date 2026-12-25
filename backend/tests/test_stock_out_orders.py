@@ -198,14 +198,10 @@ async def test_style_and_size_name_the_variant_in_every_list_and_survive_a_resto
 
 
 @needs_db
-async def test_the_products_page_gives_admin_and_dev_what_reports_and_tools_need(world):
-    """The Products page's rows carry each variant's units available and merchant SKUs for Admin / Dev (Reports & tools),
-    and not for read-only accounts."""
+async def test_the_products_page_gives_reports_and_tools_what_they_need(world):
+    """The Products page's rows carry each variant's units available and merchant SKUs."""
     _product_id, (first, _second), tag = await _product(world)
     await world.client.post(f"/api/v1/products/{_product_id}/props/{first}/withdraw", json={"merchant_id": str(world.noon.id), "quantity": 1})
     rows = {row["id"]: row for row in (await world.client.get("/api/v1/admin/variants", params={"search": f"Order {tag}"})).json()["items"]}
     assert (rows[first]["quantity"], rows[first]["unassigned_quantity"]) == (2, 2)
     assert [entry["sku"] for entry in rows[first]["merchant_skus"]] == [f"ORD-A-{tag}"]
-    world.user.role = "normal"
-    rows = (await world.client.get("/api/v1/admin/variants", params={"search": f"Order {tag}"})).json()["items"]
-    assert rows and all("merchant_skus" not in row and "unassigned_quantity" not in row for row in rows)

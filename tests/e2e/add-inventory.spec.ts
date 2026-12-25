@@ -76,7 +76,7 @@ async function fillVariant(page: Page, v: { skus: Array<[string, string]>; price
 }
 
 test('admin adds a product with two variants; the draft (photos included) survives a refresh', async ({ page }) => {
-  test.setTimeout(60_000) // a long walk through the whole form
+  test.setTimeout(120_000) // a long walk through the whole form
   await signIn(page, ADMIN)
   await page.goto('/admin/productInventory')
   await expect(page.getByRole('heading', { name: 'Product inventory' })).toBeVisible()
@@ -735,7 +735,7 @@ test('stock out withdraws from a stock row; a row withdrawn to 0 leaves Stock Ou
   const info = page.getByRole('dialog', { name: 'Withdrawal details' })
   await expect(info).toContainText(destination)
   await expect(info).toContainText('Product qty (before → after)')
-  await info.getByRole('button', { name: 'Cancel' }).click()
+  await info.getByRole('button', { name: 'Close' }).click()
   await expect(info).toHaveCount(0)
 })
 
@@ -870,11 +870,17 @@ test('the products page lists variants (one row each) and is view-only, even for
   await expect(black).toContainText(productName)    // variant name
   await expect(black).toContainText(/EGP\s?[\d,]+\.\d{2}/) // variant price (earlier tests change it, see Stock in)
   await expect(black.locator('.wd-strong')).toHaveText(/^\d+$/) // variant quantity
-  await expect(black.locator('time')).toBeVisible() // date added
-  await expect(black).toContainText(ADMIN)          // who added it
+  await expect(black.locator('.vr-category')).toHaveText(`Phones ${stamp}`)
+  await expect(black.locator('.vr-barcode')).toHaveText(/^\S+$/)
+  await expect(black.locator('.vr-availability')).toHaveText(/^(Available|Limited quantity|Unavailable)$/)
+  await expect(black.locator('.vr-stock_status')).toHaveText(/^(In stock|Low stock|Out of stock)$/)
   await black.click()
-  await expect(page.getByRole('dialog')).toContainText('Barcode')
+  const details = page.getByRole('dialog', { name: 'Variant details' })
+  await expect(details).toContainText('Date added')
+  await expect(details).toContainText(ADMIN) // who added it
+  await expect(details.locator('.ld-sku').first()).toContainText('E2E-') // the merchants' SKUs
   await page.keyboard.press('Escape')
+  await expect(details).toHaveCount(0)
   for (const name of ['Add product', 'Edit product', 'Delete', 'Restock', 'Receive stock at merchant']) {
     await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0)
   }

@@ -20,7 +20,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import StockReceipt
+from app.models.entities import ProductProp, StockReceipt
 
 STOCK_IN_TYPES = ("initial", "stock_in")
 _CENT = Decimal("0.01")
@@ -113,6 +113,16 @@ async def newest_stock_prices(db: AsyncSession, prop_ids: list[UUID]) -> dict[st
         .distinct(StockReceipt.product_prop_id)
     )).all()
     return {str(prop_id): format(Decimal(str(unit_price or 0)), ".2f") for prop_id, unit_price in rows}
+
+
+def newest_stock_price_sql():
+    """The same price as a correlated SQL expression, to sort variants by it."""
+    return (
+        select(StockReceipt.unit_price)
+        .where(StockReceipt.product_prop_id == ProductProp.id, *stock_in_conditions())
+        .order_by(StockReceipt.created_at.desc(), StockReceipt.id.desc()).limit(1)
+        .correlate(ProductProp).scalar_subquery()
+    )
 
 
 async def variant_averages(db: AsyncSession, prop_ids: list[UUID]) -> dict[str, dict[str, str]]:

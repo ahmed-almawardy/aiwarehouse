@@ -27,7 +27,7 @@ from app.models.entities import (
     Merchant, Product, ProductProp, ProductPropsMerchantsSku, StockMovement, StockReceipt, User,
 )
 from app.services.inventory import validate_price
-from app.services.product_aggregates import check_quantity_range, product_total_quantity
+from app.services.product_aggregates import check_quantity_range, product_total_quantity, variant_merchant_skus
 
 INITIAL, STOCK_IN, ADJUSTMENT = "initial", "stock_in", "adjustment"
 _MAX_INT = 2_147_483_647
@@ -180,6 +180,7 @@ def receipt_dict(row: StockReceipt, *, photo_url: str | None, actor_email: str |
         "merchant_id": str(row.merchant_id) if row.merchant_id else None,
         "merchant_name": pick("merchant_name", row.merchant_name),
         "sku": row.sku,
+        "merchant_skus": live.get("merchant_skus"),
         "quantity": int(row.quantity),
         "unit_price": format(price, ".2f"),
         "total": format(price * int(row.quantity), ".2f"),
@@ -207,6 +208,7 @@ async def list_receipts(
     """Newest stock-ins first (oldest first with ``oldest_first``), with totals per currency for the same filter.
 
     ``product_prop_id`` + ``open_only``: one variant's stock rows that still hold units (Stock In / Stock Out pages).
+    The ledger (no ``product_prop_id``) also gives every merchant's SKU of each row's variant.
     """
     from app.services.withdrawals import _photo_url
 
@@ -247,8 +249,11 @@ async def list_receipts(
         .group_by(StockReceipt.currency).order_by(StockReceipt.currency)
     )).all()
 
+    skus = {} if product_prop_id else await variant_merchant_skus(db, [row.product_prop_id for row, *_ in rows])
+
     def live(product: Product | None, prop: ProductProp | None, merchant_name: str | None) -> dict:
         return {
+            "merchant_skus": skus.get(prop.id, []) if prop and not product_prop_id else None,
             "product_name": product.name if product else None, "brand": product.brand if product else None,
             "merchant_name": merchant_name, "color_name": prop.color_name if prop else None,
             "color_hex": prop.color_hex if prop else None,

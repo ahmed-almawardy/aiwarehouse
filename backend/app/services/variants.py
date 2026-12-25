@@ -1,13 +1,15 @@
 """The Products page: one row per variant (not per stock row, unlike the withdrawals ledger).
 
-Each row shows the variant's photo, its product and color, price (its newest stock row's unit price; 0 without one or when the quantity is 0), quantity, when it was added and who added it.
-The average price is the mean unit price of the units in stock (services/stock_pricing.py).
+Each row shows the variant's photo, its product and color, barcode, category, price (its newest stock row's unit price; 0 without one or
+when the quantity is 0), the units available, its availability and its stock status, and can be sorted by any of them. Its details
+add when it was added and by whom, the average price (the mean unit price of the units in stock, services/stock_pricing.py) and
+every merchant's SKU.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import case, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -15,13 +17,48 @@ from app.core.config import settings
 from app.models.entities import (
     Product,
     ProductBarcode,
+    ProductMerchantStock,
     ProductProp,
     ProductPropsMerchantsSku,
+    Subcategory,
     User,
 )
 from app.services.catalog import media_url
 from app.services.product_aggregates import serialize_merchant_skus
-from app.services.stock_pricing import newest_stock_prices, variant_averages
+from app.services.stock_pricing import newest_stock_price_sql, newest_stock_prices, variant_averages
+
+
+def stock_level(units: int) -> str:
+    """``out_of_stock`` (none), ``low_stock`` (``LOW_STOCK_QUANTITY`` units or fewer) or ``in_stock``."""
+    return "out_of_stock" if units <= 0 else "low_stock" if units <= settings.low_stock_quantity else "in_stock"
+
+
+def _level_order(units):
+    """``stock_level`` in SQL, as its place in the order in stock, low, out."""
+    return case((units > settings.low_stock_quantity, 0), (units > 0, 1), else_=2)
+
+
+def _available_units():
+    """The units no merchant holds, in SQL: the ones that can go out now (services/withdrawals.py)."""
+    held = select(func.coalesce(func.sum(ProductMerchantStock.quantity), 0)).where(
+        ProductMerchantStock.product_prop_id == ProductProp.id).correlate(ProductProp).scalar_subquery()
+    return func.greatest(ProductProp.quantity - held, 0)
+
+
+#: What each column of the page sorts by, which is what it shows. ``name_ar``: the Arabic title, else the English one.
+SORTS = {
+    "created": lambda: [ProductProp.created_at],
+    "photo": lambda: [func.coalesce(ProductProp.photo_path, "") != ""],  # the variants without a photo first
+    "name": lambda: [func.lower(Product.name)],
+    "name_ar": lambda: [func.lower(func.coalesce(func.nullif(Product.name_ar, ""), Product.name))],
+    "barcode": lambda: [select(ProductBarcode.value).where(ProductBarcode.product_prop_id == ProductProp.id)
+                        .correlate(ProductProp).scalar_subquery()],
+    "category": lambda: [func.lower(Product.category), func.lower(Subcategory.name)],
+    "price": lambda: [case((ProductProp.quantity > 0, func.coalesce(newest_stock_price_sql(), 0)), else_=0)],
+    "quantity": lambda: [_available_units()],
+    "availability": lambda: [_level_order(_available_units())],
+    "stock_status": lambda: [_level_order(ProductProp.quantity)],
+}
 
 
 def search_conditions(search: str | None, stock_status: str | None = None) -> list:
@@ -43,21 +80,23 @@ def search_conditions(search: str | None, stock_status: str | None = None) -> li
 
 
 async def list_variants(
-    db: AsyncSession, *, search: str | None = None, stock_status: str | None = None,
-    limit: int = 25, offset: int = 0, with_total: bool = True, show_actor: bool = True, with_stock: bool = False,
+    db: AsyncSession, *, search: str | None = None, stock_status: str | None = None, sort: str = "created", order: str = "desc",
+    limit: int = 25, offset: int = 0, with_total: bool = True, show_actor: bool = True, with_skus: bool = False,
 ) -> dict:
-    """Variants newest first. ``with_total=False`` fetches one extra row instead of counting (read-only accounts).
-    ``with_stock`` (Admin / Dev, for Reports & tools): each row also has its units not held by a merchant
-    (``unassigned_quantity``) and its merchant SKUs."""
+    """Variants, newest first unless ``sort`` (one of ``SORTS``) and ``order`` say otherwise; rows that tie stay newest first.
+    ``with_total=False`` fetches one extra row instead of counting (read-only accounts). ``with_skus``: each row also has its merchant SKUs."""
     conditions = search_conditions(search, stock_status)
-    options = [selectinload(ProductProp.barcodes)]
-    if with_stock:
-        options += [selectinload(ProductProp.merchant_stocks),
-                    selectinload(ProductProp.sku_rel).selectinload(ProductPropsMerchantsSku.merchant)]
-    base = select(ProductProp, Product, User.email).join(Product, Product.id == ProductProp.product_id).outerjoin(
+    options = [selectinload(ProductProp.barcodes), selectinload(ProductProp.merchant_stocks)]
+    if with_skus:
+        options.append(selectinload(ProductProp.sku_rel).selectinload(ProductPropsMerchantsSku.merchant))
+    base = select(ProductProp, Product, User.email, Subcategory.name).join(Product, Product.id == ProductProp.product_id).outerjoin(
         User, User.id == ProductProp.created_by_user_id,
-    ).options(*options).where(*conditions)
-    ordered = base.order_by(ProductProp.created_at.desc(), ProductProp.id.desc()).offset(offset)
+    ).outerjoin(Subcategory, Subcategory.id == Product.subcategory_id).options(*options).where(*conditions)
+    columns = SORTS.get(sort, SORTS["created"])()
+    ordered = base.order_by(
+        *((column.asc() if order == "asc" else column.desc()).nulls_last() for column in columns),
+        ProductProp.created_at.desc(), ProductProp.id.desc(),
+    ).offset(offset)
     total: int | None = None
     if with_total:
         total = int(await db.scalar(
@@ -69,10 +108,13 @@ async def list_variants(
         rows = (await db.execute(ordered.limit(limit + 1))).all()
         has_more = len(rows) > limit
         rows = rows[:limit]
-    averages = await variant_averages(db, [prop.id for prop, _, _ in rows])
-    prices = await newest_stock_prices(db, [prop.id for prop, _, _ in rows])
+    averages = await variant_averages(db, [prop.id for prop, *_ in rows])
+    prices = await newest_stock_prices(db, [prop.id for prop, *_ in rows])
     items = []
-    for prop, product, email in rows:
+    for prop, product, email, subcategory in rows:
+        quantity = max(int(prop.quantity or 0), 0)
+        # Same rule as the catalogue (services/catalog.py): a merchant never holds less than 0.
+        available = max(quantity - sum(max(int(row.quantity or 0), 0) for row in prop.merchant_stocks), 0)
         currency = str(prop.currency or settings.product_currency).upper()
         barcode = next(iter(prop.barcodes), None)
         has_photo = bool(prop.photo_path) and Path(prop.photo_path).is_file()
@@ -82,24 +124,25 @@ async def list_variants(
             "product_name": product.name,
             "product_name_ar": product.name_ar,
             "brand": product.brand,
+            "category": product.category,
+            "subcategory_name": subcategory,
             "color_name": prop.color_name,
             "color_hex": prop.color_hex,
             "shape": prop.shape, "material": prop.material, "style": prop.style,
             "label": prop.label,
             "size": prop.size,
-            "price": prices.get(str(prop.id), "0.00") if int(prop.quantity or 0) > 0 else "0.00",  # newest stock row's unit price; 0 without stock
+            "price": prices.get(str(prop.id), "0.00") if quantity > 0 else "0.00",  # newest stock row's unit price; 0 without stock
             "avg_price": averages.get(str(prop.id), {}).get(currency),
             "currency": currency,
-            "quantity": max(int(prop.quantity or 0), 0),
+            "quantity": quantity,
+            "unassigned_quantity": available,  # not held by a merchant
+            "availability": stock_level(available),  # can it go out now?
+            "stock_status": stock_level(quantity),  # is it in stock at all?
             "photo_url": media_url(prop.photo_path) if has_photo else None,
             "barcode": barcode.value if barcode else None,
             "barcode_image": f"/api/v1/products/{product.id}/props/{prop.id}/barcode.svg" if barcode else None,
             "created_at": prop.created_at.isoformat() if prop.created_at else None,
             "added_by": email if show_actor else None,
-            **({
-                # Same rule as the catalogue (services/catalog.py): a merchant never holds less than 0.
-                "unassigned_quantity": max(max(int(prop.quantity or 0), 0) - sum(max(int(row.quantity or 0), 0) for row in prop.merchant_stocks), 0),
-                "merchant_skus": serialize_merchant_skus(prop.sku_rel),
-            } if with_stock else {}),
+            **({"merchant_skus": serialize_merchant_skus(prop.sku_rel)} if with_skus else {}),
         })
     return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": has_more}

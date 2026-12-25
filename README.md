@@ -184,6 +184,9 @@ downgrade rebuilds the combined text, but only from what the two columns hold.
 
 HTTPS with nginx on the instance: see `deploy/nginx/host/README.md`.
 
+**Products page (sortable columns).** No migration. `LOW_STOCK_QUANTITY` (default 5) in `backend/.env` is the number of units at or
+below which a variant shows as "Limited quantity" and "Low stock"; 0 turns that level off.
+
 ## 8. Background jobs (Celery + Redis)
 
 Slow work runs off the request, so saving a product returns at once:

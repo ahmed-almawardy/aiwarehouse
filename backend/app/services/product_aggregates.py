@@ -10,11 +10,13 @@ Every service reads these values through this module, so the rule lives in one p
 """
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from app.models.entities import Merchant, Product, ProductProp, ProductPropsMerchantsSku
 from app.services.field_errors import FieldValueError
@@ -127,3 +129,13 @@ def serialize_merchant_skus(rows: Iterable[ProductPropsMerchantsSku] | None) -> 
         }
         for row in ordered
     ]
+
+
+async def variant_merchant_skus(db: AsyncSession, prop_ids: Iterable[UUID | None]) -> dict[UUID, list[dict]]:
+    """``{variant id: every merchant's SKU of it}`` for a page of ledger rows (a row whose variant was deleted has no id)."""
+    found = defaultdict(list)
+    if wanted := {prop_id for prop_id in prop_ids if prop_id}:
+        for row in await db.scalars(select(ProductPropsMerchantsSku).options(joinedload(ProductPropsMerchantsSku.merchant))
+                                    .where(ProductPropsMerchantsSku.prop_id.in_(wanted))):
+            found[row.prop_id].append(row)
+    return {prop_id: serialize_merchant_skus(rows) for prop_id, rows in found.items()}

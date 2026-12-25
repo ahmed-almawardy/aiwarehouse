@@ -24,7 +24,7 @@ from app.models.entities import (
     StockReceipt, User,
 )
 from app.services.inventory import resolve_active_merchant
-from app.services.product_aggregates import product_total_quantity
+from app.services.product_aggregates import product_total_quantity, variant_merchant_skus
 
 WITHDRAWAL = "withdrawal"
 _MAX_INT = 2_147_483_647
@@ -132,8 +132,8 @@ def _photo_url(path: str | None) -> str | None:
 
 def withdrawal_dict(row: MerchantStockMovement, *, merchant_name: str | None, photo_url: str | None = None,
                     actor_email: str | None = None, style: str | None = None, size: str | None = None,
-                    label: str | None = None) -> dict:
-    """``style`` / ``size`` / ``label``: the variant's now (the movement keeps its colour as it was), beside the colour."""
+                    label: str | None = None, merchant_skus: list[dict] | None = None) -> dict:
+    """``style`` / ``size`` / ``label`` / ``merchant_skus``: the variant's now (the movement keeps its colour as it was)."""
     price = Decimal(row.unit_price or 0)
     return {
         "id": str(row.id),
@@ -141,7 +141,7 @@ def withdrawal_dict(row: MerchantStockMovement, *, merchant_name: str | None, ph
         "stock_receipt_id": str(row.stock_receipt_id) if row.stock_receipt_id else None,
         "product_id": str(row.product_id) if row.product_id else None,
         "product_prop_id": str(row.product_prop_id) if row.product_prop_id else None,
-        "product_name": row.product_name, "product_sku": row.product_sku,
+        "product_name": row.product_name, "product_sku": row.product_sku, "merchant_skus": merchant_skus,
         "merchant_id": str(row.merchant_id), "merchant_name": merchant_name,
         "movement_type": row.movement_type, "quantity": int(row.quantity),
         "unit_price": format(price, ".2f"), "total": format(price * int(row.quantity), ".2f"), "currency": row.currency,
@@ -181,8 +181,10 @@ async def list_withdrawals(
         .join(Merchant, Merchant.id == MerchantStockMovement.merchant_id).where(*conditions)
         .group_by(MerchantStockMovement.currency).order_by(MerchantStockMovement.currency)
     )).all()
+    skus = await variant_merchant_skus(db, [row.product_prop_id for row, *_ in rows])
     return {
-        "items": [withdrawal_dict(row, merchant_name=name, photo_url=_photo_url(photo), actor_email=email, style=style, size=size, label=label)
+        "items": [withdrawal_dict(row, merchant_name=name, photo_url=_photo_url(photo), actor_email=email, style=style, size=size, label=label,
+                                  merchant_skus=skus.get(row.product_prop_id, []) if row.product_prop_id else None)
                   for row, name, photo, email, style, size, label in rows],
         "total": total, "limit": limit, "offset": offset, "has_more": offset + len(rows) < total,
         "totals": [{"currency": cur, "quantity": int(qty or 0), "amount": format(Decimal(amount or 0), ".2f")} for cur, qty, amount in sums],

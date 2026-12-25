@@ -119,8 +119,7 @@ test('an upload marks bad cells red; cells and columns are edited in the sheet; 
   await expect(bad).toHaveCount(1)
   await expect(bad).toHaveAttribute('title', 'Not a whole number.')
   // An empty date got today's date.
-  const today = new Date()
-  const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  const iso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date()) // the warehouse's day, wherever the test runs
   await expect(page.locator('td[data-cell="1:0"]')).toHaveText(iso)
 
   // Fix the bad cell: type over it and press Enter.

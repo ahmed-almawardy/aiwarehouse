@@ -70,6 +70,18 @@ assert.doesNotMatch(productsPage, /api\.delete(?!Product\()/, 'the products page
 assert.match(productsPage, /if \(!await confirm\(\{ message: t\('confirmDeleteSelected'\)[^\n]*\n[\s\S]*?api\.deleteProduct\(id\)/, 'nothing is deleted before the user confirms')
 assert.match(productsPage, /v-if="canManage && selection\.size" type="button" class="vr-tool vr-delete"/, 'Delete is Admin/Dev only and appears once something is ticked')
 assert.match(productsPage, /v-if="canManage" type="button" class="vr-tool"[^>]*[\s\S]*?@click="selectAllVariants"/, 'Select all (every page of the search) is Admin/Dev only')
+// Its columns are the owner's catalogue sheet, and each one sorts the whole list (on the server).
+assert.match(productsPage, /const COLUMNS: VariantSort\[\] = \['created', 'photo', 'name', 'barcode', 'category', 'price', 'quantity', 'availability', 'stock_status'\]/)
+assert.match(productsPage, /if \(ticket !== request\) return/, 'a slow answer never replaces a newer one')
+assert.match(productsPage, /:skus="detail\.merchant_skus"/)
+// The details window: a value starts where its label does; only the text inside has a direction of its own.
+const detailModal = read('app/components/LedgerDetailModal.vue')
+assert.match(detailModal, /<bdi :dir="fact\.dir \?\? 'auto'">/)
+assert.doesNotMatch(detailModal, /<(dd|p)[^>]*\bdir=/, 'no direction on a box: in Arabic its value would start on the left')
+for (const page of ['withdrawals', 'receivedFromMerchants']) {
+  assert.match(read(`app/pages/admin/${page}.vue`), /:skus="detail\.merchant_skus"/)
+  assert.doesNotMatch(read(`app/pages/admin/${page}.vue`), / → /, `${page}: before and after are joined with the page's own arrow`)
+}
 const catalogList = read('app/components/ProductCatalogList.vue')
 assert.doesNotMatch(catalogList, /api\.(create|update|delete|stock|copy|upload|withdraw)\w*\(/, 'the shared catalogue list never writes')
 assert.match(catalogList, /v-if="batch\.barcode && batch\.barcode_image">\s*<USeparator \/>\s*<div class="product-batch-barcode"/, 'every variant card in the inventory list shows its barcode')

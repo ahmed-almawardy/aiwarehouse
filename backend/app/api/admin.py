@@ -23,6 +23,7 @@ from app.services.catalog import serialize_product, serialize_products_priced, c
 from app.services.product_aggregates import product_quantity_sql, sku_search_condition
 from app.services.product_approvals import serialize_approval_request
 from app.services.inventory import merchant_dict, list_product_inventory, serialize_inventory_value_totals
+from app.services.variants import SORTS, list_variants
 from app.services.dashboard_metrics import get_dashboard_summary, get_user_role_counts
 from app.services.dashboard_stock_analytics import get_dashboard_stock_analytics
 from app.services.dashboard_realtime import subscribe_dashboard_events
@@ -508,19 +509,18 @@ async def admin_list_products(
 async def admin_list_variants(
     search: str | None = Query(default=None, max_length=160),
     stock_status: str | None = Query(default=None, pattern="^(in_stock|sold_out)$"),
+    sort: str = Query(default="created", pattern=f"^({'|'.join(SORTS)})$", description="The column to sort by, over every page"),
+    order: str = Query(default="desc", pattern="^(asc|desc)$"),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(require_roles("admin", "dev", "moderator", "normal")),
 ):
-    """The Products page: every variant with its photo, price, quantity, date added and who added it."""
-    from app.services.variants import list_variants
-
+    """The Products page: every variant with its photo, barcode, category, price, quantity, availability and stock status."""
     read_only = actor.role == "normal"  # like the product list: no catalog totals and no staff e-mail addresses
     return await list_variants(
-        db, search=search, stock_status=stock_status, limit=limit, offset=offset,
-        with_total=not read_only, show_actor=not read_only,
-        with_stock=actor.role in {"admin", "dev"},  # Reports & tools: units available and merchant SKUs
+        db, search=search, stock_status=stock_status, sort=sort, order=order, limit=limit, offset=offset,
+        with_total=not read_only, show_actor=not read_only, with_skus=not read_only,
     )
 
 
@@ -1026,6 +1026,7 @@ async def notifications_websocket(websocket: WebSocket, since: str | None = None
                         result = await admin_list_variants(
                             search=str(payload.get("search") or "")[:160] or None,
                             stock_status=str(payload.get("stock_status") or "") or None,
+                            sort=str(payload.get("sort") or "created"), order="asc" if payload.get("order") == "asc" else "desc",
                             limit=max(1, min(int(payload.get("limit", 25)), 100)),
                             offset=max(0, int(payload.get("offset", 0))), db=db, actor=actor,
                         )

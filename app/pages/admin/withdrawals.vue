@@ -13,7 +13,7 @@ useSeoMeta({ title: 'Withdrawals · AI Warehouse', description: 'Every product b
 
 const api = useAdminApi()
 const currentUser = useCurrentUser() // shared signed-in user (useState): one request per page load
-const { t, intlLocale } = useAppPreferences()
+const { t, intlLocale, direction, arrow } = useAppPreferences()
 const pageSize = 25
 
 const user = ref<AdminCurrentUser | null>(null)
@@ -37,21 +37,22 @@ function formatMoney(value: string | number, currency = 'EGP') {
   if (!Number.isFinite(amount)) return `${value} ${currency}`
   try { return new Intl.NumberFormat(intlLocale.value, { style: 'currency', currency }).format(amount) } catch { return `${amount.toFixed(2)} ${currency}` }
 }
+const change = (before: number, after: number) => `${formatNumber(before)} ${arrow.value} ${formatNumber(after)}`
 /** Info window facts for one withdrawal. */
 function withdrawalFacts(item: BatchWithdrawal): LedgerFact[] {
   return [
     { label: t('withdrawnAt'), value: formatDate(item.created_at) },
-    { label: t('withdrawnBy'), value: item.actor_email || '—', ltr: true },
+    { label: t('withdrawnBy'), value: item.actor_email || '—', dir: 'ltr' },
     { label: t('product'), value: item.product_name },
-    { label: t('sku'), value: item.product_sku || '—', ltr: true },
+    { label: t('sku'), value: item.product_sku || '—', dir: 'ltr' },
     { label: t('color'), value: item.color_name || '—', color: item.color_hex },
     ...(item.style ? [{ label: t('invStyle'), value: item.style }] : []), ...(item.size ? [{ label: t('invSize'), value: item.size }] : []),
     { label: t('merchant'), value: item.merchant_name || '—' },
     { label: t('quantity'), value: formatNumber(item.quantity) },
     { label: t('stockInPrice'), value: formatMoney(item.unit_price, item.currency) },
     { label: t('totalValue'), value: formatMoney(item.total, item.currency) },
-    { label: t('batchBeforeAfter'), value: `${formatNumber(item.batch_quantity_before)} → ${formatNumber(item.batch_quantity_after)}` },
-    { label: t('productBeforeAfter'), value: `${formatNumber(item.product_quantity_before)} → ${formatNumber(item.product_quantity_after)}` },
+    { label: t('batchBeforeAfter'), value: change(item.batch_quantity_before, item.batch_quantity_after), dir: direction.value },
+    { label: t('productBeforeAfter'), value: change(item.product_quantity_before, item.product_quantity_after), dir: direction.value },
     { label: t('noteLabel'), value: item.note || '—', wide: true },
   ]
 }
@@ -173,8 +174,8 @@ onBeforeUnmount(() => {
           <span class="wd-cell wd-color" :data-label="t('color')"><i :style="{ backgroundColor: item.color_hex || 'var(--muted-2)' }" /><bdi>{{ variantLabel(item) || '—' }}</bdi></span>
           <span class="wd-cell wd-strong" :data-label="t('quantity')">{{ formatNumber(item.quantity) }}</span>
           <span class="wd-cell wd-money" :data-label="t('totalValue')"><b>{{ formatMoney(item.total, item.currency) }}</b><small>{{ formatNumber(item.quantity) }} × {{ formatMoney(item.unit_price, item.currency) }}</small></span>
-          <span class="wd-cell" :data-label="t('merchant')"><span class="wd-chip">{{ item.merchant_name || '—' }}</span></span>
-          <span class="wd-cell wd-muted" :data-label="t('batchBeforeAfter')" :title="`${t('productBeforeAfter')}: ${item.product_quantity_before} → ${item.product_quantity_after}`">{{ formatNumber(item.batch_quantity_before) }} → {{ formatNumber(item.batch_quantity_after) }}</span>
+          <span class="wd-cell" :data-label="t('merchant')"><span class="wd-chip" dir="auto">{{ item.merchant_name || '—' }}</span></span>
+          <span class="wd-cell wd-muted" :data-label="t('batchBeforeAfter')" :title="`${t('productBeforeAfter')}: ${change(item.product_quantity_before, item.product_quantity_after)}`">{{ change(item.batch_quantity_before, item.batch_quantity_after) }}</span>
         </article>
       </template>
 
@@ -193,6 +194,7 @@ onBeforeUnmount(() => {
       :photo="detail.photo_url ? api.apiUrl(detail.photo_url) : null"
       :alt="detail.product_name"
       :facts="withdrawalFacts(detail)"
+      :skus="detail.merchant_skus"
       @close="detail = null"
     />
   </AdminShell>

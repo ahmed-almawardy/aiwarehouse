@@ -20,7 +20,7 @@ useSeoMeta({ title: 'Received from merchants — AI Warehouse', description: 'Ev
 
 const api = useAdminApi()
 const currentUser = useCurrentUser()
-const { t, intlLocale, locale } = useAppPreferences()
+const { t, intlLocale, locale, direction, arrow } = useAppPreferences()
 const pageSize = 25
 
 const data = ref<MerchantReceiptsResponse | null>(null)
@@ -40,6 +40,7 @@ const totalPages = computed(() => Math.max(1, Math.ceil((data.value?.total || 0)
 const formatNumber = (value: number) => value.toLocaleString(intlLocale.value)
 const typeLabel = { initial: 'receiptInitial', stock_in: 'receiptStockIn', adjustment: 'receiptAdjustment' } as const
 const signed = (value: number) => (value > 0 ? '+' : '') + formatNumber(value)
+const change = (before: number, after: number) => `${formatNumber(before)} ${arrow.value} ${formatNumber(after)}`
 function formatMoney(value: string | number, currency = 'EGP') {
   const amount = Number(value)
   if (!Number.isFinite(amount)) return `${value} ${currency}`
@@ -60,12 +61,12 @@ function receiptFacts(item: MerchantReceipt): LedgerFact[] {
     { label: t('color'), value: item.color_name || '—', color: item.color_hex },
     ...(item.style ? [{ label: t('invStyle'), value: item.style }] : []), ...(item.size ? [{ label: t('invSize'), value: item.size }] : []),
     { label: t('merchant'), value: item.merchant_name || '—' },
-    { label: t('sku'), value: item.sku || '—', ltr: true },
+    { label: t('sku'), value: item.sku || '—', dir: 'ltr' },
     { label: t('quantity'), value: signed(item.quantity) },
     { label: t('stockInPrice'), value: formatMoney(item.unit_price, item.currency) },
     { label: t('totalValue'), value: formatMoney(item.total, item.currency) },
-    { label: t('variantNow'), value: `${formatNumber(item.variant_quantity_before)} → ${formatNumber(item.variant_quantity_after)}` },
-    { label: t('receivedBy'), value: item.received_by || '—', ltr: true },
+    { label: t('variantNow'), value: change(item.variant_quantity_before, item.variant_quantity_after), dir: direction.value },
+    { label: t('receivedBy'), value: item.received_by || '—', dir: 'ltr' },
     { label: t('description'), value: descriptionBoth(item) || '—', wide: true },
     { label: t('noteLabel'), value: item.note || '—', wide: true },
   ]
@@ -191,7 +192,7 @@ onBeforeUnmount(() => {
           </span>
           <span class="wd-cell" :data-label="t('invSku')"><code dir="ltr">{{ item.sku || '—' }}</code></span>
           <span class="wd-cell wd-qty" :data-label="t('quantity')">
-            <b class="wd-strong" :class="{ negative: item.quantity < 0 }">{{ signed(item.quantity) }}</b>
+            <b class="wd-strong" :class="{ negative: item.quantity < 0 }" dir="ltr">{{ signed(item.quantity) }}</b>
             <small class="wd-type" :class="item.receipt_type">{{ t(typeLabel[item.receipt_type]) }}</small>
           </span>
           <span class="wd-cell wd-money" :data-label="t('totalValue')">
@@ -199,10 +200,10 @@ onBeforeUnmount(() => {
             <small>{{ formatNumber(item.quantity) }} × {{ formatMoney(item.unit_price, item.currency) }}</small>
           </span>
           <span class="wd-cell wd-merchant" :data-label="t('merchant')">
-            <span class="wd-chip">{{ item.merchant_name || '—' }}</span>
+            <span class="wd-chip" dir="auto">{{ item.merchant_name || '—' }}</span>
             <small v-if="item.note" class="wd-muted" :title="item.note" dir="auto">{{ item.note }}</small>
           </span>
-          <span class="wd-cell wd-muted" :data-label="t('variantNow')" dir="ltr">{{ formatNumber(item.variant_quantity_before) }} → {{ formatNumber(item.variant_quantity_after) }}</span>
+          <span class="wd-cell wd-muted" :data-label="t('variantNow')">{{ change(item.variant_quantity_before, item.variant_quantity_after) }}</span>
         </article>
       </template>
 
@@ -221,6 +222,7 @@ onBeforeUnmount(() => {
       :photo="detail.photo_url ? api.apiUrl(detail.photo_url) : null"
       :alt="detail.product_name"
       :facts="receiptFacts(detail)"
+      :skus="detail.merchant_skus"
       @close="detail = null"
     />
   </AdminShell>
